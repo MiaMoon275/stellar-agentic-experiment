@@ -12,6 +12,10 @@ This document separates verified facts, normative project decisions and unresolv
 - Available module definitions use `modelweaver.module.v1`: `Blaster-Mk1` (S, `weapon_forward`), `Sentinel-Mk1` (S, `weapon_turret`) and `Booster-Mk1` (M, `engine`). Each model folder contains OBJ, MTL and PNG assets.
 - The viewer filters modules by type/class, mount face, clearance and envelope. On manual selection, it places a module at its anchor and orients it to the anchor forward/up vectors. It does not automatically assemble a complete player loadout.
 - In the viewer, WASD-QE, the wheel and mouse buttons navigate the preview camera. These bindings are not evidence of game controls.
+- The runtime pins Panda3D 1.10.16 in `requirements.txt`, matching the verified active environment used for this initial package.
+- The runtime loader handles the inspected bundled OBJ subset (`v`, `vt`, `f`), one MTL per model and one `map_Kd` diffuse texture. It preserves polygon triangulation, projected missing UVs, 50-degree normal blending, two-sided rendering and texture filtering.
+- `main.py --validate` performs headless resource, assembly-transform and repeatable-scene checks. The static runtime camera is only an initial presentation view, not the Phase 2 follow camera.
+- The current runtime adapts the viewer's verified OBJ technique. A native Panda3D OBJ-loader comparison has not yet been executed; retain the custom path unless a native-loader probe proves equivalent asset and texture fidelity.
 
 ## Normative decisions
 - Build the game runtime on Panda3D and implement its GUI with Panda3D DirectGUI. Keep Tkinter limited to the preview tool.
@@ -29,7 +33,7 @@ This document separates verified facts, normative project decisions and unresolv
 - A complex spaceflight/physics model is unnecessary for the requested arcade behavior and introduces extra untestable parameters.
 
 ## Open questions and assumptions
-- **Runtime dependency:** Is Panda3D 1.10.16 the intended reproducible project version? Pin a version and add a manifest before runtime implementation.
+- **Runtime dependency:** Resolved for the initial runtime package: Panda3D 1.10.16 is pinned. Revisit only as an intentional dependency upgrade.
 - **Startup window:** Desired window size, fullscreen behavior and supported resolution range are not established by existing code or project rules.
 - **Weapon tuning:** Damage, projectile speed, cooldown, ammunition/energy and hit response are absent from module metadata. The first firing test may use visual projectiles/markers, but must not imply unprovided values are existing facts.
 - **Shield/hull model:** No damage or status simulation is verified. Any dummy values must be explicitly identified as test data.
@@ -37,5 +41,7 @@ This document separates verified facts, normative project decisions and unresolv
 - **Turret behavior:** Metadata proves the turret type and `swept_radius`, but not whether/how it rotates in-game. Keep it static during initial assembly unless a separate tested requirement is added.
 - **Collision shape:** No hitboxes are present. Define simple sphere/box shapes for the test world and compare them against model scale.
 - **Asset license/distribution:** This cannot be established from the visible files and must be checked before external release.
+
+The initial runtime and static visual scene are present. Flight, follow camera, targeting, HUD, collision behavior, and interactive test objects remain unresolved implementation packages, not hidden runtime features.
 
 The unresolved items do not block a first test scene, except choosing a reproducible Panda3D dependency. Unverified values must be labeled as configurable prototype/test data.

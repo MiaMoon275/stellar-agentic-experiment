@@ -13,7 +13,7 @@ Principles:
 - Panda3D `NodePath` objects belong to the scene/presentation layer; game rules and resource metadata do not depend on widgets.
 
 ## Runtime and data flow
-The target architecture is a Panda3D `ShowBase` application with one world root and named Panda tasks. No application class or source-module path is claimed to exist. The first implementation package defines new files and boundaries.
+The runtime entry point is `main.py`; `game/runtime.py` owns the `ShowBase` window and one replaceable scene root. `game/obj_pipeline.py` owns model NodePaths and asset loading, while `game/test_world.py` owns deterministic visual reference geometry. The current scene is static and does not yet implement simulation tasks or gameplay systems.
 
 ```mermaid
 flowchart LR
@@ -53,7 +53,7 @@ At minimum, keep simple data models for `ShipState`, `WorldObject`/`Targetable` 
 A target needs a stable ID, category, display name, world reference and only the status values available for its type. An unmeasured shield value is `unavailable`, not an invented reading. HUD and object list consume the same target state.
 
 ## Scene and object lifecycle
-At startup, load and validate resources, create the scene root and test world, instantiate the ship with its modules, then enable input and tasks. On teardown remove tasks and UI bindings and destroy created NodePaths. Rebuilding a test scene must not leave duplicate objects or modules.
+At startup, load and validate resources, create the scene root and test world, and instantiate the ship with its modules. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding a test scene must not leave duplicate objects or modules. Input beyond Escape and simulation tasks are not part of this package.
 
 Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
 
@@ -69,7 +69,7 @@ The world registry is authoritative for target ID. Raycast hits and list selecti
 ## HUD and resources
 Use Panda3D DirectGUI for the new HUD and windows. Tkinter in the viewer is not a game runtime dependency. The viewer provides verified references for OBJ triangle construction, textures, lighting, camera orbit and anchor orientation. See [Test World and Rendering](test-world-and-rendering.md).
 
-Resolve assets relative to a stable project/asset root, not the current working directory. A load error identifies the resource and cause; a visual placeholder must not masquerade as the original asset.
+Resolve assets relative to the project root derived from the runtime source path, not the current working directory. A load error identifies the resource and cause; a visual placeholder must not masquerade as the original asset. `requirements.txt` pins Panda3D 1.10.16, matching the verified active environment for the initial runtime.
 
 ## Configuration and debugging
 Keep validated gameplay defaults centralized. Debug readouts use actual runtime values. Test changes are bounded, visible and resettable, and use a distinct debug path. See [Debugging and Settings](debugging-and-settings.md).

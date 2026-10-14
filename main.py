@@ -1,0 +1,40 @@
+"""Start the SpaceGamePrototype runtime from any working directory."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from game.obj_pipeline import ModelLoadError
+from game.runtime import GameRuntime
+from game.ship_assembly import AssemblyError
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="SpaceGamePrototype Panda3D test runtime")
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help="load and verify the scene without opening a display window",
+    )
+    arguments = parser.parse_args()
+    runtime = None
+    try:
+        runtime = GameRuntime(headless=arguments.validate)
+        if arguments.validate:
+            module_count, texture_count = runtime.validate_scene()
+            print(f"Validierung erfolgreich: {module_count} Module, {texture_count} Hull-/Modultexturen.")
+            return 0
+        print("Runtime gestartet. Escape beendet das Fenster.")
+        runtime.run()
+        return 0
+    except (AssemblyError, ModelLoadError, OSError, RuntimeError, AssertionError) as error:
+        print(f"Runtime-Fehler: {error}", file=sys.stderr)
+        return 1
+    finally:
+        if runtime is not None:
+            runtime.close_runtime()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

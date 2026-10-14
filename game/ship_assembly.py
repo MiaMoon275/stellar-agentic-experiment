@@ -1,0 +1,292 @@
+"""Validated, renderer-independent assembly data for the Interceptor-Mk1."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+Vector3 = tuple[float, float, float]
+Bounds3 = tuple[Vector3, Vector3]
+
+_SHIP_MODEL = Path("models/ships/Interceptor-Mk1/Interceptor-Mk1.obj")
+_ANCHORS_FILE = Path("models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json")
+_REQUIRED_LOADOUT = (
+    ("weapon_forward_01_S", "Blaster-Mk1"),
+    ("weapon_forward_02_S", "Blaster-Mk1"),
+    ("weapon_turret_01_S", "Sentinel-Mk1"),
+    ("engine_01_M", "Booster-Mk1"),
+    ("engine_02_M", "Booster-Mk1"),
+)
+_CLASS_SIZES = {"S": 0.5, "M": 0.8, "L": 1.2}
+_EXPECTED_MOUNTS = {
+    "weapon_forward": ("XZ", (0.0, -1.0, 0.0)),
+    "weapon_launcher": ("XZ", (0.0, -1.0, 0.0)),
+    "engine": ("XZ", (0.0, 1.0, 0.0)),
+    "weapon_turret": ("XY", (0.0, 0.0, -1.0)),
+}
+_TOLERANCE = 1e-4
+
+
+class AssemblyError(ValueError):
+    """Raised when ship or module metadata cannot produce a valid assembly."""
+
+
+@dataclass(frozen=True)
+class ModulePose:
+    """Anchor pose in ship-model coordinates, copied from anchor metadata."""
+
+    position: Vector3
+    forward: Vector3
+    up: Vector3
+
+
+@dataclass(frozen=True)
+class MountedModule:
+    """One validated module resource and the metadata needed to orient it."""
+
+    anchor_id: str
+    model_path: Path
+    pose: ModulePose
+    pivot: Vector3
+    module_forward: Vector3
+    module_up: Vector3
+
+
+@dataclass(frozen=True)
+class ShipAssembly:
+    """Immutable description of the hull and its ordered mounted modules."""
+
+    ship_model_path: Path
+    modules: tuple[MountedModule, ...]
+
+
+def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
+    """Load and validate the required Interceptor-Mk1 assembly under project_root."""
+    root = Path(project_root).expanduser().resolve()
+    ship_path = root / _SHIP_MODEL
+    if not ship_path.is_file():
+        raise AssemblyError(f"Schiffsmodell fehlt: {ship_path}")
+
+    anchors_path = root / _ANCHORS_FILE
+    anchor_data = _read_json(anchors_path, "Ankerdefinition")
+    anchors = _validate_anchor_document(anchor_data, anchors_path)
+    anchor_by_id: dict[str, dict[str, Any]] = {}
+    for anchor in anchors:
+        anchor_id = anchor["name"]
+        if anchor_id in anchor_by_id:
+            raise AssemblyError(f"Doppelte Anchor-ID '{anchor_id}' in {anchors_path}")
+        anchor_by_id[anchor_id] = anchor
+
+    required_ids = {anchor_id for anchor_id, _ in _REQUIRED_LOADOUT}
+    actual_ids = set(anchor_by_id)
+    missing_ids = sorted(required_ids - actual_ids)
+    unexpected_ids = sorted(actual_ids - required_ids)
+    if missing_ids or unexpected_ids:
+        details = []
+        if missing_ids:
+            details.append(f"fehlend: {', '.join(missing_ids)}")
+        if unexpected_ids:
+            details.append(f"unerwartet: {', '.join(unexpected_ids)}")
+        raise AssemblyError(f"Ankerbestand in {anchors_path} weicht vom Loadout ab ({'; '.join(details)})")
+
+    mounted: list[MountedModule] = []
+    for anchor_id, module_name in _REQUIRED_LOADOUT:
+        anchor = anchor_by_id[anchor_id]
+        module_dir = root / "models" / "ships" / "modules" / module_name
+        metadata_path = module_dir / f"{module_name}.module.json"
+        metadata = _read_json(metadata_path, f"Modul '{module_name}'")
+        module = _validate_module_document(metadata, metadata_path, module_name)
+        _validate_compatibility(anchor, module, anchor_id, metadata_path)
+
+        model_path = module_dir / f"{module_name}.obj"
+        if not model_path.is_file():
+            raise AssemblyError(
+                f"Modell für Anker '{anchor_id}' und Modul '{module_name}' fehlt: {model_path}"
+            )
+
+        mounted.append(
+            MountedModule(
+                anchor_id=anchor_id,
+                model_path=model_path.resolve(),
+                pose=ModulePose(
+                    position=_vector3(anchor["position"], f"Anker '{anchor_id}' position"),
+                    forward=_vector3(anchor["forward"], f"Anker '{anchor_id}' forward"),
+                    up=_vector3(anchor["up"], f"Anker '{anchor_id}' up"),
+                ),
+                pivot=module["pivot"],
+                module_forward=module["forward"],
+                module_up=module["up"],
+            )
+        )
+
+    return ShipAssembly(ship_model_path=ship_path.resolve(), modules=tuple(mounted))
+
+
+def _read_json(path: Path, resource_label: str) -> Any:
+    try:
+        with path.open("r", encoding="utf-8-sig") as metadata_file:
+            return json.load(metadata_file)
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise AssemblyError(f"{resource_label} kann nicht gelesen werden ({path}): {error}") from error
+
+
+def _mapping(value: Any, context: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise AssemblyError(f"Ungültiges Schema in {context}: Objekt erwartet")
+    return value
+
+
+def _vector3(value: Any, context: str) -> Vector3:
+    if not isinstance(value, list) or len(value) != 3:
+        raise AssemblyError(f"Ungültiger 3D-Vektor in {context}: drei Zahlen erwartet")
+    if any(isinstance(component, bool) or not isinstance(component, (int, float)) for component in value):
+        raise AssemblyError(f"Ungültiger 3D-Vektor in {context}: nur Zahlen erlaubt")
+    vector = tuple(float(component) for component in value)
+    if not all(math.isfinite(component) for component in vector):
+        raise AssemblyError(f"Ungültiger 3D-Vektor in {context}: Werte müssen endlich sein")
+    return vector  # type: ignore[return-value]
+
+
+def _bounds3(value: Any, context: str) -> Bounds3:
+    bounds = _mapping(value, context)
+    minimum = _vector3(bounds.get("min"), f"{context}.min")
+    maximum = _vector3(bounds.get("max"), f"{context}.max")
+    if any(low > high for low, high in zip(minimum, maximum)):
+        raise AssemblyError(f"Ungültige Grenzen in {context}: min liegt über max")
+    return minimum, maximum
+
+
+def _validate_anchor_document(data: Any, path: Path) -> list[dict[str, Any]]:
+    document = _mapping(data, str(path))
+    if document.get("schema") != "modelweaver.anchors.v1":
+        raise AssemblyError(f"Nicht unterstütztes Ankerschema in {path}: {document.get('schema')!r}")
+    if document.get("units") != "m" or document.get("forward") != "+Y":
+        raise AssemblyError(f"Ankerdefinition {path} muss units='m' und forward='+Y' angeben")
+    anchors = document.get("anchors")
+    if not isinstance(anchors, list) or not anchors:
+        raise AssemblyError(f"Ungültiges Schema in {path}: nichtleere anchors-Liste erwartet")
+
+    for index, raw_anchor in enumerate(anchors):
+        context = f"{path}: anchors[{index}]"
+        anchor = _mapping(raw_anchor, context)
+        for field in ("name", "type", "class"):
+            if not isinstance(anchor.get(field), str) or not anchor[field]:
+                raise AssemblyError(f"Ungültiges Schema in {context}: '{field}' muss Text sein")
+        anchor_id = anchor["name"]
+        _vector3(anchor.get("position"), f"Anker '{anchor_id}' position")
+        forward = _vector3(anchor.get("forward"), f"Anker '{anchor_id}' forward")
+        up = _vector3(anchor.get("up"), f"Anker '{anchor_id}' up")
+        _validate_orientation(forward, up, f"Anker '{anchor_id}'")
+        _bounds3(anchor.get("clearance"), f"Anker '{anchor_id}' clearance")
+    return anchors
+
+
+def _validate_module_document(data: Any, path: Path, expected_name: str) -> dict[str, Any]:
+    module = _mapping(data, str(path))
+    if module.get("schema") != "modelweaver.module.v1":
+        raise AssemblyError(f"Nicht unterstütztes Modulschema in {path}: {module.get('schema')!r}")
+    if module.get("name") != expected_name:
+        raise AssemblyError(
+            f"Modulname in {path} ist {module.get('name')!r}, erwartet wird {expected_name!r}"
+        )
+    for field in ("type", "class"):
+        if not isinstance(module.get(field), str) or not module[field]:
+            raise AssemblyError(f"Ungültiges Schema in {path}: '{field}' muss Text sein")
+
+    module["pivot"] = _vector3(module.get("pivot"), f"Modul '{expected_name}' pivot")
+    module["forward"] = _vector3(module.get("forward"), f"Modul '{expected_name}' forward")
+    module["up"] = _vector3(module.get("up"), f"Modul '{expected_name}' up")
+    _validate_orientation(module["forward"], module["up"], f"Modul '{expected_name}'")
+    module["envelope"] = _bounds3(module.get("envelope"), f"Modul '{expected_name}' envelope")
+
+    mount_face = _mapping(module.get("mount_face"), f"Modul '{expected_name}' mount_face")
+    if not isinstance(mount_face.get("plane"), str):
+        raise AssemblyError(f"Ungültiges mount_face in {path}: 'plane' muss Text sein")
+    size = mount_face.get("size")
+    if not isinstance(size, list) or len(size) != 2:
+        raise AssemblyError(f"Ungültiges mount_face in {path}: 'size' muss zwei Zahlen enthalten")
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in size):
+        raise AssemblyError(f"Ungültiges mount_face in {path}: 'size' muss zwei Zahlen enthalten")
+    if not all(math.isfinite(float(value)) and float(value) > 0 for value in size):
+        raise AssemblyError(f"Ungültiges mount_face in {path}: Größen müssen positiv und endlich sein")
+    mount_face["normal"] = _vector3(mount_face.get("normal"), f"Modul '{expected_name}' mount_face.normal")
+
+    if "swept_radius" in module:
+        swept_radius = module["swept_radius"]
+        if (
+            isinstance(swept_radius, bool)
+            or not isinstance(swept_radius, (int, float))
+            or not math.isfinite(float(swept_radius))
+            or swept_radius < 0
+        ):
+            raise AssemblyError(f"Ungültiger swept_radius in Modul '{expected_name}' ({path})")
+    return module
+
+
+def _validate_orientation(forward: Vector3, up: Vector3, context: str) -> None:
+    forward_length = math.sqrt(sum(component * component for component in forward))
+    up_length = math.sqrt(sum(component * component for component in up))
+    cross = (
+        forward[1] * up[2] - forward[2] * up[1],
+        forward[2] * up[0] - forward[0] * up[2],
+        forward[0] * up[1] - forward[1] * up[0],
+    )
+    cross_length = math.sqrt(sum(component * component for component in cross))
+    if forward_length == 0 or up_length == 0 or cross_length <= _TOLERANCE * forward_length * up_length:
+        raise AssemblyError(f"Ungültige Orientierung in {context}: forward/up müssen unabhängig sein")
+
+
+def _validate_compatibility(
+    anchor: dict[str, Any], module: dict[str, Any], anchor_id: str, metadata_path: Path
+) -> None:
+    module_name = module["name"]
+    context = f"Anker '{anchor_id}' / Modul '{module_name}' ({metadata_path})"
+    if module["type"] != anchor["type"] or module["class"] != anchor["class"]:
+        raise AssemblyError(
+            f"Typ-/Klassenkonflikt bei {context}: Anker {anchor['type']}/{anchor['class']}, "
+            f"Modul {module['type']}/{module['class']}"
+        )
+
+    class_size = _CLASS_SIZES.get(module["class"])
+    expected_mount = _EXPECTED_MOUNTS.get(module["type"])
+    if class_size is None or expected_mount is None:
+        raise AssemblyError(f"Nicht unterstützter Typ oder Klasse bei {context}")
+    mount_face = module["mount_face"]
+    expected_plane, expected_normal = expected_mount
+    if mount_face["plane"] != expected_plane:
+        raise AssemblyError(f"Mount-Fläche bei {context}: Ebene {expected_plane} erwartet")
+    if any(abs(float(value) - class_size) > _TOLERANCE for value in mount_face["size"]):
+        raise AssemblyError(f"Mount-Fläche bei {context}: Größe {class_size} für Klasse {module['class']} erwartet")
+    if any(abs(value - expected) > _TOLERANCE for value, expected in zip(mount_face["normal"], expected_normal)):
+        raise AssemblyError(f"Mount-Fläche bei {context}: inkompatible Normalenrichtung")
+
+    minimum, maximum = module["envelope"]
+    clear_minimum, clear_maximum = _bounds3(anchor["clearance"], f"Anker '{anchor_id}' clearance")
+    if any(value < bound - _TOLERANCE for value, bound in zip(minimum, clear_minimum)):
+        raise AssemblyError(f"Envelope von Modul '{module_name}' unterschreitet Clearance bei Anker '{anchor_id}'")
+    if any(value > bound + _TOLERANCE for value, bound in zip(maximum, clear_maximum)):
+        raise AssemblyError(f"Envelope von Modul '{module_name}' überschreitet Clearance bei Anker '{anchor_id}'")
+
+    module_type = module["type"]
+    if module_type in {"weapon_forward", "weapon_launcher"} and minimum[1] < 0:
+        raise AssemblyError(f"Vorwärtsmodul '{module_name}' reicht hinter die Mount-Ebene bei Anker '{anchor_id}'")
+    if module_type == "engine" and maximum[1] > 0:
+        raise AssemblyError(f"Engine '{module_name}' reicht vor die Mount-Ebene bei Anker '{anchor_id}'")
+    if module_type == "weapon_turret":
+        if minimum[2] < 0:
+            raise AssemblyError(f"Turret '{module_name}' reicht unter die Mount-Ebene bei Anker '{anchor_id}'")
+        if "sweep" not in anchor:
+            half_clearance = min(
+                clear_maximum[0],
+                -clear_minimum[0],
+                clear_maximum[1],
+                -clear_minimum[1],
+            )
+            if module.get("swept_radius", 0) > half_clearance + _TOLERANCE:
+                raise AssemblyError(
+                    f"Turret '{module_name}' swept_radius passt nicht in Clearance bei Anker '{anchor_id}'"
+                )

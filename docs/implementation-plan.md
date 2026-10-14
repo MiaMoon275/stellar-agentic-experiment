@@ -3,6 +3,7 @@
 Packages follow verified assets and system dependencies. Integrate them sequentially; do not parallelize work that changes the same runtime/UI files. The documentation index is in [README](README.md). Allow at most three review/fix rounds per package, as defined by [Quality and Acceptance](quality-and-acceptance.md).
 
 ## P1 - Runtime and resource foundation
+- **Status:** Implemented for the initial runtime slice. `main.py` starts the Panda3D window from a stable project root; `requirements.txt` pins Panda3D 1.10.16; model load errors retain resource context. Run `python <absolute-path-to-repository>/main.py --validate` for the headless resource/scene check.
 - **Goal:** Establish a reproducible Panda3D game runtime and asset paths.
 - **Prerequisites:** Repository and viewer reviewed; Panda3D 1.10.16 is installed in the active environment but not pinned.
 - **Systems:** Startup, dependency declaration, resource resolution, logging.
@@ -12,6 +13,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Version choice documented, project manifest and startup instructions exist; no game systems are assumed.
 
 ## P2 - Model pipeline and ship assembly
+- **Status:** Implemented for the fixed initial loadout. The runtime OBJ pipeline uses the verified bundled asset subset, follows each MTL `map_Kd`, and assembles all five modules using the existing `game/ship_assembly.py` descriptors. Automated transform/resource checks are available through `--validate`.
 - **Goal:** Render hull and complete five-module loadout correctly.
 - **Prerequisites:** P1; OBJ/texture pipeline selected and tested.
 - **Systems:** Asset loader, ship node hierarchy, JSON validation.
@@ -21,6 +23,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** All five anchors checked visually/automatically, textures visible and resource mapping documented.
 
 ## P3 - Test world and collisions
+- **Status:** Visual foundation implemented only: fixed starfield, 10 m XY grid with 50 m major lines, XYZ axes, and three scale cubes. Collision, bounds, station/gate/enemy placeholders, categories, and selection remain unimplemented and are not claimed as complete.
 - **Goal:** Build a fixed spatial test environment.
 - **Prerequisites:** P2.
 - **Systems:** World setup, test objects, collision, bounds, debug axes.
