@@ -61,7 +61,7 @@ Each interactive object maps collision hits to a registered world object. Presen
 Translate device state once per simulation step into a neutral control state. The flight controller consumes it and current flight values; simulation updates movement. See [Flight Controls and Camera](flight-controls-and-camera.md) for bindings and limits. UI focus suppresses flight and firing actions.
 
 ## Camera
-The camera reads ship pose and propulsion mode, follows ship orientation and interpolates only its own pose. It does not set ship rotation or velocity.
+The camera reads ship pose, velocity and propulsion mode, smooths one shortest-path follow orientation and a bounded speed-based setback, then applies its position offset to the current ship position. This preserves rotational follow without accumulating translation lag. It does not set ship rotation or velocity.
 
 ## Targeting and interaction
 The world registry is authoritative for target ID. Raycast hits and list selections issue the same selection action. An invalid world click clears selection; clicks in GUI regions never reach the world raycaster. See [Targeting and Interaction](targeting-and-interaction.md).

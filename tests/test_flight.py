@@ -367,7 +367,7 @@ class FollowCameraTests(unittest.TestCase):
         camera.reset(state)
         self.assertAlmostEqual(
             (camera_node.getPos() - state.position).length(),
-            (20.0**2 + 6.0**2) ** 0.5,
+            (22.0**2 + 6.0**2) ** 0.5,
             places=3,
         )
         state.travel_blend = 1.0
@@ -378,9 +378,30 @@ class FollowCameraTests(unittest.TestCase):
         self.assertAlmostEqual(lens.getFov()[0], 78.0, places=4)
         self.assertAlmostEqual(
             (camera_node.getPos() - state.position).length(),
-            (26.0**2 + 6.0**2) ** 0.5,
+            (28.0**2 + 6.0**2) ** 0.5,
             places=3,
         )
+
+    def test_camera_distance_increases_smoothly_with_normal_flight_speed(self) -> None:
+        camera_node = NodePath("speed-distance-camera")
+        camera = FollowCamera(camera_node, PerspectiveLens())
+        distances = []
+        for speed in (0.0, 40.0, 80.0):
+            state = FlightState(velocity=Vec3(0, speed, 0), speed_limit=80.0)
+            camera.reset(state)
+            distances.append(-(camera_node.getPos() - state.position).y)
+
+        self.assertAlmostEqual(distances[0], 20.0, places=4)
+        self.assertAlmostEqual(distances[1], 24.0, places=4)
+        self.assertAlmostEqual(distances[2], 28.0, places=4)
+
+        state = FlightState(speed_limit=80.0)
+        camera.reset(state)
+        state.velocity = Vec3(0, 80.0, 0)
+        camera.update(state, 0.1)
+        current_distance = -(camera_node.getPos() - state.position).y
+        self.assertGreater(current_distance, 20.0)
+        self.assertLess(current_distance, 28.0)
 
     def test_ship_is_composed_into_lower_half_of_camera_view(self) -> None:
         state = FlightState()
@@ -397,23 +418,60 @@ class FollowCameraTests(unittest.TestCase):
         self.assertLess(film_position.y, 0.0)
         self.assertGreater(film_position.y, -0.5)
 
-    def test_camera_uses_attitude_recovery_timing_while_ship_levels(self) -> None:
-        state = FlightState(horizon_recovery_active=True)
-        scene_root = NodePath(PandaNode("camera-recovery-root"))
-        camera_node = scene_root.attachNewNode("camera")
-        camera = FollowCamera(camera_node, PerspectiveLens(), recovery_seconds=0.8)
-        camera.reset(state)
-        start_position = Vec3(camera_node.getPos())
-        state.orientation.setFromAxisAngle(30.0, Vec3.right())
-        desired_position, _ = camera._desired_pose(state)
+    def test_camera_rotation_lags_in_normal_and_travel_flight(self) -> None:
+        for travel_blend in (0.0, 1.0):
+            with self.subTest(travel_blend=travel_blend):
+                state = FlightState(travel_blend=travel_blend)
+                scene_root = NodePath(PandaNode("camera-follow-test-root"))
+                camera_node = scene_root.attachNewNode("camera")
+                camera = FollowCamera(camera_node, PerspectiveLens())
+                camera.reset(state)
+                initial_camera_position = Vec3(camera_node.getPos())
+                state.orientation.setFromAxisAngle(30.0, Vec3.right())
 
-        camera.update(state, 1 / 60)
+                camera.update(state, 1 / 60)
 
-        actual_fraction = (camera_node.getPos() - start_position).length() / (
-            desired_position - start_position
-        ).length()
-        expected_fraction = 1.0 - math.exp(-(1 / 60) / 0.8)
-        self.assertAlmostEqual(actual_fraction, expected_fraction, places=5)
+                desired_position, _ = camera._desired_offsets(state, state.orientation)
+                current_offset = camera_node.getPos() - state.position
+                self.assertGreater((current_offset - initial_camera_position).length(), 0.0)
+                self.assertGreater((desired_position - current_offset).length(), 0.1)
+
+    def test_camera_stays_with_fast_ship_during_auto_level_recovery(self) -> None:
+        config = FlightConfig()
+        average_distances = []
+        for recovery_enabled in (False, True):
+            state = FlightState(
+                forward_speed=80.0,
+                propulsion_percent=100.0,
+                horizon_recovery_enabled=recovery_enabled,
+                mouse_was_held=True,
+            )
+            state.orientation.setFromAxisAngle(25.0, Vec3.right())
+            state.velocity = state.orientation.xform(Vec3(0, 80.0, 0))
+            scene_root = NodePath(PandaNode("fast-camera-test-root"))
+            camera_node = scene_root.attachNewNode("camera")
+            lens = PerspectiveLens()
+            camera = FollowCamera(camera_node, lens)
+            camera.reset(state)
+            measured_distance = []
+
+            for _ in range(120):
+                update_flight(state, FlightInput(), 1 / 60, config)
+                camera.update(state, 1 / 60)
+                measured_distance.append((camera_node.getPos() - state.position).length())
+                ship_in_camera = camera_node.getRelativePoint(
+                    scene_root,
+                    Point3(state.position),
+                )
+                film_position = Point2()
+                self.assertTrue(lens.project(ship_in_camera, film_position))
+                self.assertLess(film_position.y, 0.0)
+                self.assertGreater(film_position.y, -0.5)
+
+            self.assertLess(max(measured_distance) - min(measured_distance), 1.0)
+            average_distances.append(sum(measured_distance) / len(measured_distance))
+
+        self.assertLess(abs(average_distances[0] - average_distances[1]), 1.0)
 
     def test_camera_up_tracks_ship_through_vertical_orientation(self) -> None:
         for pitch in (89.9, 90.0, -89.9, -90.0):

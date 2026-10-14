@@ -82,11 +82,7 @@ class GameRuntime(ShowBase):
         if not headless:
             self._create_joystick_indicator()
         self.follow_camera = (
-            FollowCamera(
-                self.camera,
-                self.camLens,
-                self.flight_config.attitude_recovery_seconds,
-            )
+            FollowCamera(self.camera, self.camLens)
             if not headless and self.camera is not None
             else None
         )
