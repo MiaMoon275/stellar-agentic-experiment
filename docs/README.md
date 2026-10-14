@@ -3,7 +3,7 @@
 ## Purpose and scope
 This documentation is the authoritative technical foundation for a playable 3D arcade space-flight prototype built with Panda3D. It defines the intended runtime, controls, modular ship, test world, targeting, HUD and GUI. It does not claim that the game features are already implemented.
 
-As of 2026-10-14, the repository contains a Panda3D runtime entry point, an `Interceptor-Mk1` presentation with five validated module instances, a deterministic visual test world, basic arcade flight controls and a follow camera, `model-viewer.py`, and OBJ, MTL, PNG and JSON model assets. Panda3D 1.10.16 is pinned in `requirements.txt`. Targeting, HUD and window-management systems are not implemented.
+As of 2026-10-14, the repository contains a Panda3D runtime entry point, versioned JSON gameasset definitions for `Interceptor-Mk1` and its three module types, a central asset-ID loader, a five-module assembly, a deterministic visual test world, basic arcade flight controls and a follow camera, `model-viewer.py`, and OBJ, MTL, PNG and anchor/model metadata. Panda3D 1.10.16 is pinned in `requirements.txt`. Targeting, HUD and window-management systems are not implemented.
 
 ## Authority and precedence
 1. [Quality and Acceptance](quality-and-acceptance.md) defines measurable completion criteria.

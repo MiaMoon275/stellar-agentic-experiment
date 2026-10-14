@@ -1,0 +1,13 @@
+{
+  "id": "sentinel_mk1",
+  "name": "Sentinel-Mk1",
+  "asset_type": "module",
+  "schema_version": 1,
+  "model": "models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.obj",
+  "textures": {
+    "diffuse": "models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.png"
+  },
+  "module_type": "weapon_turret",
+  "mount_metadata": "models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.module.json",
+  "configs": {}
+}

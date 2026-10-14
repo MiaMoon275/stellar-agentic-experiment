@@ -1,0 +1,13 @@
+{
+  "id": "booster_mk1",
+  "name": "Booster-Mk1",
+  "asset_type": "module",
+  "schema_version": 1,
+  "model": "models/ships/modules/Booster-Mk1/Booster-Mk1.obj",
+  "textures": {
+    "diffuse": "models/ships/modules/Booster-Mk1/Booster-Mk1.png"
+  },
+  "module_type": "engine",
+  "mount_metadata": "models/ships/modules/Booster-Mk1/Booster-Mk1.module.json",
+  "configs": {}
+}

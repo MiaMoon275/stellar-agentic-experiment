@@ -15,10 +15,16 @@ class ShipAssemblyTests(unittest.TestCase):
             assembly.ship_texture_path.parent,
             project_root / "models/ships/Interceptor-Mk1",
         )
+        self.assertEqual(assembly.ship_id, "interceptor_mk1")
+        self.assertEqual(assembly.ship_name, "Interceptor-Mk1")
         self.assertEqual(len(assembly.modules), 5)
         self.assertEqual(assembly.flight_profile.maximum_normal_speed, 80.0)
         self.assertEqual(assembly.flight_profile.maximum_travel_speed, 320.0)
         self.assertEqual(assembly.flight_profile.emergency_stop_seconds, 1.0)
+        self.assertEqual(
+            [module.module_id for module in assembly.modules],
+            ["blaster_mk1", "blaster_mk1", "sentinel_mk1", "booster_mk1", "booster_mk1"],
+        )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,21 @@
 # Ship and Module System
 
+## Game asset definitions
+Versionierte Spielasset-Definitionen liegen getrennt von Modellen und technischen Modelldaten:
+
+| Asset-ID | Definition | Vorhandene Ressourcen |
+|---|---|---|
+| `interceptor_mk1` | `assets/ships/interceptor_mk1/ship.json` | Hull-OBJ/PNG und `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` |
+| `blaster_mk1` | `assets/ships/modules/blaster_mk1/module.json` | OBJ/PNG und `Blaster-Mk1.module.json` |
+| `sentinel_mk1` | `assets/ships/modules/sentinel_mk1/module.json` | OBJ/PNG und `Sentinel-Mk1.module.json` |
+| `booster_mk1` | `assets/ships/modules/booster_mk1/module.json` | OBJ/PNG und `Booster-Mk1.module.json` |
+
+Das Schema v1 verlangt `id`, `name`, `asset_type`, Integer `schema_version`, `model`, ein nichtleeres `textures`-Objekt und `configs`. Schiffe ergänzen `anchors` und `modules` (Zuordnungen aus `anchor_id`/`module_id`); Module ergänzen `module_type` und `mount_metadata`. Modell-, Textur-, Anker- und Metadatenpfade sind projekt-relativ. Die OBJ-, MTL-, PNG- sowie `.anchors.json`- und `.module.json`-Dateien wurden nicht verschoben. Die technischen `.module.json`-Dateien behalten ihr vorhandenes `modelweaver.module.v1`-Format und bleiben vom Viewer verwendbar.
+
+`game/asset_loader.py` lädt nach stabiler ID, prüft JSON, Pflicht- und unbekannte Felder, Typ und Schema-Version sowie alle referenzierten Dateien. Absolute Pfade, Traversal außerhalb des Projekts und fehlende Ressourcen werden verständlich abgewiesen. Geladene Definitionen und Konfigurationen sind unveränderlich. `game/ship_assembly.py` validiert anschließend Flugwerte, Anker, Modulkompatibilität und Mount-Geometrie. `game/runtime.py` konsumiert die aufgelösten Model- und Texturpfade; veränderlicher Zustand bleibt in den Runtime-Instanzen.
+
+Die tatsächlich verwendeten Beispiele sind [Interceptor-Schiff](../assets/ships/interceptor_mk1/ship.json), [Blaster](../assets/ships/modules/blaster_mk1/module.json), [Sentinel](../assets/ships/modules/sentinel_mk1/module.json) und [Booster](../assets/ships/modules/booster_mk1/module.json). Modul-`configs` bleiben leer, bis verifizierte Spielwerte festgelegt werden.
+
 ## Existing assets
 The repository contains one ship and three module types. Read measurements and orientations from the JSON files; do not duplicate slot data in another configuration.
 
@@ -7,7 +23,7 @@ The repository contains one ship and three module types. Read measurements and o
 |---|---|
 | `models/ships/Interceptor-Mk1/Interceptor-Mk1.obj` | OBJ hull with matching MTL and PNG files |
 | `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` | `modelweaver.anchors.v1`, meters, forward `+Y`, five anchors |
-| `assets/ships/Interceptor-Mk1.ship.json` | Project-relative hull, explicit texture and anchor references plus per-ship flight tuning (`spacegame.ship.v1`) |
+| `assets/ships/interceptor_mk1/ship.json` | Projekt-relative Hull-, Textur- und Ankerreferenzen, Loadout und Flugtuning (Asset-Schema v1) |
 | `models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj` and `.module.json` | `weapon_forward`, class S, `modelweaver.module.v1` |
 | `models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.obj` and `.module.json` | `weapon_turret`, class S |
 | `models/ships/modules/Booster-Mk1/Booster-Mk1.obj` and `.module.json` | `engine`, class M |
@@ -27,7 +43,7 @@ The player ship starts with all five anchors occupied:
 
 This mapping follows the existing type/class pairs and requires no new slot data. Give each module instance a unique anchor ID even when multiple instances share one model file.
 
-Each ship has a `.ship.json` profile in `assets/ships/`, separate from its model files. Keep model, texture and anchor paths project-relative; the profile selects the hull texture explicitly. Define normal/travel speed, acceleration/deceleration, emergency-stop time and RCS response there. Acceleration and braking values express the craft's handling/inertia; do not put per-ship flight tuning in global runtime constants.
+Each ship has a `ship.json` in `assets/ships/<id>/`, separate from model files. Keep model, texture and anchor paths project-relative; the definition selects the hull texture explicitly. Normal/travel speed, acceleration/deceleration, emergency-stop time and RCS response are stored in `configs.flight`, not global runtime constants.
 
 ## Assembly and coordinates
 1. Load and validate anchor/module JSON schemas, types, numeric values and vector dimensions.

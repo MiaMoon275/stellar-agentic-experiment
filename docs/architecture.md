@@ -40,7 +40,7 @@ Each flight task update translates device state to a neutral input snapshot, upd
 | Input adapter | Key/mouse state, UI focus priority, actions | Persistent widget or ship-NodePath mutations |
 | Flight controller | User speed input and rotation/maneuver inputs | Camera or UI layout |
 | Movement simulation | Actual velocity, position, ship-profile acceleration/braking, simple collisions/bounds, time step | Rendering and widget queries |
-| Ship/module adapter | Model resources, ship profile, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
+| Ship/module adapter | JSON asset definitions, model resources, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
 | Weapon logic | Fire request, cooldown, optional energy/ammo and projectile events | Device polling |
 | Camera controller | Normal/travel/idle pose and smoothing | Ship movement or propulsion values |
 | HUD/object list | Presentation of read-only state and UI actions | Authoritative target or ship values |
@@ -53,7 +53,7 @@ At minimum, keep simple data models for `ShipState`, `WorldObject`/`Targetable` 
 A target needs a stable ID, category, display name, world reference and only the status values available for its type. An unmeasured shield value is `unavailable`, not an invented reading. HUD and object list consume the same target state.
 
 ## Scene and object lifecycle
-At startup, load and validate resources, create the scene root and test world, and instantiate the ship with its modules. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding a test scene must not leave duplicate objects or modules. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; headless validation constructs the same deterministic scene without a visible camera task.
+At startup, `game/asset_loader.py` loads versioned ship/module definitions by ID and validates project-relative resources. `game/ship_assembly.py` resolves the selected ship's declared modules against its anchor metadata before the runtime creates the scene root, test world and mounted ship. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding a test scene must not leave duplicate objects or modules. Asset definitions are immutable; per-instance flight values live in `FlightState`. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; headless validation constructs the same deterministic scene without a visible camera task.
 
 Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
 
@@ -69,7 +69,7 @@ The world registry is authoritative for target ID. Raycast hits and list selecti
 ## HUD and resources
 Use Panda3D DirectGUI for the new HUD and windows. Tkinter in the viewer is not a game runtime dependency. The viewer provides verified references for OBJ triangle construction, textures, lighting, camera orbit and anchor orientation. See [Test World and Rendering](test-world-and-rendering.md).
 
-Resolve assets relative to the project root derived from the runtime source path, not the current working directory. A load error identifies the resource and cause; a visual placeholder must not masquerade as the original asset. `requirements.txt` pins Panda3D 1.10.16, matching the verified active environment for the initial runtime.
+Resolve asset definitions by stable ID and their resources relative to the project root derived from the runtime source path, not the current working directory. `game/asset_loader.py` validates JSON structure, schema version, required fields and referenced files; a load error identifies the resource and cause. A visual placeholder must not masquerade as the original asset. `requirements.txt` pins Panda3D 1.10.16, matching the verified active environment for the initial runtime.
 
 ## Configuration and debugging
 Keep validated gameplay defaults centralized. Debug readouts use actual runtime values. Test changes are bounded, visible and resettable, and use a distinct debug path. See [Debugging and Settings](debugging-and-settings.md).

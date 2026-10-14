@@ -143,13 +143,13 @@ class GameRuntime(ShowBase):
         _, self.cube_ids = build_test_world(self.scene_root)
 
         assembly = self.ship_assembly
-        self.player_ship = self.scene_root.attachNewNode("player-ship-interceptor-mk1")
+        self.player_ship = self.scene_root.attachNewNode(f"player-ship-{self.ship_assembly.ship_id}")
         self.player_ship.setPos(PLAYER_SHIP_POSITION)
         hull, hull_center, hull_texture = load_obj_model(
             self.loader,
             self.player_ship,
             assembly.ship_model_path,
-            "Interceptor-Mk1-hull",
+            f"{self.ship_assembly.ship_name}-hull",
             diffuse_texture_path=assembly.ship_texture_path,
         )
         hull.setPos(-hull_center)
@@ -354,7 +354,7 @@ class GameRuntime(ShowBase):
             held_keys=self.held_flight_keys,
             mouse_held=self._left_mouse_held,
             joystick=self._virtual_joystick,
-            ship_name=self.ship_assembly.ship_model_path.stem,
+            ship_name=self.ship_assembly.ship_name,
         )
 
     def _mount_module(self, module: MountedModule, hull_center: Vec3) -> None:
@@ -365,6 +365,7 @@ class GameRuntime(ShowBase):
             self.player_ship,
             module.model_path,
             f"module-{module.anchor_id}",
+            diffuse_texture_path=module.texture_path,
         )
         local_position = Vec3(*module.pose.position) - hull_center
         module_node.setPos(local_position)

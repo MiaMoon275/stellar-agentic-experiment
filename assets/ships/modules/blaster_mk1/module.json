@@ -1,0 +1,13 @@
+{
+  "id": "blaster_mk1",
+  "name": "Blaster-Mk1",
+  "asset_type": "module",
+  "schema_version": 1,
+  "model": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj",
+  "textures": {
+    "diffuse": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.png"
+  },
+  "module_type": "weapon_forward",
+  "mount_metadata": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.module.json",
+  "configs": {}
+}

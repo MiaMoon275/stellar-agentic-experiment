@@ -4,22 +4,17 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from game.asset_loader import load_asset_definition
 
 
 Vector3 = tuple[float, float, float]
 Bounds3 = tuple[Vector3, Vector3]
 
-_SHIP_PROFILE = Path("assets/ships/Interceptor-Mk1.ship.json")
-_REQUIRED_LOADOUT = (
-    ("weapon_forward_01_S", "Blaster-Mk1"),
-    ("weapon_forward_02_S", "Blaster-Mk1"),
-    ("weapon_turret_01_S", "Sentinel-Mk1"),
-    ("engine_01_M", "Booster-Mk1"),
-    ("engine_02_M", "Booster-Mk1"),
-)
 _CLASS_SIZES = {"S": 0.5, "M": 0.8, "L": 1.2}
 _EXPECTED_MOUNTS = {
     "weapon_forward": ("XZ", (0.0, -1.0, 0.0)),
@@ -48,7 +43,9 @@ class MountedModule:
     """One validated module resource and the metadata needed to orient it."""
 
     anchor_id: str
+    module_id: str
     model_path: Path
+    texture_path: Path
     pose: ModulePose
     pivot: Vector3
     module_forward: Vector3
@@ -75,6 +72,8 @@ class ShipFlightProfile:
 class ShipAssembly:
     """Immutable description of the hull and its ordered mounted modules."""
 
+    ship_id: str
+    ship_name: str
     ship_model_path: Path
     ship_texture_path: Path
     flight_profile: ShipFlightProfile
@@ -83,28 +82,19 @@ class ShipAssembly:
 
 def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
     """Load and validate the required Interceptor-Mk1 assembly under project_root."""
+    return resolve_ship_assembly(project_root, "interceptor_mk1")
+
+
+def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipAssembly:
+    """Resolve one ship's game asset definition into validated mount data."""
     root = Path(project_root).expanduser().resolve()
-    profile_path = root / _SHIP_PROFILE
-    profile_data = _mapping(_read_json(profile_path, "Schiffsprofil"), str(profile_path))
-    if profile_data.get("schema") != "spacegame.ship.v1":
-        raise AssemblyError(
-            f"Nicht unterstütztes Schiffsprofilschema in {profile_path}: "
-            f"{profile_data.get('schema')!r}"
-        )
-    if profile_data.get("name") != "Interceptor-Mk1":
-        raise AssemblyError(
-            f"Schiffsname in {profile_path} ist {profile_data.get('name')!r}, "
-            "erwartet wird 'Interceptor-Mk1'"
-        )
-    ship_path = _ship_resource(root, profile_data.get("model"), "Modell", profile_path)
-    anchors_path = _ship_resource(
-        root,
-        profile_data.get("anchors"),
-        "Ankerdefinition",
-        profile_path,
-    )
-    texture_path = _ship_resource(root, profile_data.get("texture"), "Hull-Textur", profile_path)
-    flight_profile = _validate_flight_profile(profile_data.get("flight"), profile_path)
+    ship_asset = load_asset_definition(root, ship_asset_id, "ship")
+    profile_path = ship_asset.definition_path
+    ship_path = ship_asset.model_path
+    anchors_path = ship_asset.anchors_path
+    assert anchors_path is not None
+    texture_path = ship_asset.textures["diffuse"]
+    flight_profile = _validate_flight_profile(ship_asset.configs.get("flight"), profile_path)
     anchor_data = _read_json(anchors_path, "Ankerdefinition")
     anchors = _validate_anchor_document(anchor_data, anchors_path)
     anchor_by_id: dict[str, dict[str, Any]] = {}
@@ -114,7 +104,7 @@ def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
             raise AssemblyError(f"Doppelte Anchor-ID '{anchor_id}' in {anchors_path}")
         anchor_by_id[anchor_id] = anchor
 
-    required_ids = {anchor_id for anchor_id, _ in _REQUIRED_LOADOUT}
+    required_ids = {assignment.anchor_id for assignment in ship_asset.modules}
     actual_ids = set(anchor_by_id)
     missing_ids = sorted(required_ids - actual_ids)
     unexpected_ids = sorted(actual_ids - required_ids)
@@ -127,24 +117,26 @@ def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
         raise AssemblyError(f"Ankerbestand in {anchors_path} weicht vom Loadout ab ({'; '.join(details)})")
 
     mounted: list[MountedModule] = []
-    for anchor_id, module_name in _REQUIRED_LOADOUT:
+    for assignment in ship_asset.modules:
+        anchor_id = assignment.anchor_id
         anchor = anchor_by_id[anchor_id]
-        module_dir = root / "models" / "ships" / "modules" / module_name
-        metadata_path = module_dir / f"{module_name}.module.json"
-        metadata = _read_json(metadata_path, f"Modul '{module_name}'")
-        module = _validate_module_document(metadata, metadata_path, module_name)
-        _validate_compatibility(anchor, module, anchor_id, metadata_path)
-
-        model_path = module_dir / f"{module_name}.obj"
-        if not model_path.is_file():
+        module_asset = load_asset_definition(root, assignment.module_id, "module")
+        metadata_path = module_asset.mount_metadata_path
+        assert metadata_path is not None
+        metadata = _read_json(metadata_path, f"Modul '{module_asset.name}'")
+        module = _validate_module_document(metadata, metadata_path, module_asset.name)
+        if module["type"] != module_asset.module_type:
             raise AssemblyError(
-                f"Modell für Anker '{anchor_id}' und Modul '{module_name}' fehlt: {model_path}"
+                f"module_type in {module_asset.definition_path} stimmt nicht mit {metadata_path} überein"
             )
+        _validate_compatibility(anchor, module, anchor_id, metadata_path)
 
         mounted.append(
             MountedModule(
                 anchor_id=anchor_id,
-                model_path=model_path.resolve(),
+                module_id=module_asset.id,
+                model_path=module_asset.model_path,
+                texture_path=module_asset.textures["diffuse"],
                 pose=ModulePose(
                     position=_vector3(anchor["position"], f"Anker '{anchor_id}' position"),
                     forward=_vector3(anchor["forward"], f"Anker '{anchor_id}' forward"),
@@ -157,6 +149,8 @@ def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
         )
 
     return ShipAssembly(
+        ship_id=ship_asset.id,
+        ship_name=ship_asset.name,
         ship_model_path=ship_path,
         ship_texture_path=texture_path,
         flight_profile=flight_profile,
@@ -164,22 +158,20 @@ def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
     )
 
 
-def _ship_resource(project_root: Path, value: Any, label: str, profile_path: Path) -> Path:
-    if not isinstance(value, str) or not value.strip():
-        raise AssemblyError(f"Ungültiges Schiffsprofil in {profile_path}: '{label}' muss ein projekt-relativer Pfad sein")
-    relative_path = Path(value)
-    if relative_path.is_absolute() or ".." in relative_path.parts:
-        raise AssemblyError(f"Ungültiger projekt-relativer {label}-Pfad in {profile_path}: {value!r}")
-    resource_path = (project_root / relative_path).resolve()
-    if not resource_path.is_relative_to(project_root):
-        raise AssemblyError(f"{label}-Pfad verlässt das Projektverzeichnis in {profile_path}")
-    if not resource_path.is_file():
-        raise AssemblyError(f"{label} fehlt laut Schiffsprofil {profile_path}: {resource_path}")
-    return resource_path
-
-
 def _validate_flight_profile(value: Any, profile_path: Path) -> ShipFlightProfile:
     flight = _mapping(value, f"{profile_path}: flight")
+    allowed_fields = {
+        "maximum_normal_speed_mps", "maximum_travel_speed_mps",
+        "normal_acceleration_mps2", "travel_acceleration_mps2",
+        "normal_deceleration_mps2", "travel_deceleration_mps2",
+        "emergency_stop_seconds", "maximum_strafe_speed_mps",
+        "strafe_acceleration_mps2", "strafe_damping",
+    }
+    unknown_fields = set(flight) - allowed_fields
+    if unknown_fields:
+        raise AssemblyError(
+            f"Unbekannte Flugkonfiguration in {profile_path}: {', '.join(sorted(unknown_fields))}"
+        )
 
     def positive(name: str) -> float:
         number = flight.get(name)
@@ -246,7 +238,7 @@ def _read_json(path: Path, resource_label: str) -> Any:
 
 
 def _mapping(value: Any, context: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         raise AssemblyError(f"Ungültiges Schema in {context}: Objekt erwartet")
     return value
 
