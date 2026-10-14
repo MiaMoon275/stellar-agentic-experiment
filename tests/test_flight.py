@@ -1,3 +1,4 @@
+import math
 import unittest
 
 from panda3d.core import (
@@ -7,6 +8,7 @@ from panda3d.core import (
     PerspectiveLens,
     Point2,
     Point3,
+    Vec2,
     Vec3,
 )
 
@@ -15,6 +17,7 @@ from game.flight import (
     FlightInput,
     FlightState,
     adjust_propulsion,
+    ease_joystick_to_center,
     move_virtual_joystick,
     toggle_horizon_recovery,
     toggle_travel_drive,
@@ -268,6 +271,37 @@ class FlightStateTests(unittest.TestCase):
         expected_orientation.setFromAxisAngle(heading, Vec3.up())
         self.assertGreater(abs(state.orientation.dot(expected_orientation)), 0.9999)
 
+    def test_mouse_release_preserves_actual_heading_after_combined_maneuvers(self) -> None:
+        state = FlightState()
+        maneuvers = (
+            (0.22, 0.16, 140),
+            (-0.18, 0.12, 90),
+            (0.12, -0.20, 120),
+        )
+        for joystick_x, joystick_y, frame_count in maneuvers:
+            for _ in range(frame_count):
+                update_flight(
+                    state,
+                    FlightInput(
+                        mouse_held=True,
+                        joystick_x=joystick_x,
+                        joystick_y=joystick_y,
+                    ),
+                    1 / 60,
+                    self.config,
+                )
+
+        forward = state.orientation.xform(Vec3(0, 1, 0))
+        actual_heading = math.degrees(math.atan2(-forward.x, forward.y))
+        self.assertAlmostEqual(state.heading_degrees, actual_heading, places=4)
+        target = LQuaternionf()
+        target.setFromAxisAngle(actual_heading, Vec3.up())
+
+        for _ in range(360):
+            update_flight(state, FlightInput(), 1 / 60, self.config)
+
+        self.assertGreater(abs(state.orientation.dot(target)), 0.9999)
+
     def test_virtual_joystick_clamps_and_maps_mouse_up_to_positive_pitch(self) -> None:
         right_x, right_y = move_virtual_joystick(0.0, 0.0, 1000, 0, 1000, 0.3)
         self.assertAlmostEqual(right_x, 0.3)
@@ -279,6 +313,15 @@ class FlightStateTests(unittest.TestCase):
 
         diagonal_x, diagonal_y = move_virtual_joystick(0.0, 0.0, 1000, -1000, 1000, 0.3)
         self.assertAlmostEqual((diagonal_x**2 + diagonal_y**2) ** 0.5, 0.3, places=6)
+
+    def test_virtual_joystick_returns_smoothly_to_center(self) -> None:
+        initial = Vec2(0.3, -0.15)
+        returned = ease_joystick_to_center(initial, 1 / 60, self.config.attitude_recovery_seconds)
+        expected_ratio = math.exp(-1 / 60 / self.config.attitude_recovery_seconds)
+        self.assertAlmostEqual(returned.x / initial.x, expected_ratio, places=6)
+        self.assertAlmostEqual(returned.y / initial.y, expected_ratio, places=6)
+        self.assertGreater(returned.length(), 0.0)
+        self.assertLess(returned.length(), initial.length())
 
     def test_mouse_turn_banks_gently_then_levels_without_more_input(self) -> None:
         update_flight(
@@ -353,6 +396,24 @@ class FollowCameraTests(unittest.TestCase):
         self.assertTrue(lens.project(ship_in_camera, film_position))
         self.assertLess(film_position.y, 0.0)
         self.assertGreater(film_position.y, -0.5)
+
+    def test_camera_uses_attitude_recovery_timing_while_ship_levels(self) -> None:
+        state = FlightState(horizon_recovery_active=True)
+        scene_root = NodePath(PandaNode("camera-recovery-root"))
+        camera_node = scene_root.attachNewNode("camera")
+        camera = FollowCamera(camera_node, PerspectiveLens(), recovery_seconds=0.8)
+        camera.reset(state)
+        start_position = Vec3(camera_node.getPos())
+        state.orientation.setFromAxisAngle(30.0, Vec3.right())
+        desired_position, _ = camera._desired_pose(state)
+
+        camera.update(state, 1 / 60)
+
+        actual_fraction = (camera_node.getPos() - start_position).length() / (
+            desired_position - start_position
+        ).length()
+        expected_fraction = 1.0 - math.exp(-(1 / 60) / 0.8)
+        self.assertAlmostEqual(actual_fraction, expected_fraction, places=5)
 
     def test_camera_up_tracks_ship_through_vertical_orientation(self) -> None:
         for pitch in (89.9, 90.0, -89.9, -90.0):

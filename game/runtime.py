@@ -24,6 +24,7 @@ from game.flight import (
     FlightInput,
     FlightState,
     adjust_propulsion,
+    ease_joystick_to_center,
     move_virtual_joystick,
     toggle_horizon_recovery,
     toggle_travel_drive,
@@ -71,6 +72,7 @@ class GameRuntime(ShowBase):
         self._mouse_captured = False
         self._window_focused = True
         self._virtual_joystick = Vec2(0, 0)
+        self._joystick_return_active = False
         self._joystick_marker: NodePath | None = None
         if headless:
             super().__init__(windowType="none")
@@ -80,7 +82,11 @@ class GameRuntime(ShowBase):
         if not headless:
             self._create_joystick_indicator()
         self.follow_camera = (
-            FollowCamera(self.camera, self.camLens)
+            FollowCamera(
+                self.camera,
+                self.camLens,
+                self.flight_config.attitude_recovery_seconds,
+            )
             if not headless and self.camera is not None
             else None
         )
@@ -113,6 +119,8 @@ class GameRuntime(ShowBase):
         )
         self.held_flight_keys.clear()
         self._left_mouse_held = False
+        self._virtual_joystick = Vec2(0, 0)
+        self._joystick_return_active = False
         self._release_mouse_capture()
         self._install_lighting(self.scene_root)
         _, self.cube_ids = build_test_world(self.scene_root)
@@ -155,34 +163,19 @@ class GameRuntime(ShowBase):
     def _set_left_mouse(self, pressed: bool) -> None:
         self._left_mouse_held = pressed
         if pressed:
+            self._joystick_return_active = False
             self._virtual_joystick = Vec2(0, 0)
             self._update_joystick_indicator()
             self._capture_mouse()
         else:
-            self._virtual_joystick = Vec2(0, 0)
-            self._update_joystick_indicator()
+            self._joystick_return_active = True
             self._release_mouse_capture()
 
     def _create_joystick_indicator(self) -> None:
-        radius = self.flight_config.joystick_radius_aspect2d
         indicator_root = self.aspect2d.attachNewNode("mouse-joystick-indicator")
         indicator_root.setScale(self.user_config.joystick_visual_scale)
         indicator_root.setColorScale(1, 1, 1, self.user_config.joystick_opacity)
         indicator_root.setTransparency(TransparencyAttrib.M_alpha)
-        ring = LineSegs("mouse-joystick-ring")
-        ring.setThickness(1.5)
-        ring.setColor(0.3, 0.9, 0.82, 0.58)
-        segments = 48
-        for index in range(segments + 1):
-            angle = 2.0 * math.pi * index / segments
-            point = (radius * math.cos(angle), 0, radius * math.sin(angle))
-            if index == 0:
-                ring.moveTo(*point)
-            else:
-                ring.drawTo(*point)
-        ring_path = indicator_root.attachNewNode(ring.create())
-        ring_path.setTransparency(TransparencyAttrib.M_alpha)
-
         marker = LineSegs("mouse-joystick-marker")
         marker.setThickness(2.0)
         marker.setColor(0.95, 0.75, 0.36, 0.9)
@@ -238,6 +231,7 @@ class GameRuntime(ShowBase):
         self.held_flight_keys.clear()
         self._left_mouse_held = False
         self._virtual_joystick = Vec2(0, 0)
+        self._joystick_return_active = False
         self._update_joystick_indicator()
         self._release_mouse_capture()
         self.flight_state.mouse_was_held = False
@@ -278,8 +272,6 @@ class GameRuntime(ShowBase):
             )
             self._virtual_joystick = Vec2(joystick_x, joystick_y)
             self._center_mouse_pointer()
-        self._update_joystick_indicator()
-
         keys = self.held_flight_keys
         controls = FlightInput(
             up="w" in keys,
@@ -293,6 +285,15 @@ class GameRuntime(ShowBase):
             joystick_y=self._virtual_joystick.y if self._left_mouse_held else 0.0,
         )
         update_flight(self.flight_state, controls, dt, self.flight_config)
+        if self._joystick_return_active:
+            self._virtual_joystick = ease_joystick_to_center(
+                self._virtual_joystick,
+                dt,
+                self.flight_config.attitude_recovery_seconds,
+            )
+            if self._virtual_joystick.lengthSquared() == 0.0:
+                self._joystick_return_active = False
+        self._update_joystick_indicator()
         self.player_ship.setQuat(self.flight_state.orientation)
         self.player_ship.setPos(self.player_ship, self.flight_state.displacement)
         self.flight_state.position = self.player_ship.getPos()

@@ -12,12 +12,18 @@ from game.flight import FlightState
 class FollowCamera:
     """Follow ship pose without writing to or advancing the ship state."""
 
-    def __init__(self, camera: NodePath, lens: Lens) -> None:
+    def __init__(
+        self,
+        camera: NodePath,
+        lens: Lens,
+        recovery_seconds: float = 0.8,
+    ) -> None:
         self.camera = camera
         self.lens = lens
         self._position: Vec3 | None = None
         self._look_point: Vec3 | None = None
         self._transition_seconds = 0.2
+        self._recovery_seconds = max(0.0, recovery_seconds)
 
     def reset(self, state: FlightState) -> None:
         """Place the camera at the correct initial pose without a startup glide."""
@@ -33,7 +39,12 @@ class FollowCamera:
             self.reset(state)
             return
 
-        blend = 1.0 - math.exp(-max(0.0, dt) / self._transition_seconds)
+        transition_seconds = (
+            self._recovery_seconds
+            if state.horizon_recovery_active and self._recovery_seconds > 0.0
+            else self._transition_seconds
+        )
+        blend = 1.0 - math.exp(-max(0.0, dt) / transition_seconds)
         self._position += (desired_position - self._position) * blend
         self._look_point += (desired_look_point - self._look_point) * blend
         self.camera.setPos(self._position)

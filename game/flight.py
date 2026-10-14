@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from panda3d.core import LQuaternionf, Vec3
+from panda3d.core import LQuaternionf, Vec2, Vec3
 
 
 @dataclass(frozen=True)
@@ -92,6 +92,17 @@ def move_virtual_joystick(
     return joystick_x, joystick_y
 
 
+def ease_joystick_to_center(joystick: Vec2, dt: float, recovery_seconds: float) -> Vec2:
+    """Decay a released virtual-stick position using the attitude recovery timing."""
+    if recovery_seconds <= 0.0:
+        return Vec2(0, 0)
+    blend = 1.0 - math.exp(-max(0.0, dt) / recovery_seconds)
+    result = joystick * (1.0 - blend)
+    if result.lengthSquared() < 1e-6:
+        return Vec2(0, 0)
+    return result
+
+
 def adjust_propulsion(state: FlightState, direction: int, config: FlightConfig) -> None:
     """Apply one wheel event, clamping the persistent propulsion setpoint."""
     state.propulsion_percent = max(
@@ -143,7 +154,6 @@ def update_flight(
     joystick_x = max(-1.0, min(1.0, controls.joystick_x / config.joystick_radius_aspect2d))
     joystick_y = max(-1.0, min(1.0, controls.joystick_y / config.joystick_radius_aspect2d))
     yaw_degrees = -joystick_x * config.maximum_mouse_rotation_degrees_per_second * dt
-    state.heading_degrees += yaw_degrees
     pitch_degrees = joystick_y * config.maximum_mouse_rotation_degrees_per_second * dt
     previous_bank = state.bank_degrees
     bank_target = max(
@@ -178,6 +188,8 @@ def update_flight(
     _rotate_local(state, state.bank_degrees - previous_bank, Vec3(0, 1, 0))
     if state.horizon_recovery_active and not controls.mouse_held and not manual_roll_active:
         _recover_horizon(state, dt, config)
+    if not state.horizon_recovery_active:
+        _update_heading_from_orientation(state)
 
     maximum_speed = config.maximum_normal_speed + (
         config.maximum_travel_speed - config.maximum_normal_speed
@@ -276,3 +288,9 @@ def _recover_horizon(state: FlightState, dt: float, config: FlightConfig) -> Non
         current.getK() + (target.getK() - current.getK()) * blend,
     )
     state.orientation.normalize()
+
+
+def _update_heading_from_orientation(state: FlightState) -> None:
+    forward = state.orientation.xform(Vec3(0, 1, 0))
+    if forward.x * forward.x + forward.y * forward.y > 1e-4:
+        state.heading_degrees = math.degrees(math.atan2(-forward.x, forward.y))
