@@ -21,11 +21,12 @@ class FlightConfig:
     maximum_strafe_speed: float = 30.0
     strafe_damping: float = 0.90
     maximum_mouse_rotation_degrees_per_second: float = 120.0
+    mouse_response_exponent: float = 1.3
     maximum_roll_degrees_per_second: float = 90.0
     roll_response_seconds: float = 0.12
     maximum_bank_degrees: float = 18.0
     bank_response_seconds: float = 0.12
-    attitude_recovery_seconds: float = 0.8
+    attitude_recovery_seconds: float = 1.0
     joystick_radius_aspect2d: float = 0.3
     travel_transition_seconds: float = 0.35
 
@@ -151,8 +152,14 @@ def update_flight(
     else:
         state.travel_blend = target_blend
 
-    joystick_x = max(-1.0, min(1.0, controls.joystick_x / config.joystick_radius_aspect2d))
-    joystick_y = max(-1.0, min(1.0, controls.joystick_y / config.joystick_radius_aspect2d))
+    joystick_x = _shape_mouse_axis(
+        max(-1.0, min(1.0, controls.joystick_x / config.joystick_radius_aspect2d)),
+        config.mouse_response_exponent,
+    )
+    joystick_y = _shape_mouse_axis(
+        max(-1.0, min(1.0, controls.joystick_y / config.joystick_radius_aspect2d)),
+        config.mouse_response_exponent,
+    )
     yaw_degrees = -joystick_x * config.maximum_mouse_rotation_degrees_per_second * dt
     pitch_degrees = joystick_y * config.maximum_mouse_rotation_degrees_per_second * dt
     previous_bank = state.bank_degrees
@@ -241,6 +248,11 @@ def _rotate_local(state: FlightState, angle_degrees: float, axis: Vec3) -> None:
     delta.setFromAxisAngle(angle_degrees, axis)
     state.orientation = delta * state.orientation
     state.orientation.normalize()
+
+
+def _shape_mouse_axis(value: float, exponent: float) -> float:
+    """Soften small mouse-stick inputs while retaining full response at the edge."""
+    return math.copysign(abs(value) ** max(1.0, exponent), value)
 
 
 def _update_strafe_axis(

@@ -106,6 +106,36 @@ class FlightStateTests(unittest.TestCase):
         self.assertGreater(yaw.orientation.xform(Vec3(0, 1, 0)).x, 0.0)
         self.assertGreater(pitch.orientation.xform(Vec3(0, 1, 0)).z, 0.0)
 
+    def test_mouse_response_softens_center_without_changing_maximum_rate(self) -> None:
+        center_input = FlightState()
+        edge_input = FlightState()
+        config = FlightConfig(maximum_bank_degrees=0.0)
+        dt = 0.1
+        update_flight(
+            center_input,
+            FlightInput(mouse_held=True, joystick_x=0.15),
+            dt,
+            config,
+        )
+        update_flight(
+            edge_input,
+            FlightInput(mouse_held=True, joystick_x=0.3),
+            dt,
+            config,
+        )
+
+        expected_center_angle = (
+            config.maximum_mouse_rotation_degrees_per_second
+            * 0.5**config.mouse_response_exponent
+            * dt
+        )
+        self.assertAlmostEqual(center_input.orientation.getAngle(), expected_center_angle, places=3)
+        self.assertAlmostEqual(
+            edge_input.orientation.getAngle(),
+            config.maximum_mouse_rotation_degrees_per_second * dt,
+            places=3,
+        )
+
     def test_throttle_persists_forward_motion_and_zero_stops_immediately(self) -> None:
         self.state.position = Vec3(0, 0, 0)
         adjust_propulsion(self.state, 1, self.config)
