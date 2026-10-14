@@ -1,0 +1,167 @@
+{
+  "schema": "modelweaver.anchors.v1",
+  "units": "m",
+  "forward": "+Y",
+  "anchors": [
+    {
+      "name": "weapon_forward_01_S",
+      "type": "weapon_forward",
+      "class": "S",
+      "position": [
+        1.6,
+        2.6,
+        0.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.4,
+          0.0,
+          -0.35
+        ],
+        "max": [
+          0.4,
+          1.6,
+          0.35
+        ]
+      }
+    },
+    {
+      "name": "weapon_forward_02_S",
+      "type": "weapon_forward",
+      "class": "S",
+      "position": [
+        -1.6,
+        2.6,
+        0.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.4,
+          0.0,
+          -0.35
+        ],
+        "max": [
+          0.4,
+          1.6,
+          0.35
+        ]
+      }
+    },
+    {
+      "name": "weapon_turret_01_S",
+      "type": "weapon_turret",
+      "class": "S",
+      "position": [
+        0.0,
+        -2.3,
+        1.1864
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.75,
+          -0.75,
+          0.0
+        ],
+        "max": [
+          0.75,
+          0.75,
+          0.8
+        ]
+      }
+    },
+    {
+      "name": "engine_01_M",
+      "type": "engine",
+      "class": "M",
+      "position": [
+        0.9,
+        -4.9,
+        0.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.8,
+          -4.4,
+          -0.75
+        ],
+        "max": [
+          0.8,
+          0.0,
+          0.75
+        ]
+      }
+    },
+    {
+      "name": "engine_02_M",
+      "type": "engine",
+      "class": "M",
+      "position": [
+        -0.9,
+        -4.9,
+        0.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.8,
+          -4.4,
+          -0.75
+        ],
+        "max": [
+          0.8,
+          0.0,
+          0.75
+        ]
+      }
+    }
+  ]
+}

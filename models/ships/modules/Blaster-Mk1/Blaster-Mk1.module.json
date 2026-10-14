@@ -1,0 +1,45 @@
+{
+  "schema": "modelweaver.module.v1",
+  "name": "Blaster-Mk1",
+  "type": "weapon_forward",
+  "class": "S",
+  "pivot": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "forward": [
+    0.0,
+    1.0,
+    0.0
+  ],
+  "up": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "mount_face": {
+    "plane": "XZ",
+    "size": [
+      0.5,
+      0.5
+    ],
+    "normal": [
+      0.0,
+      -1.0,
+      0.0
+    ]
+  },
+  "envelope": {
+    "min": [
+      -0.3999,
+      0.0,
+      -0.25
+    ],
+    "max": [
+      0.3999,
+      1.58,
+      0.33
+    ]
+  }
+}

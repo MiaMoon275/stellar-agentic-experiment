@@ -1,0 +1,93 @@
+# Implementation Plan
+
+Packages follow verified assets and system dependencies. Integrate them sequentially; do not parallelize work that changes the same runtime/UI files. The documentation index is in [README](README.md). Allow at most three review/fix rounds per package, as defined by [Quality and Acceptance](quality-and-acceptance.md).
+
+## P1 - Runtime and resource foundation
+- **Goal:** Establish a reproducible Panda3D game runtime and asset paths.
+- **Prerequisites:** Repository and viewer reviewed; Panda3D 1.10.16 is installed in the active environment but not pinned.
+- **Systems:** Startup, dependency declaration, resource resolution, logging.
+- **Deliverables:** Declared/pinnable dependency, documented launch command, basic window and resource-aware load errors.
+- **Acceptance:** A clean launch outside the repository working directory resolves assets; application closes cleanly.
+- **Dependencies:** None.
+- **Definition of done:** Version choice documented, project manifest and startup instructions exist; no game systems are assumed.
+
+## P2 - Model pipeline and ship assembly
+- **Goal:** Render hull and complete five-module loadout correctly.
+- **Prerequisites:** P1; OBJ/texture pipeline selected and tested.
+- **Systems:** Asset loader, ship node hierarchy, JSON validation.
+- **Deliverables:** `Interceptor-Mk1` with 2 Blasters, 1 Sentinel and 2 Boosters, each exactly once on its defined anchor.
+- **Acceptance:** Slot positions/orientations within 0.01 m/1 degree; repeated scene construction creates no duplicates; missing/invalid assets produce precise errors.
+- **Dependencies:** P1.
+- **Definition of done:** All five anchors checked visually/automatically, textures visible and resource mapping documented.
+
+## P3 - Test world and collisions
+- **Goal:** Build a fixed spatial test environment.
+- **Prerequisites:** P2.
+- **Systems:** World setup, test objects, collision, bounds, debug axes.
+- **Deliverables:** Grid, scale cubes, station, gate, enemy, neutral objects and repeatable start positions.
+- **Acceptance:** Repeated starts produce identical IDs/positions; simple collision and world boundary can be triggered.
+- **Dependencies:** P2.
+- **Definition of done:** The world supports visual and close-range tests without random placement.
+
+## P4 - Flight controller and propulsion
+- **Goal:** Implement time-based arcade movement, rotation, throttle and travel-drive switching.
+- **Prerequisites:** P2 and P3.
+- **Systems:** Input adapter, flight state, movement simulation.
+- **Deliverables:** Mouse, WASD, Q/E, wheel and T behavior from [Flight Controls and Camera](flight-controls-and-camera.md).
+- **Acceptance:** Zero propulsion stops translation but permits rotation; limits and travel transitions meet measured criteria.
+- **Dependencies:** P1-P3.
+- **Definition of done:** Input respects focus, uses `dt`/fixed steps and is repeatable; zero-state regression test passes.
+
+## P5 - Follow camera
+- **Goal:** Integrate normal, travel and idle camera behavior.
+- **Prerequisites:** P4 provides authoritative pose and mode.
+- **Systems:** Camera controller, FOV/distance, optional effects.
+- **Deliverables:** Stable follow camera and smooth mode transitions without artificial idle translation.
+- **Acceptance:** Camera follows abrupt turns without uncontrolled roll; travel effects blend in/out; idle stays with ship.
+- **Dependencies:** P4.
+- **Definition of done:** All three states and transitions tested in the world; camera does not alter flight values.
+
+## P6 - Weapons and world target selection
+- **Goal:** Add right-button continuous fire and one target ID.
+- **Prerequisites:** P3 and P4.
+- **Systems:** Weapon cooldown, projectile/test effect, object registry, raycast and target marker.
+- **Deliverables:** Repeated fire requests limited by cooldown; interactive test objects selectable in the world.
+- **Acceptance:** UI clicks do not fire; empty-space click clears target; nearest valid hit wins.
+- **Dependencies:** P3-P4.
+- **Definition of done:** Object IDs and selection events are independent from rendering and tested.
+
+## P7 - HUD and status state
+- **Goal:** Implement the screen layout and target/ship status with DirectGUI.
+- **Prerequisites:** P6 provides target ID; ship status model is defined.
+- **Systems:** HUD, ship status/test values, input focus.
+- **Deliverables:** All six HUD regions, placeholders and status bars.
+- **Acceptance:** No overlap at 16:9/4:3/narrow sizes; unknown values are not presented as measurements; target selection stays synchronized.
+- **Dependencies:** P4 and P6.
+- **Definition of done:** UI reads rather than owns state; resize and focus tests pass.
+
+## P8 - Object list and filters
+- **Goal:** Add interactive table list with three categories and shared target selection.
+- **Prerequisites:** P6 and P7.
+- **Systems:** Object registry, list, filters and target commands.
+- **Deliverables:** `All`, `Enemies`, `Stationary`, scrolling and row selection.
+- **Acceptance:** Filter rows match categories; selection uses same ID as world click; filtering does not change target.
+- **Dependencies:** P6-P7.
+- **Definition of done:** Removed objects and empty filter states display correctly.
+
+## P9 - Windows, settings and debug
+- **Goal:** Integrate movable/dockable Settings and Debug windows.
+- **Prerequisites:** P7 and P8; window rules in [Window Management](window-management.md).
+- **Systems:** DirectGUI window base, focus/Z-order, settings and debug readouts.
+- **Deliverables:** Two windows, safe settings, technical readouts and debug toggles.
+- **Acceptance:** Drag/dock/focus/resize work; debug values come from runtime; reset restores defined defaults.
+- **Dependencies:** P7-P8.
+- **Definition of done:** GUI input cannot trigger flight/fire; debug changes are explicit and bounded.
+
+## P10 - End-to-end acceptance
+- **Goal:** Verify quality and protect existing viewer resources.
+- **Prerequisites:** P1-P9.
+- **Systems:** Entire application, documentation, startup/acceptance workflow.
+- **Deliverables:** Repeatable test run and documented remaining non-critical issues.
+- **Acceptance:** Execute all criteria in [Quality and Acceptance](quality-and-acceptance.md); no critical runtime errors.
+- **Dependencies:** P1-P9.
+- **Definition of done:** No package exceeds three review/fix rounds; criteria status and known limitations are recorded.

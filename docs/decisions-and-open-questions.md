@@ -1,0 +1,41 @@
+# Decisions and Open Questions
+
+This document separates verified facts, normative project decisions and unresolved assumptions. A design decision is not evidence that the corresponding code exists.
+
+## Verified facts
+- Before this documentation was added, the visible repository contained `model-viewer.py` and `models/`; it had no `docs/` folder, project manifest, game entry point or game runtime.
+- `model-viewer.py` uses Panda3D `ShowBase`, creates a render window with `windowType="none"` as a child of a Tkinter frame, and steps Panda tasks through Tkinter `after`. Its visible UI is Tkinter.
+- The active Python environment has Panda3D 1.10.16. The repository does not pin that version.
+- The viewer has a custom Wavefront OBJ parser for `v`, `vt` and `f`, including negative OBJ indices and fan triangulation. It builds geometry with vertex normals and UVs. It loads a diffuse texture from an MTL `map_Kd` reference or a matching image filename; it is not a general MTL importer.
+- The viewer uses ambient and directional light, two-sided geometry, linear/mipmap texture filtering and anisotropic filtering. Its orbit camera is a preview camera, not a game camera.
+- `Interceptor-Mk1.anchors.json` declares `modelweaver.anchors.v1`, units in meters and forward `+Y`. It defines five anchors: two S `weapon_forward`, one S `weapon_turret` and two M `engine` anchors.
+- Available module definitions use `modelweaver.module.v1`: `Blaster-Mk1` (S, `weapon_forward`), `Sentinel-Mk1` (S, `weapon_turret`) and `Booster-Mk1` (M, `engine`). Each model folder contains OBJ, MTL and PNG assets.
+- The viewer filters modules by type/class, mount face, clearance and envelope. On manual selection, it places a module at its anchor and orients it to the anchor forward/up vectors. It does not automatically assemble a complete player loadout.
+- In the viewer, WASD-QE, the wheel and mouse buttons navigate the preview camera. These bindings are not evidence of game controls.
+
+## Normative decisions
+- Build the game runtime on Panda3D and implement its GUI with Panda3D DirectGUI. Keep Tkinter limited to the preview tool.
+- Use Z-up and ship forward `+Y`, matching the existing anchor data. Anchor units are meters.
+- The initial player ship is `Interceptor-Mk1`, fully and exactly equipped with two `Blaster-Mk1`, one `Sentinel-Mk1` and two `Booster-Mk1` modules, each on a compatible existing anchor. This fills all five slots without inventing slot data.
+- Store the selected target as one authoritative world-state ID. 3D hits and list selections update the same state.
+- Separate flight, camera, world state and UI. DirectGUI displays data and sends actions but does not own game logic.
+- Do not introduce another GUI or physics framework for this prototype. Evaluate Panda3D mechanisms first.
+- Speeds and time values in [Flight Controls and Camera](flight-controls-and-camera.md) are initial proposed tuning values, not measurements of the existing project.
+
+## Rejected approaches
+- Reusing the viewer's Tkinter interface for the HUD would couple the game to a second GUI toolkit used only by the preview. DirectGUI is consistent with a Panda3D game.
+- Reusing the viewer orbit controls as the game camera would not follow player ship orientation and would conflict with mouse piloting.
+- Storing selected list rows as an independent target state could desynchronize 3D selection and list display; both must use the same world ID.
+- A complex spaceflight/physics model is unnecessary for the requested arcade behavior and introduces extra untestable parameters.
+
+## Open questions and assumptions
+- **Runtime dependency:** Is Panda3D 1.10.16 the intended reproducible project version? Pin a version and add a manifest before runtime implementation.
+- **Startup window:** Desired window size, fullscreen behavior and supported resolution range are not established by existing code or project rules.
+- **Weapon tuning:** Damage, projectile speed, cooldown, ammunition/energy and hit response are absent from module metadata. The first firing test may use visual projectiles/markers, but must not imply unprovided values are existing facts.
+- **Shield/hull model:** No damage or status simulation is verified. Any dummy values must be explicitly identified as test data.
+- **Hull interpretation:** The viewer uses a custom OBJ parser, ignores OBJ normals and general material parameters, and is not a complete material importer. Decide whether this is sufficient or whether Panda3D's native loader correctly handles all assets before selecting a runtime pipeline.
+- **Turret behavior:** Metadata proves the turret type and `swept_radius`, but not whether/how it rotates in-game. Keep it static during initial assembly unless a separate tested requirement is added.
+- **Collision shape:** No hitboxes are present. Define simple sphere/box shapes for the test world and compare them against model scale.
+- **Asset license/distribution:** This cannot be established from the visible files and must be checked before external release.
+
+The unresolved items do not block a first test scene, except choosing a reproducible Panda3D dependency. Unverified values must be labeled as configurable prototype/test data.

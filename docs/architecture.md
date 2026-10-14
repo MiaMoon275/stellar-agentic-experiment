@@ -1,0 +1,78 @@
+# Architecture
+
+## Current state and principles
+Panda3D is the intended runtime and 3D engine. The repository does not yet contain a game application: `model-viewer.py` is a standalone preview tool using Panda3D `ShowBase`, Tkinter windows and a Panda task loop stepped by Tkinter `after`. There is no game scene manager, flight simulation, game camera, target manager, game GUI or game configuration.
+
+The active Python environment reports Panda3D 1.10.16. Without a project manifest this is not a reproducible project requirement. Pin and document the chosen dependency version before the first runtime milestone.
+
+Principles:
+- One game state owns authoritative data; UI and camera only present or consume it.
+- Simulation is time-based and independent of render frequency.
+- Systems communicate through small state snapshots or explicit actions, not mutual widget/NodePath manipulation.
+- World objects are registered and expose a shared target representation.
+- Panda3D `NodePath` objects belong to the scene/presentation layer; game rules and resource metadata do not depend on widgets.
+
+## Runtime and data flow
+The target architecture is a Panda3D `ShowBase` application with one world root and named Panda tasks. No application class or source-module path is claimed to exist. The first implementation package defines new files and boundaries.
+
+```mermaid
+flowchart LR
+  I[Input adapter] --> C[Flight and action state]
+  C --> S[Simulation: movement, weapons, status]
+  S --> W[World objects and target state]
+  S --> P[Presentation: ship and effects]
+  W --> P
+  S --> V[Camera controller]
+  W --> U[HUD and object list]
+  S --> U
+  U --> G[DirectGUI window manager]
+  G --> I
+```
+
+Each simulation step reads input, updates controlled state, calculates movement/actions, then updates presentation. Use a fixed simulation step with an accumulator (initial target 1/60 s) for repeatable movement; rendering may run at another frequency. Clamp large time gaps after pause/focus loss rather than applying an unbounded movement step.
+
+## Responsibilities and boundaries
+
+| System | Owns or decides | Must not own |
+|---|---|---|
+| Application/task orchestration | Startup, runtime/window lifecycle, task order | Flight rules or HUD content |
+| World/object registry | Registered objects, IDs, categories, lifecycle and selected target | Widget state or flight input |
+| Input adapter | Key/mouse state, UI focus priority, actions | Persistent widget or ship-NodePath mutations |
+| Flight controller | Propulsion setpoint and rotation/maneuver inputs | Camera or UI layout |
+| Movement simulation | Velocity, position, simple collisions/bounds, time step | Rendering and widget queries |
+| Ship/module adapter | Model resources, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
+| Weapon logic | Fire request, cooldown, optional energy/ammo and projectile events | Device polling |
+| Camera controller | Normal/travel/idle pose and smoothing | Ship movement or propulsion values |
+| HUD/object list | Presentation of read-only state and UI actions | Authoritative target or ship values |
+| Window manager | Visibility, focus, Z-order, position and docking state | Game logic or ship input interpretation |
+| Debug/settings | Readouts and validated test parameters | Unrequested changes to normal gameplay |
+
+## State and interfaces
+At minimum, keep simple data models for `ShipState`, `WorldObject`/`Targetable` and `WindowState`. These are responsibility names, not existing classes or APIs. UI actions such as target changes and travel-drive toggles are commands to the owning logic. Displays read snapshots or read-only values.
+
+A target needs a stable ID, category, display name, world reference and only the status values available for its type. An unmeasured shield value is `unavailable`, not an invented reading. HUD and object list consume the same target state.
+
+## Scene and object lifecycle
+At startup, load and validate resources, create the scene root and test world, instantiate the ship with its modules, then enable input and tasks. On teardown remove tasks and UI bindings and destroy created NodePaths. Rebuilding a test scene must not leave duplicate objects or modules.
+
+Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
+
+## Input and flight
+Translate device state once per simulation step into a neutral control state. The flight controller consumes it and current flight values; simulation updates movement. See [Flight Controls and Camera](flight-controls-and-camera.md) for bindings and limits. UI focus suppresses flight and firing actions.
+
+## Camera
+The camera reads ship pose and propulsion mode, follows ship orientation and interpolates only its own pose. It does not set ship rotation or velocity.
+
+## Targeting and interaction
+The world registry is authoritative for target ID. Raycast hits and list selections issue the same selection action. An invalid world click clears selection; clicks in GUI regions never reach the world raycaster. See [Targeting and Interaction](targeting-and-interaction.md).
+
+## HUD and resources
+Use Panda3D DirectGUI for the new HUD and windows. Tkinter in the viewer is not a game runtime dependency. The viewer provides verified references for OBJ triangle construction, textures, lighting, camera orbit and anchor orientation. See [Test World and Rendering](test-world-and-rendering.md).
+
+Resolve assets relative to a stable project/asset root, not the current working directory. A load error identifies the resource and cause; a visual placeholder must not masquerade as the original asset.
+
+## Configuration and debugging
+Keep validated gameplay defaults centralized. Debug readouts use actual runtime values. Test changes are bounded, visible and resettable, and use a distinct debug path. See [Debugging and Settings](debugging-and-settings.md).
+
+## Dependencies
+Panda3D `ShowBase`, scene graph, windowing and DirectGUI provide the runtime. Do not introduce an external GUI framework. For simple raycasts/collision tests, evaluate Panda3D collision mechanisms before considering another physics dependency. A full physics simulation is outside prototype scope.

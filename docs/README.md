@@ -1,0 +1,66 @@
+# SpaceGamePrototype - Development Documentation
+
+## Purpose and scope
+This documentation is the authoritative technical foundation for a playable 3D arcade space-flight prototype built with Panda3D. It defines the intended runtime, controls, modular ship, test world, targeting, HUD and GUI. It does not claim that the game features are already implemented.
+
+As of 2026-10-14, the repository contains `model-viewer.py` and OBJ, MTL, PNG and JSON model assets. It has no game application, game entry point, dependency manifest, flight, camera, targeting or HUD systems. The active Python environment reports Panda3D 1.10.16, but the project does not pin that version.
+
+## Authority and precedence
+1. [Quality and Acceptance](quality-and-acceptance.md) defines measurable completion criteria.
+2. Each domain document defines required behavior and system boundaries.
+3. [Architecture](architecture.md) assigns responsibilities, interfaces and data flow.
+4. [Decisions and Open Questions](decisions-and-open-questions.md) separates verified facts from decisions and unresolved assumptions.
+5. [Implementation Plan](implementation-plan.md) sequences work by dependency and may not silently weaken domain requirements.
+
+If documents conflict, record and resolve the discrepancy in `decisions-and-open-questions.md` before implementation. A requirement is not evidence that a feature exists; verify existing behavior in code before extending it.
+
+## Documents
+- [Vision and Scope](vision-and-scope.md)
+- [Architecture](architecture.md)
+- [Flight Controls and Camera](flight-controls-and-camera.md)
+- [Ship and Module System](ship-and-module-system.md)
+- [Targeting and Interaction](targeting-and-interaction.md)
+- [HUD and GUI](hud-and-gui.md)
+- [Window Management](window-management.md)
+- [Test World and Rendering](test-world-and-rendering.md)
+- [Debugging and Settings](debugging-and-settings.md)
+- [Implementation Plan](implementation-plan.md)
+- [Quality and Acceptance](quality-and-acceptance.md)
+- [Decisions and Open Questions](decisions-and-open-questions.md)
+
+## Topic dependencies
+Resource integration and coordinate conventions underpin ship assembly and the test world. The test world enables repeatable flight and camera checks. The interaction system and object registry provide one target state to both the HUD and object list. Window management extends the GUI without owning flight or game logic. Debug tools read system state and must not modify it implicitly.
+
+```mermaid
+flowchart TD
+  R[Existing assets and viewer reference] --> S[Ship and modules]
+  R --> W[Test world and rendering]
+  S --> F[Flight and camera]
+  W --> F
+  W --> T[Targeting and interaction]
+  T --> H[HUD and object list]
+  H --> M[Movable windows]
+  F --> D[Debugging and settings]
+  T --> D
+```
+
+## Current status
+- **Present:** an interactive Wavefront OBJ viewer, model assets for `Interceptor-Mk1` and three module types, anchor and module metadata.
+- **Not present:** game startup, game state, movement simulation, game camera, shooting/targeting, test world, HUD, window management and game settings.
+- **Not yet decided:** a pinned Panda3D version, the game application's source layout, and weapon/shield balance values.
+
+The viewer uses Panda3D together with Tkinter, but Tkinter is only part of that tool. The game HUD will be newly implemented with Panda3D DirectGUI.
+
+## Recommended development order
+1. Verify asset paths, OBJ/texture rendering, axes and anchor integration.
+2. Add game startup, test world and fully equipped player ship.
+3. Implement flight controls and normal/travel propulsion.
+4. Add the three-state follow camera.
+5. Implement shooting, object registration and 3D target selection.
+6. Build the HUD with a shared target state and ship status.
+7. Add the filtered object list and synchronize its selection.
+8. Add movable, dockable settings and debug windows.
+9. Integrate debug readouts and safe test settings.
+10. Run the acceptance criteria in [Quality and Acceptance](quality-and-acceptance.md).
+
+Detailed prerequisites and definitions of done are in the [Implementation Plan](implementation-plan.md).

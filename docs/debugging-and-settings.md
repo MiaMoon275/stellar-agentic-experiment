@@ -1,0 +1,29 @@
+# Debugging and Settings
+
+## Separation
+Normal settings control usability and presentation. Debug tools expose technical state and do not change it without an explicit test action. Present debug tools in their separate window as defined in [Window Management](window-management.md).
+
+## Minimum debug readouts
+- FPS and actual frame time from runtime measurements.
+- Flight speed (magnitude and optionally local components) and propulsion setpoint.
+- Travel drive: requested, active, entering or exiting. Do not report a key press as a confirmed state.
+- Current target ID and display name, or “No target”.
+- Optional active simulation rate/step duration if a fixed step is implemented.
+- Toggles for world axes, grid, collision bounds and module anchor/slot axes.
+
+Every number must come from actual runtime state. If a measurement/status source does not exist, show “unavailable”. Do not present an estimate as an exact simulation value.
+
+## Normal settings
+Keep the initial set small and safe: mouse sensitivity, HUD scale, and audio volume only if audio exists. Bound sensitivity and UI scale and apply them immediately. Do not show audio options before audio is implemented.
+
+## Test parameters
+Tests may adjust normal/travel speed or collision visualization if values are validated, show units and can be reset to documented defaults. Changing a parameter is an explicit debug action; it must not take effect each frame or merely by opening the window. Initial movement values are in [Flight Controls and Camera](flight-controls-and-camera.md).
+
+`Reset defaults` restores all editable debug parameters to named initial values and refreshes the display. It does not erase game state or modify resources.
+
+## Acceptance criteria
+- FPS, speed, propulsion, travel state and target reflect runtime values.
+- Travel readout distinguishes off, transition and active.
+- Axes, grid, collision bounds and module anchors toggle independently.
+- Invalid test values are rejected or clamped to allowed bounds.
+- Reset restores the exact documented initial values; normal operation remains unchanged unless an explicit debug action is used.

@@ -1,0 +1,45 @@
+{
+  "schema": "modelweaver.module.v1",
+  "name": "Booster-Mk1",
+  "type": "engine",
+  "class": "M",
+  "pivot": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "forward": [
+    0.0,
+    1.0,
+    0.0
+  ],
+  "up": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "mount_face": {
+    "plane": "XZ",
+    "size": [
+      0.8,
+      0.8
+    ],
+    "normal": [
+      0.0,
+      1.0,
+      0.0
+    ]
+  },
+  "envelope": {
+    "min": [
+      -0.69,
+      -1.28,
+      -0.69
+    ],
+    "max": [
+      0.69,
+      0.0,
+      0.69
+    ]
+  }
+}
