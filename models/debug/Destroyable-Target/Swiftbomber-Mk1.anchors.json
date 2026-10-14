@@ -1,0 +1,135 @@
+{
+  "schema": "modelweaver.anchors.v1",
+  "units": "m",
+  "forward": "+Y",
+  "anchors": [
+    {
+      "name": "weapon_launcher_01_S",
+      "type": "weapon_launcher",
+      "class": "S",
+      "position": [
+        -2.3,
+        -0.4,
+        -1.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.4,
+          0.0,
+          -0.4
+        ],
+        "max": [
+          0.4,
+          1.8,
+          0.4
+        ]
+      }
+    },
+    {
+      "name": "weapon_launcher_02_S",
+      "type": "weapon_launcher",
+      "class": "S",
+      "position": [
+        2.3,
+        -0.4,
+        -1.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.4,
+          0.0,
+          -0.4
+        ],
+        "max": [
+          0.4,
+          1.8,
+          0.4
+        ]
+      }
+    },
+    {
+      "name": "engine_01_S",
+      "type": "engine",
+      "class": "S",
+      "position": [
+        -1.1,
+        -2.2,
+        0.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.5,
+          -2.8,
+          -0.5
+        ],
+        "max": [
+          0.5,
+          0.0,
+          0.5
+        ]
+      }
+    },
+    {
+      "name": "engine_02_S",
+      "type": "engine",
+      "class": "S",
+      "position": [
+        1.1,
+        -2.2,
+        0.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "clearance": {
+        "min": [
+          -0.5,
+          -2.8,
+          -0.5
+        ],
+        "max": [
+          0.5,
+          0.0,
+          0.5
+        ]
+      }
+    }
+  ]
+}

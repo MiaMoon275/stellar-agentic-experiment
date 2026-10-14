@@ -7,6 +7,9 @@
   "textures": {
     "diffuse": "models/ships/modules/Booster-Mk1/Booster-Mk1.png"
   },
+  "materials": {
+    "mtl": "models/ships/modules/Booster-Mk1/Booster-Mk1.mtl"
+  },
   "module_type": "engine",
   "mount_metadata": "models/ships/modules/Booster-Mk1/Booster-Mk1.module.json",
   "configs": {}

@@ -23,14 +23,14 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** All five anchors checked visually/automatically, textures visible and resource mapping documented.
 
 ## P3 - Test world and collisions
-- **Status:** Visual foundation implemented only: fixed starfield, 10 m XY grid with 50 m major lines, XYZ axes, and three scale cubes. Collision, bounds, station/gate/enemy placeholders, categories, and selection remain unimplemented and are not claimed as complete.
+- **Status:** Implemented deterministic station/gate/enemy/neutral placeholders with stable IDs, categories and sphere radii; swept ship-sphere contacts stop translation, and the fixed world bounds clamp the ship. Registry, raycast selection and target feedback remain unimplemented (later interaction work); the scale cubes remain visual references only.
 - **Goal:** Build a fixed spatial test environment.
 - **Prerequisites:** P2.
 - **Systems:** World setup, test objects, collision, bounds, debug axes.
 - **Deliverables:** Grid, scale cubes, station, gate, enemy, neutral objects and repeatable start positions.
-- **Acceptance:** Repeated starts produce identical IDs/positions; simple collision and world boundary can be triggered.
+- **Acceptance:** Repeated starts produce identical IDs/positions; automated checks cover swept obstacle contact and world-boundary clamping.
 - **Dependencies:** P2.
-- **Definition of done:** The world supports visual and close-range tests without random placement.
+- **Definition of done:** The world supports repeatable visual, close-range collision and boundary tests without random placement; interactive targeting remains a later package.
 
 ## P4 - Flight controller and propulsion
 - **Status:** Implemented in `game/flight.py` and integrated into the existing Panda task in `game/runtime.py`. User speed input is distinct from actual velocity; `T`/`C` are configurable, and ship-specific speed/handling values load from each asset's `.ship.json`. Deterministic checks cover smooth emergency braking, input normalization, bounds, profile loading and travel transitions. Visible mouse/focus checks remain manual.
@@ -53,13 +53,14 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** All three states and transitions tested in the world; camera does not alter flight values.
 
 ## P6 - Weapons and world target selection
+- **Status:** Implemented `TargetManager` with unique instance IDs separate from reusable asset IDs, camera-lens click rays, right-button cursor-ray firing, per-anchor cooldown/cone checks, actual own-ship triangle occlusion, range/lifetime-limited projectiles and shield/hull damage. HUD and object-list presentation remain later work.
 - **Goal:** Add right-button continuous fire and one target ID.
 - **Prerequisites:** P3 and P4.
 - **Systems:** Weapon cooldown, projectile/test effect, object registry, raycast and target marker.
 - **Deliverables:** Repeated fire requests limited by cooldown; interactive test objects selectable in the world.
-- **Acceptance:** UI clicks do not fire; empty-space click clears target; nearest valid hit wins.
+- **Acceptance:** Fire is independent of target ID; mouse clicks select nearest interactive object; per-mount cone, cooldown and own-geometry checks gate shots independently; projectiles hit once and expire by range/lifetime.
 - **Dependencies:** P3-P4.
-- **Definition of done:** Object IDs and selection events are independent from rendering and tested.
+- **Definition of done:** Object IDs, selection, damage and weapon simulation have separate owners; selection never directs or starts fire.
 
 ## P7 - HUD and status state
 - **Goal:** Implement the screen layout and target/ship status with DirectGUI.

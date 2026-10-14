@@ -8,10 +8,14 @@ from pathlib import Path
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
     AmbientLight,
+    CardMaker,
     ClockObject,
     DirectionalLight,
     LineSegs,
     NodePath,
+    PNMImage,
+    Point2,
+    Texture,
     TransparencyAttrib,
     Vec2,
     Vec3,
@@ -25,6 +29,7 @@ from game.flight import (
     FlightInput,
     FlightState,
     adjust_speed_input,
+    constrain_flight_motion,
     emergency_stop,
     ease_joystick_to_center,
     move_virtual_joystick,
@@ -34,17 +39,23 @@ from game.flight import (
 )
 from game.debug_overlay import FlightDebugOverlay
 from game.follow_camera import FollowCamera
+from game.damage import DamageSystem
+from game.geometry import Triangle, TriangleMesh, ray_aabb_distance
+from game.interaction import camera_world_ray, select_from_ray
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
-from game.test_world import SCALE_CUBES, build_test_world
+from game.test_world import SCALE_CUBES, TEST_OBJECTS, WORLD_BOUNDS, build_test_world
+from game.target_system import TargetManager, TargetObject
 from game.user_config import load_user_config
 from game.video_config import load_video_config
+from game.weapons import ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLAYER_SHIP_POSITION = Vec3(0, 0, 8)
 INITIAL_CAMERA_POSITION = Vec3(26, -44, 32)
 INITIAL_CAMERA_TARGET = Vec3(0, 14, 1)
+PROJECTILE_VISUAL_POOL_CAPACITY = 128
 
 
 class GameRuntime(ShowBase):
@@ -65,6 +76,23 @@ class GameRuntime(ShowBase):
         self.module_nodes: dict[str, NodePath] = {}
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
+        self.test_world_root: NodePath | None = None
+        self.ship_collision_radius = 0.0
+        self.collision_obstacles = tuple(
+            (item.id, Vec3(*item.position), item.collision_radius) for item in TEST_OBJECTS
+        )
+        self.world_bounds = (Vec3(*WORLD_BOUNDS[0]), Vec3(*WORLD_BOUNDS[1]))
+        self.target_manager = TargetManager()
+        self.damage_system = DamageSystem()
+        self.weapon_system = WeaponSystem()
+        self.projectile_visuals: dict[int, NodePath] = {}
+        self._projectile_visual_pool: list[NodePath] = []
+        self._projectile_sprite_texture: Texture | None = None
+        self.target_marker: NodePath | None = None
+        self.self_ship_triangles: tuple[Triangle, ...] = ()
+        self.self_ship_bounds: tuple[Vec3, Vec3] | None = None
+        self.self_ship_mesh: TriangleMesh | None = None
+        self.player_destroyed = False
         flight_profile = self.ship_assembly.flight_profile
         self.flight_config = FlightConfig(
             maximum_normal_speed=flight_profile.maximum_normal_speed,
@@ -85,6 +113,9 @@ class GameRuntime(ShowBase):
         )
         self.held_flight_keys: set[str] = set()
         self._left_mouse_held = False
+        self._left_mouse_dragged = False
+        self._left_click_point: Point2 | None = None
+        self._fire_held = False
         self._mouse_captured = False
         self._window_focused = True
         self._virtual_joystick = Vec2(0, 0)
@@ -140,7 +171,28 @@ class GameRuntime(ShowBase):
         self._actual_acceleration = Vec3(0, 0, 0)
         self._release_mouse_capture()
         self._install_lighting(self.scene_root)
-        _, self.cube_ids = build_test_world(self.scene_root)
+        self.test_world_root, self.cube_ids = build_test_world(self.scene_root)
+        self.target_manager = TargetManager()
+        self.damage_system = DamageSystem()
+        self.weapon_system = WeaponSystem()
+        self.projectile_visuals.clear()
+        self._projectile_visual_pool.clear()
+        self.player_destroyed = False
+        for object_spec in TEST_OBJECTS:
+            object_node = self.test_world_root.find(f"**/placeholder-{object_spec.id}")
+            target = TargetObject(
+                id=object_spec.id,
+                name=object_spec.name,
+                category=object_spec.category,
+                position=object_spec.position,
+                collision_radius=object_spec.collision_radius,
+                scene_node=object_node,
+                faction="hostile" if object_spec.category == "enemy" else "neutral",
+            )
+            self.target_manager.register(target)
+            self.damage_system.register(object_spec.id, object_spec.shield, object_spec.hull)
+            target.damage_state = self.damage_system.get(object_spec.id)
+        self.target_marker = self._create_target_marker(self.scene_root)
 
         assembly = self.ship_assembly
         self.player_ship = self.scene_root.attachNewNode(f"player-ship-{self.ship_assembly.ship_id}")
@@ -157,6 +209,25 @@ class GameRuntime(ShowBase):
 
         for module in assembly.modules:
             self._mount_module(module, hull_center)
+        self.ship_collision_radius = _node_bounds_radius(self.player_ship)
+        self._build_self_collision_mesh(assembly, hull_center)
+        player_target = TargetObject(
+            id="player_ship_01",
+            name=assembly.ship_name,
+            category="player_ship",
+            position=tuple(self.flight_state.position),
+            collision_radius=self.ship_collision_radius,
+            asset_id=assembly.ship_id,
+            scene_node=self.player_ship,
+            faction="player",
+        )
+        self.target_manager.register(player_target)
+        self.damage_system.register(
+            "player_ship_01",
+            assembly.damage_profile.maximum_shield,
+            assembly.damage_profile.maximum_hull,
+        )
+        player_target.damage_state = self.damage_system.get("player_ship_01")
         if self.follow_camera is not None:
             self.follow_camera.reset(self.flight_state)
 
@@ -166,6 +237,8 @@ class GameRuntime(ShowBase):
             self.accept(f"{key}-up", self._set_flight_key, [key, False])
         self.accept("mouse1", self._set_left_mouse, [True])
         self.accept("mouse1-up", self._set_left_mouse, [False])
+        self.accept("mouse3", self._set_fire_held, [True])
+        self.accept("mouse3-up", self._set_fire_held, [False])
         self.accept("wheel_up", self._adjust_speed_input, [1])
         self.accept("wheel_down", self._adjust_speed_input, [-1])
         self.accept(self.user_config.travel_toggle_key, self._toggle_travel_drive)
@@ -183,6 +256,8 @@ class GameRuntime(ShowBase):
     def _set_left_mouse(self, pressed: bool) -> None:
         self._left_mouse_held = pressed
         if pressed:
+            self._left_mouse_dragged = False
+            self._left_click_point = self._current_screen_point()
             self._joystick_return_active = False
             self._virtual_joystick = Vec2(0, 0)
             self._update_joystick_indicator()
@@ -190,6 +265,12 @@ class GameRuntime(ShowBase):
         else:
             self._joystick_return_active = True
             self._release_mouse_capture()
+            if not self._left_mouse_dragged and self._left_click_point is not None:
+                self._select_target_at(self._left_click_point)
+            self._left_click_point = None
+
+    def _set_fire_held(self, pressed: bool) -> None:
+        self._fire_held = pressed and self._window_focused
 
     def _create_joystick_indicator(self) -> None:
         indicator_root = self.aspect2d.attachNewNode("mouse-joystick-indicator")
@@ -263,6 +344,9 @@ class GameRuntime(ShowBase):
     def _clear_flight_input(self) -> None:
         self.held_flight_keys.clear()
         self._left_mouse_held = False
+        self._left_mouse_dragged = False
+        self._left_click_point = None
+        self._fire_held = False
         self._virtual_joystick = Vec2(0, 0)
         self._joystick_return_active = False
         self._update_joystick_indicator()
@@ -286,7 +370,7 @@ class GameRuntime(ShowBase):
             self._window_focused = True
             self._clear_flight_input()
 
-        if self.player_ship is None:
+        if self.player_ship is None or self.player_destroyed:
             return task.cont
         frame_dt = max(ClockObject.getGlobalClock().getDt(), 0.0)
         dt = min(frame_dt, 0.1)
@@ -308,6 +392,9 @@ class GameRuntime(ShowBase):
             )
             self._virtual_joystick = Vec2(joystick_x, joystick_y)
             self._center_mouse_pointer()
+            drag_threshold = 8.0 / max(1, self.win.getYSize())
+            if self._virtual_joystick.length() >= drag_threshold:
+                self._left_mouse_dragged = True
         keys = self.held_flight_keys
         controls = FlightInput(
             up="w" in keys,
@@ -321,7 +408,15 @@ class GameRuntime(ShowBase):
             joystick_y=self._virtual_joystick.y if self._left_mouse_held else 0.0,
         )
         previous_velocity = Vec3(self.flight_state.velocity)
+        previous_position = Vec3(self.flight_state.position)
         update_flight(self.flight_state, controls, dt, self.flight_config)
+        constrain_flight_motion(
+            self.flight_state,
+            previous_position,
+            self.ship_collision_radius,
+            self.collision_obstacles,
+            self.world_bounds,
+        )
         if dt > 0.0:
             self._actual_acceleration = (self.flight_state.velocity - previous_velocity) / dt
         else:
@@ -336,12 +431,232 @@ class GameRuntime(ShowBase):
                 self._joystick_return_active = False
         self._update_joystick_indicator()
         self.player_ship.setQuat(self.flight_state.orientation)
-        self.player_ship.setPos(self.player_ship, self.flight_state.displacement)
-        self.flight_state.position = self.player_ship.getPos()
+        self.player_ship.setPos(self.flight_state.position)
+        self.target_manager.update_position("player_ship_01", tuple(self.flight_state.position))
         if self.follow_camera is not None:
             self.follow_camera.update(self.flight_state, dt)
+        self._update_weapons(dt)
+        self._update_target_marker()
         self._update_debug_overlay(frame_dt)
         return task.cont
+
+    def _current_screen_point(self) -> Point2 | None:
+        if self.win is None or self.win.getXSize() <= 0 or self.win.getYSize() <= 0:
+            return None
+        pointer = self.win.getPointer(0)
+        return Point2(
+            2.0 * pointer.getX() / self.win.getXSize() - 1.0,
+            1.0 - 2.0 * pointer.getY() / self.win.getYSize(),
+        )
+
+    def _select_target_at(self, screen_point: Point2) -> None:
+        if self.camera is None:
+            self.target_manager.clear_target()
+            return
+        ray = camera_world_ray(self.camera, self.camLens, screen_point, self.render)
+        if ray is None:
+            self.target_manager.clear_target()
+            return
+        select_from_ray(self.target_manager, ray[0], ray[1], 1000.0)
+
+    def _mounted_weapons(self) -> tuple[WeaponMount, ...]:
+        if self.player_ship is None:
+            return ()
+        mounts: list[WeaponMount] = []
+        for module in self.ship_assembly.modules:
+            if module.weapon_config is None:
+                continue
+            module_node = self.module_nodes[module.anchor_id]
+            orientation = module_node.getQuat(self.render)
+            config = WeaponConfig.from_asset_config(module.weapon_config)
+            muzzle = module_node.getPos(self.render) + orientation.xform(Vec3(*config.muzzle_offset))
+            forward = orientation.xform(Vec3(*module.module_forward))
+            if forward.lengthSquared() <= 1e-12:
+                continue
+            forward.normalize()
+            mounts.append(
+                WeaponMount(
+                    module.anchor_id,
+                    muzzle,
+                    forward,
+                    config,
+                    owner_id="player_ship_01",
+                )
+            )
+        return tuple(mounts)
+
+    def _update_weapons(self, dt: float) -> None:
+        screen_point = self._current_screen_point()
+        ray = (
+            camera_world_ray(self.camera, self.camLens, screen_point, self.render)
+            if self.camera is not None and screen_point is not None
+            else None
+        )
+        aim_direction = ray[1] if ray is not None else Vec3(0, 0, 0)
+        self.weapon_system.request_fire(
+            self._fire_held and ray is not None and self._window_focused,
+            aim_direction,
+            self._mounted_weapons(),
+            dt,
+            self._own_ship_path_blocked,
+        )
+        targets = tuple(
+            ProjectileTarget(
+                target.id,
+                Vec3(*target.position),
+                target.collision_radius,
+            )
+            for target in self.target_manager.objects()
+            if target.interactive and target.active and not target.destroyed
+        )
+        for hit in self.weapon_system.advance_projectiles(dt, targets):
+            result = self.damage_system.apply(hit.target_id, hit.damage, hit.damage_type)
+            if result is not None and result.destroyed:
+                self._remove_destroyed_target(hit.target_id)
+        self._update_projectile_visuals()
+
+    def _own_ship_path_blocked(self, muzzle: Vec3, direction: Vec3, maximum_range: float) -> bool:
+        if self.player_ship is None or self.self_ship_bounds is None:
+            return True
+        local_origin = self.player_ship.getRelativePoint(self.render, muzzle)
+        local_direction = self.player_ship.getRelativeVector(self.render, direction)
+        if local_direction.lengthSquared() <= 1e-12:
+            return True
+        local_direction.normalize()
+        minimum, maximum = self.self_ship_bounds
+        if ray_aabb_distance(local_origin, local_direction, minimum, maximum, maximum_range) is None:
+            return False
+        return (
+            self.self_ship_mesh is None
+            or self.self_ship_mesh.ray_hit_distance(
+                local_origin, local_direction, maximum_range
+            )
+            is not None
+        )
+
+    def _remove_destroyed_target(self, target_id: str) -> None:
+        registered_target = self.target_manager.get(target_id)
+        if registered_target is not None:
+            registered_target.destroyed = True
+            registered_target.active = False
+        target = self.target_manager.unregister(target_id)
+        target_node = target.scene_node if target is not None else None
+        self.damage_system.unregister(target_id)
+        if target_node is not None and not target_node.isEmpty():
+            if target_id == "player_ship_01":
+                self.player_destroyed = True
+                self._clear_flight_input()
+                target_node.hide()
+            else:
+                target_node.removeNode()
+
+    def _create_target_marker(self, parent: NodePath) -> NodePath:
+        marker = LineSegs("selected-target-marker")
+        marker.setThickness(2.0)
+        marker.setColor(0.35, 0.95, 0.84, 0.95)
+        segment_count = 48
+        for index in range(segment_count):
+            angle = 2.0 * math.pi * index / segment_count
+            next_angle = 2.0 * math.pi * (index + 1) / segment_count
+            marker.moveTo(math.cos(angle), math.sin(angle), 0)
+            marker.drawTo(math.cos(next_angle), math.sin(next_angle), 0)
+        node = parent.attachNewNode(marker.create())
+        node.setName("selected-target-marker")
+        node.hide()
+        return node
+
+    def _update_target_marker(self) -> None:
+        if self.target_marker is None:
+            return
+        target = self.target_manager.current_target()
+        if target is None:
+            self.target_marker.hide()
+            return
+        self.target_marker.setPos(
+            Vec3(*target.position) + Vec3(0, 0, target.collision_radius * 0.25)
+        )
+        self.target_marker.setScale(target.collision_radius * 1.2)
+        self.target_marker.show()
+
+    def _create_projectile_visual(self) -> NodePath:
+        if self.scene_root is None:
+            raise RuntimeError("Szenenwurzel fehlt für Projektilvisualisierung")
+        if self._projectile_sprite_texture is None:
+            image = PNMImage(16, 16, 4)
+            for y in range(16):
+                for x in range(16):
+                    distance = math.sqrt((x - 7.5) ** 2 + (y - 7.5) ** 2) / 7.5
+                    alpha = max(0.0, 1.0 - distance) ** 2
+                    image.setXel(x, y, 0.32, 0.86, 1.0)
+                    image.setAlpha(x, y, alpha)
+            self._projectile_sprite_texture = Texture("energy-projectile-glow")
+            self._projectile_sprite_texture.load(image)
+
+        visual = self.scene_root.attachNewNode("projectile-visual")
+        trail = LineSegs("energy-projectile-trail")
+        trail.setThickness(3.0)
+        trail.setColor(0.28, 0.76, 1.0, 1.0)
+        trail.moveTo(0, -1.4, 0)
+        trail.drawTo(0, 0.1, 0)
+        visual.attachNewNode(trail.create())
+        card = CardMaker("energy-projectile-core")
+        card.setFrame(-0.22, 0.22, -0.22, 0.22)
+        sprite = visual.attachNewNode(card.generate())
+        sprite.setTexture(self._projectile_sprite_texture, 1)
+        sprite.setTransparency(TransparencyAttrib.M_alpha)
+        sprite.setDepthWrite(False)
+        sprite.setBillboardPointEye()
+        sprite.setLightOff(1)
+        return visual
+
+    def _update_projectile_visuals(self) -> None:
+        active_ids: set[int] = set()
+        for projectile in self.weapon_system.projectiles:
+            active_ids.add(projectile.id)
+            visual = self.projectile_visuals.get(projectile.id)
+            if visual is None:
+                if self._projectile_visual_pool:
+                    visual = self._projectile_visual_pool.pop()
+                elif len(self.projectile_visuals) < PROJECTILE_VISUAL_POOL_CAPACITY:
+                    visual = self._create_projectile_visual()
+                else:
+                    continue
+                self.projectile_visuals[projectile.id] = visual
+            visual.show()
+            visual.setPos(projectile.position)
+            up = Vec3(0, 0, 1) if abs(projectile.direction.z) < 0.98 else Vec3(0, 1, 0)
+            visual.lookAt(self.render, projectile.position + projectile.direction, up)
+        for projectile_id, visual in tuple(self.projectile_visuals.items()):
+            if projectile_id not in active_ids:
+                self.projectile_visuals.pop(projectile_id)
+                visual.hide()
+                self._projectile_visual_pool.append(visual)
+
+    def _build_self_collision_mesh(self, assembly: ShipAssembly, hull_center: Vec3) -> None:
+        hull_vertices, hull_faces, _ = parse_obj_data(
+            assembly.ship_model_path.read_text(encoding="utf-8-sig")
+        )
+        triangles: list[Triangle] = [
+            tuple(hull_vertices[index] - hull_center for index in face)
+            for face in hull_faces
+        ]
+        for module in assembly.modules:
+            module_vertices, module_faces, _ = parse_obj_data(
+                module.model_path.read_text(encoding="utf-8-sig")
+            )
+            transform = self.module_nodes[module.anchor_id].getMat(self.player_ship)
+            transformed_vertices = [transform.xformPoint(vertex) for vertex in module_vertices]
+            triangles.extend(
+                tuple(transformed_vertices[index] for index in face)
+                for face in module_faces
+            )
+        self.self_ship_triangles = tuple(triangles)
+        self.self_ship_mesh = TriangleMesh(self.self_ship_triangles)
+        points = [point for triangle in triangles for point in triangle]
+        self.self_ship_bounds = (
+            Vec3(*(min(point[axis] for point in points) for axis in range(3))),
+            Vec3(*(max(point[axis] for point in points) for axis in range(3))),
+        )
 
     def _update_debug_overlay(self, frame_dt: float) -> None:
         if self.debug_overlay is None or not self.debug_overlay.visible:
@@ -416,8 +731,44 @@ class GameRuntime(ShowBase):
             raise AssertionError(f"Falsche Modul-IDs: {tuple(self.module_nodes)}")
         if len(set(self.module_nodes)) != 5:
             raise AssertionError("Anchor-IDs sind nicht eindeutig")
+        player_damage = self.damage_system.get("player_ship_01")
+        player_target = self.target_manager.get("player_ship_01")
+        if (
+            player_target is None
+            or player_target.asset_id != assembly.ship_id
+            or player_target.scene_node != self.player_ship
+            or player_target.category != "player_ship"
+            or player_target.damage_state is not player_damage
+        ):
+            raise AssertionError("Spielerschiff ist nicht korrekt als Asset-Instanz registriert")
+        if (
+            player_damage is None
+            or player_damage.maximum_shield != assembly.damage_profile.maximum_shield
+            or player_damage.maximum_hull != assembly.damage_profile.maximum_hull
+        ):
+            raise AssertionError("Spielerschadenwerte weichen vom Assetprofil ab")
+        for object_spec in TEST_OBJECTS:
+            target = self.target_manager.get(object_spec.id)
+            if (
+                target is None
+                or target.scene_node != self.test_world_root.find(f"**/placeholder-{object_spec.id}")
+                or target.category != object_spec.category
+                or target.damage_state is not self.damage_system.get(object_spec.id)
+            ):
+                raise AssertionError(f"Testweltobjekt ist nicht konsistent registriert: {object_spec.id}")
+        for cube_id, *_ in SCALE_CUBES:
+            if self.target_manager.get(cube_id) is not None:
+                raise AssertionError(f"Nicht interaktiver Skalenwürfel wurde als Ziel registriert: {cube_id}")
         if tuple(spec[0] for spec in SCALE_CUBES) != self.cube_ids:
             raise AssertionError("Skalenwürfel-IDs stimmen nicht mit den festen Testdaten überein")
+        if self.test_world_root is None:
+            raise AssertionError("Testweltwurzel fehlt")
+        for object_spec in TEST_OBJECTS:
+            object_node = self.test_world_root.find(f"**/placeholder-{object_spec.id}")
+            if object_node.isEmpty():
+                raise AssertionError(f"Testweltobjekt fehlt: {object_spec.id}")
+            if (object_node.getPos(self.scene_root) - Vec3(*object_spec.position)).length() > 1e-5:
+                raise AssertionError(f"Position von Testweltobjekt {object_spec.id} ist nicht deterministisch")
         if len(self.model_texture_paths) != 6:
             raise AssertionError(f"Erwartet sechs Hull-/Modultexturen, gefunden: {len(self.model_texture_paths)}")
         for texture_path in self.model_texture_paths.values():
@@ -462,6 +813,19 @@ def _model_center(vertices: list[Vec3]) -> Vec3:
     minimum = Vec3(*(min(vertex[index] for vertex in vertices) for index in range(3)))
     maximum = Vec3(*(max(vertex[index] for vertex in vertices) for index in range(3)))
     return (minimum + maximum) * 0.5
+
+
+def _node_bounds_radius(node: NodePath) -> float:
+    bounds = node.getTightBounds(node)
+    if bounds is None:
+        raise RuntimeError(f"Keine Modellgrenzen für Kollisionsform von {node.getName()}")
+    minimum, maximum = bounds
+    return max(
+        Vec3(x, y, z).length()
+        for x in (minimum.x, maximum.x)
+        for y in (minimum.y, maximum.y)
+        for z in (minimum.z, maximum.z)
+    )
 
 
 def _angle_degrees(first: Vec3, second: Vec3) -> float:

@@ -6,15 +6,15 @@ The test world is a small, reproducible visual scene for checking asset integrat
 ## Scene contents
 - A dark, spatially readable space background; use a restrained skybox or equivalent environment.
 - Visible XYZ axes and a grid on the XY reference plane at Z = -10 m. Initial grid spacing is 10 m with major lines every 50 m. Debug toggles are deferred until the debug UI package.
-- Cubes with 2, 10 and 25 m edges at fixed positions: `(18, 8, -9)`, `(-24, 32, -5)` and `(34, 68, 2.5)` respectively. They provide visual scale only; collision behavior is deferred.
+- Cubes with 2, 10 and 25 m edges at fixed positions: `(18, 8, -9)`, `(-24, 32, -5)` and `(34, 68, 2.5)` respectively. They provide visual scale only and have no collision behavior.
 - A fully assembled `Interceptor-Mk1` player ship as specified in [Ship and Module System](ship-and-module-system.md).
-- At least one interactive `enemy` and one `stationary` object; the stationary category includes a station and a gate. Neutral test objects support selection/hit testing. Simple, visibly marked geometry is acceptable when no real object model exists; label it as a placeholder.
-- Stable IDs, appropriate collision shapes and explicit categories for every test object.
+- At least one `enemy` and `stationary` object; the stationary category includes a station and a gate. Neutral test objects are included for later selection/hit testing. Simple, visibly marked geometry is acceptable when no real object model exists; label it as a placeholder.
+- Stable IDs, appropriate collision radii and explicit categories for every test object.
 
-The current visual slice implements the background, XY grid, axes, scale cubes and assembled ship. The station, gate, enemy, object registry, collision shapes, selection and debug toggles are not part of this runtime package.
+The runtime implements the background, XY grid, axes, scale cubes, assembled ship and deterministic placeholder station/gate/enemy/neutral objects. Ship-to-object collisions use swept spherical tests; crossing the fixed 500 m XY / 300 m Z volume is clamped and stops translation. The objects do not yet have a registry, raycast selection or target feedback; those remain later work.
 
 ## Scale and space
-Anchor files declare meters, forward `+Y` and use the same coordinates as the ship OBJ. The game uses Z-up. The initial visual scene uses a 500 m square reference grid and fixed scale-object positions; it has no movement or test-area boundary yet. Do not treat the viewer camera zoom as world scale.
+Anchor files declare meters, forward `+Y` and use the same coordinates as the ship OBJ. The game uses Z-up. The initial scene uses a 500 m square reference grid and fixed scale-object positions. The test boundary is X/Y `[-250,250] m`, Z `[-100,200] m`. Do not treat the viewer camera zoom as world scale.
 
 ## Rendering reference
 `model-viewer.py` demonstrates concrete techniques:
@@ -39,7 +39,7 @@ The first runtime milestone must define a documented launch command and stable a
 - A clean launch loads the hull, all five modules and textures, reports no missing required asset and shows no duplicate module instance.
 - Grid spacing and scale cubes are visible and can be toggled in debug mode.
 - Station, gate and enemy are correctly categorized in the object list and selectable by raycast.
-- At least one collision and the test-area boundary can be triggered repeatably.
+- Swept collision and the test-area boundary can be triggered repeatably; both stop translation without tunneling.
 - Two launches with unchanged configuration produce the same positions, IDs and initial loadout.
 
 From PowerShell, replace `<repository-root>` with the absolute checkout path; these commands work from any current directory:

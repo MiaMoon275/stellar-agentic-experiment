@@ -7,6 +7,9 @@
   "textures": {
     "diffuse": "models/ships/Interceptor-Mk1/Interceptor-Mk1.png"
   },
+  "materials": {
+    "mtl": "models/ships/Interceptor-Mk1/Interceptor-Mk1.mtl"
+  },
   "anchors": "models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json",
   "modules": [
     { "anchor_id": "weapon_forward_01_S", "module_id": "blaster_mk1" },
@@ -27,6 +30,10 @@
       "maximum_strafe_speed_mps": 30.0,
       "strafe_acceleration_mps2": 40.0,
       "strafe_damping": 0.9
+    },
+    "damage": {
+      "maximum_shield": 50.0,
+      "maximum_hull": 100.0
     }
   }
 }

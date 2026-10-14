@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from panda3d.core import (
     Geom,
@@ -28,6 +29,41 @@ SCALE_CUBES = (
     ("scale-cube-10m", 10.0, (-24.0, 32.0, -5.0), (0.85, 0.65, 0.2, 1.0)),
     ("scale-cube-25m", 25.0, (34.0, 68.0, 2.5), (0.8, 0.35, 0.28, 1.0)),
 )
+WORLD_BOUNDS = ((-250.0, -250.0, -100.0), (250.0, 250.0, 200.0))
+
+
+@dataclass(frozen=True)
+class TestWorldObject:
+    id: str
+    name: str
+    category: str
+    position: tuple[float, float, float]
+    collision_radius: float
+    visual_size: float
+    color: tuple[float, float, float, float]
+    shield: float
+    hull: float
+    shape: str = "cube"
+
+
+TEST_OBJECTS = (
+    TestWorldObject(
+        "station_alpha", "Placeholder Station Alpha", "stationary",
+        (0.0, 110.0, 8.0), 13.0, 20.0, (0.36, 0.58, 0.72, 1.0), 0.0, 250.0,
+    ),
+    TestWorldObject(
+        "gate_alpha", "Placeholder Gate Alpha", "stationary",
+        (0.0, 190.0, 8.0), 3.0, 9.0, (0.28, 0.86, 0.77, 1.0), 0.0, 100.0, "ring",
+    ),
+    TestWorldObject(
+        "enemy_alpha", "Placeholder Enemy Alpha", "enemy",
+        (36.0, 58.0, 8.0), 3.5, 5.0, (0.9, 0.32, 0.26, 1.0), 25.0, 100.0,
+    ),
+    TestWorldObject(
+        "neutral_alpha", "Placeholder Neutral Alpha", "neutral",
+        (-36.0, 58.0, 8.0), 3.5, 5.0, (0.72, 0.74, 0.54, 1.0), 0.0, 50.0,
+    ),
+)
 
 
 def build_test_world(parent: NodePath) -> tuple[NodePath, tuple[str, ...]]:
@@ -43,7 +79,31 @@ def build_test_world(parent: NodePath) -> tuple[NodePath, tuple[str, ...]]:
         cube.setPos(*position)
         cube.setColor(*color)
         cube.setTwoSided(True)
+    for object_spec in TEST_OBJECTS:
+        if object_spec.shape == "ring":
+            placeholder = _make_gate(world_root, object_spec)
+        else:
+            placeholder = world_root.attachNewNode(_make_cube(f"placeholder-{object_spec.id}"))
+            placeholder.setScale(object_spec.visual_size)
+            placeholder.setColor(*object_spec.color)
+            placeholder.setTwoSided(True)
+        placeholder.setName(f"placeholder-{object_spec.id}")
+        placeholder.setPos(*object_spec.position)
     return world_root, tuple(spec[0] for spec in SCALE_CUBES)
+
+
+def _make_gate(parent: NodePath, object_spec: TestWorldObject) -> NodePath:
+    lines = LineSegs(f"placeholder-{object_spec.id}")
+    lines.setThickness(3.0)
+    lines.setColor(Vec4(*object_spec.color))
+    segment_count = 48
+    radius = object_spec.visual_size
+    for index in range(segment_count):
+        start_angle = 2.0 * math.pi * index / segment_count
+        end_angle = 2.0 * math.pi * (index + 1) / segment_count
+        lines.moveTo(radius * math.cos(start_angle), 0, radius * math.sin(start_angle))
+        lines.drawTo(radius * math.cos(end_angle), 0, radius * math.sin(end_angle))
+    return parent.attachNewNode(lines.create())
 
 
 def _build_starfield(parent: NodePath) -> None:

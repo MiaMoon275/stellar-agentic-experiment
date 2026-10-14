@@ -1,0 +1,204 @@
+import unittest
+
+from panda3d.core import Vec3
+
+from game.damage import DamageSystem
+from game.geometry import TriangleMesh, ray_aabb_distance, ray_mesh_hit_distance
+from game.target_system import TargetManager, TargetObject
+from game.weapons import (
+    ProjectileTarget,
+    WeaponConfig,
+    WeaponMount,
+    WeaponSystem,
+)
+
+
+def make_config(
+    fire_rate: float = 3.0,
+    firing_cone_angle: float = 30.0,
+    maximum_range: float = 100.0,
+    projectile_lifetime: float = 5.0,
+) -> WeaponConfig:
+    return WeaponConfig(
+        effect_type="energy_projectile",
+        fire_rate=fire_rate,
+        damage=12.0,
+        damage_type="energy",
+        projectile_speed=20.0,
+        range=maximum_range,
+        projectile_lifetime=projectile_lifetime,
+        firing_cone_angle=firing_cone_angle,
+        muzzle_offset=(0.0, 0.0, 0.0),
+    )
+
+
+class WeaponSystemTests(unittest.TestCase):
+    def test_fire_is_independent_from_target_selection(self) -> None:
+        targets = TargetManager()
+        targets.register(TargetObject("enemy", "Enemy", "enemy", (0, 20, 0), 2))
+        mount = WeaponMount("weapon_a", Vec3(0, 0, 0), Vec3(0, 1, 0), make_config())
+        weapons = WeaponSystem()
+
+        shots = weapons.request_fire(True, Vec3(0, 1, 0), (mount,), 0, lambda *_: False)
+
+        self.assertEqual(len(shots), 1)
+        self.assertIsNone(targets.selected_id)
+        targets.select_target("enemy")
+        self.assertEqual(weapons.request_fire(False, Vec3(0, 1, 0), (mount,), 0.1, lambda *_: False), ())
+        self.assertEqual(targets.selected_id, "enemy")
+
+    def test_each_mount_has_its_own_cone_path_and_cooldown(self) -> None:
+        forward = WeaponMount("forward", Vec3(0, 0, 0), Vec3(0, 1, 0), make_config(2.0))
+        rear = WeaponMount("rear", Vec3(1, 0, 0), Vec3(0, -1, 0), make_config(4.0, 180.0))
+        weapons = WeaponSystem()
+        blocked = lambda position, _direction, _distance: position.x == 0
+
+        first = weapons.request_fire(True, Vec3(0, -1, 0), (forward, rear), 0, blocked)
+        second = weapons.request_fire(True, Vec3(0, -1, 0), (forward, rear), 0.25, lambda *_: False)
+
+        self.assertEqual([shot.id for shot in first], [1])
+        self.assertEqual([shot.id for shot in second], [2])
+        self.assertEqual(weapons.projectiles[0].direction, Vec3(0, -1, 0))
+
+    def test_weapon_outside_its_configured_half_angle_does_not_fire(self) -> None:
+        mount = WeaponMount(
+            "narrow_weapon", Vec3(0, 0, 0), Vec3(0, 1, 0), make_config(firing_cone_angle=20.0)
+        )
+        direction = Vec3(0.5, 0.8660254, 0)
+
+        shots = WeaponSystem().request_fire(True, direction, (mount,), 0, lambda *_: False)
+
+        self.assertEqual(shots, ())
+
+    def test_fire_rate_is_time_based_and_independent_of_frame_rate(self) -> None:
+        counts = []
+        for frame_rate in (30, 60):
+            mount = WeaponMount("weapon", Vec3(0, 0, 0), Vec3(0, 1, 0), make_config(3.0))
+            weapons = WeaponSystem()
+            count = 0
+            for _ in range(frame_rate):
+                count += len(
+                    weapons.request_fire(
+                        True,
+                        Vec3(0, 1, 0),
+                        (mount,),
+                        1.0 / frame_rate,
+                        lambda *_: False,
+                    )
+                )
+            counts.append(count)
+
+        self.assertEqual(counts, [3, 3])
+
+    def test_unreleased_fire_request_does_not_spawn_and_projectile_hits_once(self) -> None:
+        mount = WeaponMount("weapon_a", Vec3(0, 0, 0), Vec3(0, 1, 0), make_config())
+        weapons = WeaponSystem()
+        self.assertEqual(weapons.request_fire(False, Vec3(0, 1, 0), (mount,), 0.1, lambda *_: False), ())
+        weapons.request_fire(True, Vec3(0, 1, 0), (mount,), 0, lambda *_: False)
+        weapons.advance_projectiles(0.0, ())
+        self.assertEqual(len(weapons.projectiles), 1)
+
+        hits = weapons.advance_projectiles(0.3, (ProjectileTarget("enemy", Vec3(0, 5, 0), 0.5),))
+
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].target_id, "enemy")
+        self.assertEqual(weapons.projectiles, [])
+        self.assertEqual(weapons.advance_projectiles(1.0, (ProjectileTarget("enemy", Vec3(0, 5, 0), 0.5),)), ())
+
+    def test_projectile_cannot_hit_its_owning_ship(self) -> None:
+        mount = WeaponMount(
+            "weapon_a",
+            Vec3(0, 0, 0),
+            Vec3(0, 1, 0),
+            make_config(),
+            owner_id="player_ship_01",
+        )
+        weapons = WeaponSystem()
+        weapons.request_fire(True, Vec3(0, 1, 0), (mount,), 0, lambda *_: False)
+
+        hits = weapons.advance_projectiles(
+            0.5,
+            (
+                ProjectileTarget("player_ship_01", Vec3(0, 0, 0), 8.0),
+                ProjectileTarget("enemy", Vec3(0, 5, 0), 0.5),
+            ),
+        )
+
+        self.assertEqual(tuple(hit.target_id for hit in hits), ("enemy",))
+
+    def test_projectile_expires_at_range_or_lifetime(self) -> None:
+        mount = WeaponMount(
+            "weapon_a", Vec3(0, 0, 0), Vec3(0, 1, 0), make_config(maximum_range=2.0)
+        )
+        weapons = WeaponSystem()
+        weapons.request_fire(True, Vec3(0, 1, 0), (mount,), 0, lambda *_: False)
+        weapons.advance_projectiles(1.0, ())
+        self.assertEqual(weapons.projectiles, [])
+
+        slow_config = make_config(projectile_lifetime=0.1)
+        slow_mount = WeaponMount("weapon_b", Vec3(0, 0, 0), Vec3(0, 1, 0), slow_config)
+        weapons.request_fire(True, Vec3(0, 1, 0), (slow_mount,), 0, lambda *_: False)
+        hits = weapons.advance_projectiles(
+            0.5,
+            (ProjectileTarget("beyond_lifetime", Vec3(0, 5, 0), 0.5),),
+        )
+        self.assertEqual(hits, ())
+        self.assertEqual(weapons.projectiles, [])
+
+    def test_damage_is_separate_and_applies_shield_before_hull(self) -> None:
+        damage = DamageSystem()
+        damage.register("enemy", shield=5.0, hull=10.0)
+
+        first = damage.apply("enemy", 8.0, "energy")
+        second = damage.apply("enemy", 7.0, "energy")
+
+        self.assertEqual((first.shield_damage, first.hull_damage), (5.0, 3.0))
+        self.assertTrue(second.destroyed)
+        self.assertIsNone(damage.apply("enemy", 1.0, "energy"))
+
+    def test_actual_triangles_block_rays_through_own_ship_geometry(self) -> None:
+        triangles = (
+            (Vec3(-1, 5, -1), Vec3(1, 5, -1), Vec3(0, 5, 1)),
+        )
+        mesh = TriangleMesh(triangles)
+        self.assertEqual(ray_mesh_hit_distance(Vec3(0, 0, 0), Vec3(0, 1, 0), triangles, 10), 5)
+        self.assertEqual(mesh.triangle_count, 1)
+        self.assertEqual(mesh.ray_hit_distance(Vec3(0, 0, 0), Vec3(0, 1, 0), 10), 5)
+        self.assertIsNone(ray_mesh_hit_distance(Vec3(3, 0, 0), Vec3(0, 1, 0), triangles, 10))
+        self.assertIsNone(mesh.ray_hit_distance(Vec3(3, 0, 0), Vec3(0, 1, 0), 10))
+        self.assertEqual(
+            ray_aabb_distance(
+                Vec3(0, 0, 0), Vec3(0, 1, 0), Vec3(-1, 5, -1), Vec3(1, 6, 1), 10
+            ),
+            5,
+        )
+        self.assertIsNone(
+            ray_aabb_distance(
+                Vec3(3, 0, 0), Vec3(0, 1, 0), Vec3(-1, 5, -1), Vec3(1, 6, 1), 10
+            )
+        )
+
+    def test_triangle_mesh_bvh_matches_linear_scan_across_multiple_leaves(self) -> None:
+        triangles = tuple(
+            (Vec3(-1, distance, -1), Vec3(1, distance, -1), Vec3(0, distance, 1))
+            for distance in range(1, 33)
+        )
+        mesh = TriangleMesh(triangles)
+        rays = (
+            (Vec3(0, 0, 0), Vec3(0, 1, 0), 100),
+            (Vec3(0, 20, 0), Vec3(0, 1, 0), 100),
+            (Vec3(0, 33, 0), Vec3(0, -1, 0), 100),
+            (Vec3(3, 0, 0), Vec3(0, 1, 0), 100),
+        )
+
+        self.assertEqual(mesh.triangle_count, len(triangles))
+        for origin, direction, maximum_distance in rays:
+            with self.subTest(origin=origin, direction=direction):
+                self.assertEqual(
+                    mesh.ray_hit_distance(origin, direction, maximum_distance),
+                    ray_mesh_hit_distance(origin, direction, triangles, maximum_distance),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

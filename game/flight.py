@@ -55,6 +55,8 @@ class FlightState:
     horizon_recovery_enabled: bool = True
     mouse_was_held: bool = False
     horizon_recovery_active: bool = False
+    last_collision_id: str | None = None
+    last_boundary_contact: str | None = None
 
     @property
     def travel_active(self) -> bool:
@@ -293,6 +295,63 @@ def update_flight(
     state.velocity = state.orientation.xform(local_velocity)
     state.displacement = local_velocity * dt
     state.position += state.orientation.xform(state.displacement)
+
+
+def constrain_flight_motion(
+    state: FlightState,
+    previous_position: Vec3,
+    ship_radius: float,
+    obstacles: tuple[tuple[str, Vec3, float], ...],
+    world_bounds: tuple[Vec3, Vec3],
+) -> str | None:
+    """Stop translation at swept sphere contacts or clamp the ship to world bounds."""
+    state.last_collision_id = None
+    state.last_boundary_contact = None
+    start = Vec3(previous_position)
+    end = Vec3(state.position)
+
+    for object_id, center, radius in obstacles:
+        combined_radius = ship_radius + radius
+        segment = end - start
+        segment_length_squared = segment.lengthSquared()
+        if segment_length_squared == 0.0:
+            closest = start
+        else:
+            amount = max(0.0, min(1.0, (Vec3(center) - start).dot(segment) / segment_length_squared))
+            closest = start + segment * amount
+        if (closest - center).lengthSquared() < combined_radius * combined_radius - 1e-5:
+            state.position = start
+            _stop_translation(state, Vec3(0, 0, 0))
+            state.last_collision_id = object_id
+            return object_id
+
+    minimum, maximum = world_bounds
+    bounded = Vec3(end)
+    contacts: list[str] = []
+    for axis, axis_name in enumerate(("x", "y", "z")):
+        lower = minimum[axis] + ship_radius
+        upper = maximum[axis] - ship_radius
+        if bounded[axis] < lower:
+            bounded[axis] = lower
+            contacts.append(f"{axis_name}_min")
+        elif bounded[axis] > upper:
+            bounded[axis] = upper
+            contacts.append(f"{axis_name}_max")
+
+    if contacts:
+        state.position = bounded
+        _stop_translation(state, bounded - start)
+        state.last_boundary_contact = ",".join(contacts)
+        return "world_boundary"
+    return None
+
+
+def _stop_translation(state: FlightState, displacement: Vec3) -> None:
+    state.velocity = Vec3(0, 0, 0)
+    state.forward_speed = 0.0
+    state.strafe_velocity = Vec3(0, 0, 0)
+    state.displacement = Vec3(displacement)
+    state.emergency_braking_deceleration = None
 
 
 def _rotate_local(state: FlightState, angle_degrees: float, axis: Vec3) -> None:

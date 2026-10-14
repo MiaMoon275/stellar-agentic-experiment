@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ class AssetDefinition:
     definition_path: Path
     model_path: Path
     textures: Mapping[str, Path]
+    materials: Mapping[str, Path]
     configs: Mapping[str, Any]
     anchors_path: Path | None = None
     modules: tuple[ModuleAssignment, ...] = ()
@@ -38,11 +40,20 @@ class AssetDefinition:
 
 
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
-_COMMON_FIELDS = {"id", "name", "asset_type", "schema_version", "model", "textures", "configs"}
+_COMMON_FIELDS = {
+    "id", "name", "asset_type", "schema_version", "model", "textures", "materials", "configs"
+}
 _ASSET_FIELDS = {
     "ship": _COMMON_FIELDS | {"anchors", "modules"},
     "module": _COMMON_FIELDS | {"module_type", "mount_metadata"},
 }
+_WEAPON_MODULE_TYPES = {"weapon_forward", "weapon_launcher", "weapon_turret"}
+_WEAPON_CONFIG_FIELDS = {
+    "effect", "fire_rate", "damage", "damage_type", "projectile_speed",
+    "range", "projectile_lifetime", "firing_cone_angle", "energy_cost",
+    "muzzle_offset",
+}
+_REQUIRED_WEAPON_CONFIG_FIELDS = _WEAPON_CONFIG_FIELDS - {"energy_cost", "muzzle_offset"}
 
 
 def load_asset_definition(
@@ -109,6 +120,16 @@ def load_asset_definition(
         textures[texture_name] = _resource_path(
             root, texture_value, f"Textur '{texture_name}'", definition_path
         )
+    raw_materials = data["materials"]
+    if not isinstance(raw_materials, dict) or not raw_materials:
+        raise AssetLoadError(f"materials muss in {definition_path} ein nichtleeres Objekt sein")
+    materials: dict[str, Path] = {}
+    for material_name, material_value in raw_materials.items():
+        if not isinstance(material_name, str) or not material_name.strip():
+            raise AssetLoadError(f"Ungültiger Materialschlüssel in {definition_path}")
+        materials[material_name] = _resource_path(
+            root, material_value, f"Material '{material_name}'", definition_path
+        )
     configs = data["configs"]
     if not isinstance(configs, dict):
         raise AssetLoadError(f"configs muss in {definition_path} ein JSON-Objekt sein")
@@ -142,6 +163,7 @@ def load_asset_definition(
             definition_path=definition_path,
             model_path=model_path,
             textures=MappingProxyType(textures),
+            materials=MappingProxyType(materials),
             configs=_freeze(configs),
             anchors_path=anchors_path,
             modules=tuple(assignments),
@@ -150,6 +172,8 @@ def load_asset_definition(
     module_type = data["module_type"]
     if not isinstance(module_type, str) or not module_type.strip():
         raise AssetLoadError(f"Ungültiger module_type in {definition_path}")
+    if module_type in _WEAPON_MODULE_TYPES:
+        _validate_weapon_config(configs, definition_path)
     mount_metadata_path = _resource_path(
         root, data["mount_metadata"], "Montage-Metadaten", definition_path
     )
@@ -161,10 +185,80 @@ def load_asset_definition(
         definition_path=definition_path,
         model_path=model_path,
         textures=MappingProxyType(textures),
+        materials=MappingProxyType(materials),
         configs=_freeze(configs),
         module_type=module_type,
         mount_metadata_path=mount_metadata_path,
     )
+
+
+def _validate_weapon_config(configs: dict[str, Any], definition_path: Path) -> None:
+    context = f"{definition_path}: configs"
+    missing = _REQUIRED_WEAPON_CONFIG_FIELDS - set(configs)
+    unknown = set(configs) - _WEAPON_CONFIG_FIELDS
+    if missing:
+        raise AssetLoadError(f"Waffenfelder fehlen in {context}: {', '.join(sorted(missing))}")
+    if unknown:
+        raise AssetLoadError(f"Unbekannte Waffenfelder in {context}: {', '.join(sorted(unknown))}")
+
+    effect = configs["effect"]
+    if not isinstance(effect, dict) or set(effect) - {"type", "visual", "impact"}:
+        raise AssetLoadError(f"Ungültige effect-Definition in {context}")
+    if effect.get("type") != "energy_projectile":
+        raise AssetLoadError(f"Nicht unterstützter effect.type in {context}: {effect.get('type')!r}")
+    for reference in ("visual", "impact"):
+        if reference in effect and (
+            not isinstance(effect[reference], str) or not effect[reference].strip()
+        ):
+            raise AssetLoadError(f"Ungültige effect.{reference}-Referenz in {context}")
+
+    if not isinstance(configs["damage_type"], str) or not configs["damage_type"].strip():
+        raise AssetLoadError(f"Ungültiger Wert in {context}.damage_type: nichtleerer Text erwartet")
+
+    for field in ("fire_rate", "damage", "projectile_speed", "range", "projectile_lifetime"):
+        value = configs[field]
+        if (
+            not _is_finite_number(value)
+            or value <= 0
+        ):
+            raise AssetLoadError(f"Ungültiger Wert in {context}.{field}: muss positiv und endlich sein")
+
+    angle = configs["firing_cone_angle"]
+    if (
+        not _is_finite_number(angle)
+        or not 0 <= angle <= 180
+    ):
+        raise AssetLoadError(f"Ungültiger Wert in {context}.firing_cone_angle: erwartet 0 bis 180 Grad")
+
+    if "energy_cost" in configs:
+        energy_cost = configs["energy_cost"]
+        if (
+            not _is_finite_number(energy_cost)
+            or energy_cost < 0
+        ):
+            raise AssetLoadError(f"Ungültiger Wert in {context}.energy_cost: muss nichtnegativ und endlich sein")
+
+    if "muzzle_offset" in configs:
+        offset = configs["muzzle_offset"]
+        if (
+            not isinstance(offset, list)
+            or len(offset) != 3
+            or any(
+                isinstance(component, bool)
+                or not _is_finite_number(component)
+                for component in offset
+            )
+        ):
+            raise AssetLoadError(f"Ungültiger Wert in {context}.muzzle_offset: endlicher 3D-Vektor erwartet")
+
+
+def _is_finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _read_json(path: Path) -> Any:

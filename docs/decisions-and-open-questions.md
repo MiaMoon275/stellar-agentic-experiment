@@ -24,6 +24,9 @@ This document separates verified facts, normative project decisions and unresolv
 - Flight speed update (2026-10-14): wheel input is the persistent desired speed percentage and is distinct from actual ship velocity. C immediately sets that desired speed to zero, but does not teleport the ship's velocity to zero; the ship decelerates using its own `.ship.json` profile. T and C bindings default to `t` and `c` in `userconfig.json`.
 - Per-ship handling update (2026-10-14): ship definitions under `assets/ships/<id>/ship.json` reference hull/anchor metadata and define normal/travel speed, acceleration, deceleration, RCS handling and emergency-stop time. The Interceptor's emergency stop is tuned for approximately 1 second from top speed. Its module loadout is declared by stable module IDs in the same definition.
 - The initial player ship is `Interceptor-Mk1`, fully and exactly equipped with two `Blaster-Mk1`, one `Sentinel-Mk1` and two `Booster-Mk1` modules, each on a compatible existing anchor. This fills all five slots without inventing slot data.
+- Asset schema v1 explicitly references each existing MTL through `materials.mtl`; all game-asset resource paths remain project-relative. Weapon-module configs keep fire rate (shots/s) separate from firing cone (degrees), reject non-finite/out-of-range values and contain no executable effect data. Current weapon tuning values are provisional test values, not balance facts.
+- Phase 3 uses fixed test-object IDs/positions and swept sphere collision against their configured radii. The ship collision sphere is derived from mounted model bounds; the fixed world volume is clamped with translation stopped.
+- P6's `TargetManager` owns unique runtime instance IDs separately from reusable asset IDs, the selected target ID, NodePath references and interactivity/activity state. Decorative scale cubes are excluded. Damageable asset instances receive maximum shield/hull values from `configs.damage`; current health remains instance-local and is exposed through the target's damage-state reference.
 - Store the selected target as one authoritative world-state ID. 3D hits and list selections update the same state.
 - Separate flight, camera, world state and UI. DirectGUI displays data and sends actions but does not own game logic.
 - Do not introduce another GUI or physics framework for this prototype. Evaluate Panda3D mechanisms first.
@@ -38,13 +41,13 @@ This document separates verified facts, normative project decisions and unresolv
 ## Open questions and assumptions
 - **Runtime dependency:** Resolved for the initial runtime package: Panda3D 1.10.16 is pinned. Revisit only as an intentional dependency upgrade.
 - **Startup window:** Desired window size, fullscreen behavior and supported resolution range are not established by existing code or project rules.
-- **Weapon tuning:** Damage, projectile speed, cooldown, ammunition/energy and hit response are absent from module metadata. The first firing test may use visual projectiles/markers, but must not imply unprovided values are existing facts.
-- **Shield/hull model:** No damage or status simulation is verified. Any dummy values must be explicitly identified as test data.
+- **Weapon tuning:** JSON carries and P6 consumes provisional fire rate, damage, projectile speed/range/lifetime, effect type, cone and muzzle-offset values for the existing weapon modules. These values are not balanced. Energy-cost values are stored but no energy-reserve simulation exists; placeholder shield/hull values are test data.
+- **Shield/hull model:** P6 implements prototype shield-before-hull damage and destruction. Test-world values are explicit test data, not balance values; damage types currently identify events but do not change resistance.
 - **Hull interpretation:** The viewer uses a custom OBJ parser, ignores OBJ normals and general material parameters, and is not a complete material importer. Decide whether this is sufficient or whether Panda3D's native loader correctly handles all assets before selecting a runtime pipeline.
 - **Turret behavior:** Metadata proves the turret type and `swept_radius`, but not whether/how it rotates in-game. Keep it static during initial assembly unless a separate tested requirement is added.
-- **Collision shape:** No hitboxes are present. Define simple sphere/box shapes for the test world and compare them against model scale.
+- **Collision shape:** The prototype uses a ship bounding sphere and fixed test-object sphere radii; compare them visually against model scale during manual acceptance.
 - **Asset license/distribution:** This cannot be established from the visible files and must be checked before external release.
 
-The runtime, static visual scene, basic flight controls, and follow camera are present. Targeting, HUD, collision behavior, and interactive test objects remain unresolved implementation packages, not hidden runtime features.
+The runtime, deterministic test world, flight controls, follow camera, P3 collision behavior and P6 targeting/weapons/damage systems are present. HUD, object list and window management remain later implementation packages; they are not present in the runtime.
 
 The unresolved items do not block a first test scene, except choosing a reproducible Panda3D dependency. Unverified values must be labeled as configurable prototype/test data.

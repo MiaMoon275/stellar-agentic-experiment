@@ -1,34 +1,50 @@
-# Targeting and Interaction
+# Zielauswahl und Interaktion
 
-## Source of truth
-The world registry owns registered interactive objects. Each target has a stable ID, category, display name, spatial representation and only status values that are actually available. The current target ID belongs to world/game state, not the GUI. HUD, object list, debug display and world marker all read the same selection.
+## Zentrale Laufzeitobjekte
+`TargetManager` ist die einzige Quelle für registrierte interaktive Instanzen und die aktuelle Auswahl. Die Instanz-ID ist eindeutig; `asset_id` darf bei mehreren Instanzen desselben Assets gleich sein. Ein `TargetObject` hält Anzeigename, Kategorie, Position, Kollisionsradius, Interaktivität, Fraktion, Aktivitäts-/Zerstörungsstatus, Scene-Node-Referenz und optional den Laufzeit-Schadensstatus. Testwürfel werden nicht registriert.
 
-At minimum, a target record contains ID, position/NodePath, category (`enemy`, `stationary`, etc.), display name, interactivity and optional shield/hull values. Values without a simulation are labeled as test data or unavailable. These are requirements, not existing interfaces.
+Schilde und Hülle sind Laufzeitwerte in `DamageSystem`, nicht in der gemeinsam genutzten Assetdefinition. Der Ziel-Datensatz referenziert bei Schaden geeigneten Objekten deren Status. Die `configs.damage`-Maximalwerte des `interceptor_mk1` werden beim Erzeugen der Spielerinstanz geladen; Platzhalterwerte sind ausdrücklich Testdaten.
 
-## 3D world selection
-Panda3D collision facilities are sufficient for the prototype: a `CollisionRay` from the active camera, `CollisionTraverser` and a hit queue. Interactive objects receive simple collision solids and a mapping to their registered world object. GUI elements remain outside the world-raycast path.
+## 3D-Auswahl
+`camera_world_ray` verwendet `camLens.extrude` mit der tatsächlichen Mausposition und Kamera-Transformation. Der Ray wird gegen die registrierten Kollisionssphären geprüft; dekorative Würfel sind nicht in diesem Register. Treffer werden nach Entfernung ausgewertet, nur interaktive, aktive und nicht zerstörte Objekte kommen infrage.
 
-Evaluate the left mouse gesture on release. Below the click threshold specified in [Flight Controls and Camera](flight-controls-and-camera.md), cast a ray; beyond it, treat the gesture only as flight rotation. Sort hits by distance and skip non-interactive hits. If interactive objects overlap, select the nearest valid target.
+Die linke Maustaste wird beim Loslassen ausgewertet. Bis zu 4 Pixel Mausweg gilt sie als Klick; darüber bleibt sie ausschließlich Flugsteuerung. Die Klickposition wird vor dem Cursor-Capture gespeichert, sodass die Joystick-Rezentrierung den Auswahlstrahl nicht verschiebt.
 
-Clicking a non-interactive object or empty space clears the selection. A UI click never reaches the raycaster.
+Ein Klick auf Leerraum löscht die Auswahl. Entfernen eines Ziels löscht die Auswahl ebenfalls. Auswahl verändert weder Feuerfreigabe noch Schussrichtung.
 
-## Object-list selection
-Each row contains a target ID, not an independent target state. Selecting a row issues the same `SelectTarget(id)` action as a 3D hit. Remove stale rows before display/selection if their world object no longer exists. No double-click is required.
+## Objektliste (spätere GUI-Phase)
+Eine künftige Listenzeile enthält eine Ziel-ID, keinen unabhängigen Zielzustand. Die Auswahl einer Zeile muss dieselbe `select_target(id)`-Aktion wie ein 3D-Treffer auslösen. Veraltete Zeilen dürfen nicht auswählbar sein; ein Doppelklick ist nicht erforderlich. Eine Objektliste ist derzeit nicht implementiert.
 
-Filters only change which rows are displayed; they do not implicitly change the current selection. If the selected target is hidden by the active filter, it remains selected and the upper target HUD stays synchronized. See [HUD and GUI](hud-and-gui.md).
+Filter ändern nur die angezeigten Zeilen, nicht die aktuelle Auswahl. Bleibt das ausgewählte Ziel durch einen Filter verborgen, bleibt seine ID ausgewählt. HUD und Objektliste sind spätere Arbeitspakete.
 
-## Feedback
-Render a clearly visible, scale-aware marker on the selected object, for example brackets or a ring with a line to its position. Derive it from the current target ID rather than storing a persistent object flag. The HUD shows its name and available shield/hull data; with no selection it shows neutral placeholders instead of stale values.
+## Rückmeldung
+Die Runtime zeigt einen größenabhängigen Marker am ausgewählten Ziel. Er wird aus der aktuellen Ziel-ID abgeleitet, nicht als dauerhaftes Objektflag gespeichert. Ein HUD mit Zielname und Schild-/Hüllenwerten ist noch nicht implementiert.
 
-If a selected object is removed, clear selection exactly once and update marker, HUD and list in the same state update.
+Wird ein ausgewähltes Objekt entfernt, löscht der `TargetManager` die Auswahl; der Marker wird beim nächsten Runtime-Update verborgen. Eine spätere GUI muss HUD und Liste aus demselben Zustand aktualisieren.
 
-## Extensibility and safety
-Enemies, stations, gates and other objects use the same targeting protocol. Class-specific behavior does not belong in UI widgets. Targets are not automatically attackable; firing and selection are separate actions.
+## Erweiterbarkeit und Sicherheit
+Gegner, Stationen, Tore und andere Objekte verwenden dasselbe Zielprotokoll. Klassenverhalten gehört nicht in GUI-Widgets. Ziele sind nicht automatisch angreifbar; Feuer und Auswahl sind getrennte Aktionen.
 
-## Acceptance criteria
-- Clicking an interactive test object selects its stable ID; displayed target name and marker agree.
-- Selecting a list row displays and marks the same ID in the same update.
-- A non-interactive hit cannot become a target; empty space clears an existing selection.
-- Overlapping hits select the nearest interactive object.
-- Changing filters does not change target ID.
-- Removing a target clears its marker and data without accessing a stale world node.
+## Independent weapon and target systems
+`TargetManager` verwaltet eindeutige Weltinstanzen und genau eine explizite Ziel-ID. Der Interaktionsadapter projiziert den Klick durch die aktive Panda3D-Kameralinse und wählt die nächste interaktive Kollisionssphäre; Leerraum löscht die Auswahl. Das Waffensystem liest diesen Zustand nicht.
+
+Halten der rechten Maustaste sendet eine Feueranfrage an jede aktive montierte Waffe. Die Richtung ist der Kamerastrahl durch die aktuelle Mausposition, nicht die Richtung zum ausgewählten Ziel. Auswahl startet kein Feuer, steuert keine Projektile und bindet sie nicht an ein Ziel. Bei Fokusverlust werden gehaltene Eingaben gelöscht und neue Feueranfragen blockiert. Eine GUI-Fokusunterdrückung wird ergänzt, wenn GUI-Steuerelemente vorhanden sind; solche Controls gibt es derzeit nicht.
+
+Jede montierte Waffe verwendet den Anchor-Transform und den modul-lokalen `muzzle_offset`. `firing_cone_angle` ist der maximal zulässige Winkel (Halbwinkel) zwischen Waffenachse und angefordertem Strahl. Cooldowns gelten pro Anchor mit `1 / fire_rate` Sekunden. Eine Anfrage außerhalb des Kegels oder mit blockierter Eigenschiffgeometrie weist nur den Schuss dieser Waffe ab.
+
+Vor dem Erzeugen wird der Strahl ab der Mündung gegen die transformierten Dreiecksnetze von Rumpf und montierten Modulen geprüft. Eine AABB-Vorprüfung und ein beim Szenenaufbau erzeugter BVH begrenzen die Kandidaten; der finale Test bleibt ein zweiseitiger Dreiecks-Raytest. Das eigene Schiff wird nicht pauschal ignoriert. Projektile bewegen sich mit konfigurierter Geschwindigkeit und `dt` entlang des Cursorstrahls, enden beim ersten interaktiven Sphärentreffer, bei maximaler Reichweite oder nach Ablauf ihrer Lebenszeit und erzeugen genau ein Schadensereignis. `DamageSystem` verbraucht zuerst Schild, dann Hülle. Testweltwerte sind Testdaten, keine Balancewerte.
+
+Projektile ignorieren ihre Besitzerinstanz bei der Trefferprüfung. Die Runtime zeichnet einen leuchtenden Kern mit kurzem Trail; Visual-Knoten werden aus einem auf 128 Einträge begrenzten Pool wiederverwendet.
+
+Die rendererunabhängigen Komponenten liegen in `game/target_system.py`, `game/interaction.py`, `game/weapons.py` und `game/damage.py`; `game/runtime.py` adaptiert Kamerastrahlen, Montage-NodePaths und Projektilvisuals.
+
+## Abnahmekriterien
+- Ein Klick auf ein interaktives Testobjekt wählt dessen eindeutige Instanz-ID; Asset-ID und Instanz-ID bleiben getrennt.
+- 3D-Klickauswahl und Feuer sind unabhängig; die Auswahl richtet keine Projektile aus.
+- Nichtinteraktive Objekte werden nicht ausgewählt; ein Leerraumklick löscht die Auswahl.
+- Bei überlappenden Treffern gewinnt das nächste interaktive Ziel.
+- Ein Klick mit höchstens 4 Pixel Mausweg wird ausgewertet; ein Drag bleibt Flugsteuerung.
+- Spielerposition, Scene-Node und Damage-State stimmen mit dem registrierten Laufzeitobjekt überein; Maßwürfel sind nicht registriert.
+- Zerstörung entfernt Ziel und Schadensstatus; ein zerstörtes Spielerschiff stoppt Eingaben und wird aus der Szene ausgeblendet.
+- Automatisierte Checks: `python -B -m unittest discover -s tests -v` und `python -B main.py --validate`. Sichtbare Maus-, Fokus- und Projektilkontrollen erfordern einen Desktop-Lauf.
+- Listen-, Filter- und HUD-Abnahmekriterien gelten erst nach Implementierung der jeweiligen GUI-Arbeitspakete.

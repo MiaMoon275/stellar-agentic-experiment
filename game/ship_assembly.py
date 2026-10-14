@@ -50,6 +50,8 @@ class MountedModule:
     pivot: Vector3
     module_forward: Vector3
     module_up: Vector3
+    module_type: str
+    weapon_config: Mapping[str, Any] | None
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,12 @@ class ShipFlightProfile:
 
 
 @dataclass(frozen=True)
+class ShipDamageProfile:
+    maximum_shield: float
+    maximum_hull: float
+
+
+@dataclass(frozen=True)
 class ShipAssembly:
     """Immutable description of the hull and its ordered mounted modules."""
 
@@ -77,6 +85,7 @@ class ShipAssembly:
     ship_model_path: Path
     ship_texture_path: Path
     flight_profile: ShipFlightProfile
+    damage_profile: ShipDamageProfile
     modules: tuple[MountedModule, ...]
 
 
@@ -95,6 +104,7 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
     assert anchors_path is not None
     texture_path = ship_asset.textures["diffuse"]
     flight_profile = _validate_flight_profile(ship_asset.configs.get("flight"), profile_path)
+    damage_profile = _validate_damage_profile(ship_asset.configs.get("damage"), profile_path)
     anchor_data = _read_json(anchors_path, "Ankerdefinition")
     anchors = _validate_anchor_document(anchor_data, anchors_path)
     anchor_by_id: dict[str, dict[str, Any]] = {}
@@ -145,6 +155,12 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
                 pivot=module["pivot"],
                 module_forward=module["forward"],
                 module_up=module["up"],
+                module_type=module_asset.module_type or "",
+                weapon_config=(
+                    module_asset.configs
+                    if module_asset.module_type in {"weapon_forward", "weapon_launcher", "weapon_turret"}
+                    else None
+                ),
             )
         )
 
@@ -154,8 +170,37 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
         ship_model_path=ship_path,
         ship_texture_path=texture_path,
         flight_profile=flight_profile,
+        damage_profile=damage_profile,
         modules=tuple(mounted),
     )
+
+
+def _validate_damage_profile(value: Any, profile_path: Path) -> ShipDamageProfile:
+    damage = _mapping(value, f"{profile_path}: damage")
+    if set(damage) != {"maximum_shield", "maximum_hull"}:
+        raise AssemblyError(
+            f"Ungültiges Schadensprofil in {profile_path}: maximum_shield und maximum_hull erwartet"
+        )
+
+    def finite_number(name: str) -> float:
+        number = damage[name]
+        try:
+            numeric_value = float(number)
+        except (OverflowError, TypeError, ValueError):
+            numeric_value = math.nan
+        if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(numeric_value):
+            raise AssemblyError(
+                f"Ungültiger Wert in {profile_path}: damage.{name} muss endlich und numerisch sein"
+            )
+        return numeric_value
+
+    maximum_shield = finite_number("maximum_shield")
+    maximum_hull = finite_number("maximum_hull")
+    if maximum_shield < 0.0 or maximum_hull <= 0.0:
+        raise AssemblyError(
+            f"Ungültiges Schadensprofil in {profile_path}: Schild >= 0 und Hülle > 0 erforderlich"
+        )
+    return ShipDamageProfile(maximum_shield, maximum_hull)
 
 
 def _validate_flight_profile(value: Any, profile_path: Path) -> ShipFlightProfile:

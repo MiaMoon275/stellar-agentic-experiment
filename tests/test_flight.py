@@ -18,6 +18,7 @@ from game.flight import (
     FlightState,
     adjust_speed_input,
     emergency_stop,
+    constrain_flight_motion,
     ease_joystick_to_center,
     move_virtual_joystick,
     toggle_horizon_recovery,
@@ -66,6 +67,38 @@ class FlightStateTests(unittest.TestCase):
         self.assertAlmostEqual(self.state.velocity.length(), 80.0, places=4)
         self.assertAlmostEqual(self.state.velocity.x, self.state.velocity.z, places=4)
         self.assertLessEqual(self.state.velocity.length(), self.config.maximum_normal_speed)
+
+    def test_swept_obstacle_contact_stops_translation_without_tunneling(self) -> None:
+        state = FlightState(position=Vec3(0, 20, 0), velocity=Vec3(0, 200, 0), forward_speed=200)
+
+        contact = constrain_flight_motion(
+            state,
+            Vec3(0, 0, 0),
+            1.0,
+            (("station_alpha", Vec3(0, 10, 0), 2.0),),
+            (Vec3(-50, -50, -50), Vec3(50, 50, 50)),
+        )
+
+        self.assertEqual(contact, "station_alpha")
+        self.assertEqual(state.position, Vec3(0, 0, 0))
+        self.assertEqual(state.velocity, Vec3(0, 0, 0))
+        self.assertEqual(state.last_collision_id, "station_alpha")
+
+    def test_world_boundary_clamps_ship_sphere_and_stops_translation(self) -> None:
+        state = FlightState(position=Vec3(12, 0, 0), velocity=Vec3(4, 0, 0))
+
+        contact = constrain_flight_motion(
+            state,
+            Vec3(8, 0, 0),
+            1.0,
+            (),
+            (Vec3(-10, -10, -10), Vec3(10, 10, 10)),
+        )
+
+        self.assertEqual(contact, "world_boundary")
+        self.assertEqual(state.position, Vec3(9, 0, 0))
+        self.assertEqual(state.velocity, Vec3(0, 0, 0))
+        self.assertEqual(state.last_boundary_contact, "x_max")
 
     def test_propulsion_clamps_and_zero_disables_travel(self) -> None:
         for _ in range(30):
