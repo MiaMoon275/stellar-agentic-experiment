@@ -25,6 +25,7 @@ from game.flight import (
     FlightState,
     adjust_propulsion,
     move_virtual_joystick,
+    toggle_horizon_recovery,
     toggle_travel_drive,
     update_flight,
 )
@@ -32,6 +33,7 @@ from game.follow_camera import FollowCamera
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.test_world import SCALE_CUBES, build_test_world
+from game.user_config import load_user_config
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +48,7 @@ class GameRuntime(ShowBase):
     def __init__(self, headless: bool = False, project_root: Path = PROJECT_ROOT) -> None:
         self.project_root = project_root.resolve()
         self.headless = headless
+        self.user_config = load_user_config(self.project_root / "userconfig.json")
         self.scene_root: NodePath | None = None
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
@@ -59,7 +62,10 @@ class GameRuntime(ShowBase):
             maximum_strafe_speed=self.max_strafe_velocity,
             strafe_damping=self.strafe_damping,
         )
-        self.flight_state = FlightState(position=Vec3(PLAYER_SHIP_POSITION))
+        self.flight_state = FlightState(
+            position=Vec3(PLAYER_SHIP_POSITION),
+            horizon_recovery_enabled=self.user_config.auto_level_enabled,
+        )
         self.held_flight_keys: set[str] = set()
         self._left_mouse_held = False
         self._mouse_captured = False
@@ -101,7 +107,10 @@ class GameRuntime(ShowBase):
         self.module_nodes.clear()
         self.model_texture_paths.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
-        self.flight_state = FlightState(position=Vec3(PLAYER_SHIP_POSITION))
+        self.flight_state = FlightState(
+            position=Vec3(PLAYER_SHIP_POSITION),
+            horizon_recovery_enabled=self.user_config.auto_level_enabled,
+        )
         self.held_flight_keys.clear()
         self._left_mouse_held = False
         self._release_mouse_capture()
@@ -134,6 +143,7 @@ class GameRuntime(ShowBase):
         self.accept("wheel_up", self._adjust_propulsion, [1])
         self.accept("wheel_down", self._adjust_propulsion, [-1])
         self.accept("t", self._toggle_travel_drive)
+        self.accept(self.user_config.auto_level_toggle_key, self._toggle_horizon_recovery)
         self.accept("window-event", self._on_window_event)
 
     def _set_flight_key(self, key: str, pressed: bool) -> None:
@@ -155,6 +165,10 @@ class GameRuntime(ShowBase):
 
     def _create_joystick_indicator(self) -> None:
         radius = self.flight_config.joystick_radius_aspect2d
+        indicator_root = self.aspect2d.attachNewNode("mouse-joystick-indicator")
+        indicator_root.setScale(self.user_config.joystick_visual_scale)
+        indicator_root.setColorScale(1, 1, 1, self.user_config.joystick_opacity)
+        indicator_root.setTransparency(TransparencyAttrib.M_alpha)
         ring = LineSegs("mouse-joystick-ring")
         ring.setThickness(1.5)
         ring.setColor(0.3, 0.9, 0.82, 0.58)
@@ -166,7 +180,7 @@ class GameRuntime(ShowBase):
                 ring.moveTo(*point)
             else:
                 ring.drawTo(*point)
-        ring_path = self.aspect2d.attachNewNode(ring.create())
+        ring_path = indicator_root.attachNewNode(ring.create())
         ring_path.setTransparency(TransparencyAttrib.M_alpha)
 
         marker = LineSegs("mouse-joystick-marker")
@@ -176,7 +190,7 @@ class GameRuntime(ShowBase):
         marker.drawTo(0.018, 0, 0)
         marker.moveTo(0, 0, -0.018)
         marker.drawTo(0, 0, 0.018)
-        self._joystick_marker = self.aspect2d.attachNewNode(marker.create())
+        self._joystick_marker = indicator_root.attachNewNode(marker.create())
         self._joystick_marker.setTransparency(TransparencyAttrib.M_alpha)
 
     def _update_joystick_indicator(self) -> None:
@@ -188,6 +202,9 @@ class GameRuntime(ShowBase):
 
     def _toggle_travel_drive(self) -> None:
         toggle_travel_drive(self.flight_state)
+
+    def _toggle_horizon_recovery(self) -> None:
+        toggle_horizon_recovery(self.flight_state)
 
     def _capture_mouse(self) -> None:
         if self.win is None or not self.win.isActive():
@@ -223,6 +240,8 @@ class GameRuntime(ShowBase):
         self._virtual_joystick = Vec2(0, 0)
         self._update_joystick_indicator()
         self._release_mouse_capture()
+        self.flight_state.mouse_was_held = False
+        self.flight_state.horizon_recovery_active = False
         self.flight_state.forward_speed = 0.0
         self.flight_state.strafe_velocity = Vec3(0, 0, 0)
         self.flight_state.velocity = Vec3(0, 0, 0)
@@ -269,6 +288,7 @@ class GameRuntime(ShowBase):
             right="d" in keys,
             roll_left="q" in keys,
             roll_right="e" in keys,
+            mouse_held=self._left_mouse_held,
             joystick_x=self._virtual_joystick.x if self._left_mouse_held else 0.0,
             joystick_y=self._virtual_joystick.y if self._left_mouse_held else 0.0,
         )

@@ -1,6 +1,14 @@
 import unittest
 
-from panda3d.core import LQuaternionf, NodePath, PerspectiveLens, Vec3
+from panda3d.core import (
+    LQuaternionf,
+    NodePath,
+    PandaNode,
+    PerspectiveLens,
+    Point2,
+    Point3,
+    Vec3,
+)
 
 from game.flight import (
     FlightConfig,
@@ -8,6 +16,7 @@ from game.flight import (
     FlightState,
     adjust_propulsion,
     move_virtual_joystick,
+    toggle_horizon_recovery,
     toggle_travel_drive,
     update_flight,
 )
@@ -55,6 +64,14 @@ class FlightStateTests(unittest.TestCase):
         self.assertEqual(self.state.propulsion_percent, 0.0)
         self.assertFalse(self.state.travel_active)
         self.assertEqual(self.state.velocity, Vec3(0, 0, 0))
+
+    def test_auto_level_toggle_disables_active_recovery(self) -> None:
+        self.state.horizon_recovery_active = True
+        toggle_horizon_recovery(self.state)
+        self.assertFalse(self.state.horizon_recovery_enabled)
+        self.assertFalse(self.state.horizon_recovery_active)
+        toggle_horizon_recovery(self.state)
+        self.assertTrue(self.state.horizon_recovery_enabled)
 
     def test_travel_transition_increases_speed_limit_and_toggles_off(self) -> None:
         self.state.propulsion_percent = 100
@@ -197,6 +214,60 @@ class FlightStateTests(unittest.TestCase):
             previous_forward = forward
         self.assertLess(Vec3(0, 1, 0).dot(previous_forward), 0.0)
 
+    def test_mouse_release_levels_pitch_and_roll_but_preserves_yaw(self) -> None:
+        state = FlightState()
+        for _ in range(30):
+            update_flight(
+                state,
+                FlightInput(mouse_held=True, joystick_x=0.15, joystick_y=0.15),
+                1 / 60,
+                self.config,
+            )
+        self.assertGreater(abs(state.orientation.xform(Vec3(0, 1, 0)).z), 0.1)
+        heading = state.heading_degrees
+        expected_orientation = LQuaternionf()
+        expected_orientation.setFromAxisAngle(heading, Vec3.up())
+        self.assertLess(abs(state.orientation.dot(expected_orientation)), 0.999)
+
+        previous_orientation = state.orientation
+        for _ in range(360):
+            update_flight(state, FlightInput(), 1 / 60, self.config)
+            self.assertGreater(previous_orientation.dot(state.orientation), 0.99)
+            previous_orientation = state.orientation
+
+        self.assertGreater(abs(state.orientation.dot(expected_orientation)), 0.9999)
+        self.assertAlmostEqual(state.orientation.xform(Vec3(0, 1, 0)).z, 0.0, places=3)
+        self.assertAlmostEqual(state.orientation.xform(Vec3(0, 0, 1)).z, 1.0, places=3)
+
+    def test_mouse_release_recovers_from_vertical_flight_without_losing_yaw(self) -> None:
+        state = FlightState()
+        for _ in range(30):
+            update_flight(
+                state,
+                FlightInput(mouse_held=True, joystick_x=0.15),
+                1 / 60,
+                self.config,
+            )
+        for _ in range(45):
+            update_flight(
+                state,
+                FlightInput(mouse_held=True, joystick_y=0.3),
+                1 / 60,
+                self.config,
+            )
+        self.assertGreater(abs(state.orientation.xform(Vec3(0, 1, 0)).z), 0.99)
+        heading = state.heading_degrees
+
+        previous_orientation = state.orientation
+        for _ in range(360):
+            update_flight(state, FlightInput(), 1 / 60, self.config)
+            self.assertGreater(previous_orientation.dot(state.orientation), 0.99)
+            previous_orientation = state.orientation
+
+        expected_orientation = LQuaternionf()
+        expected_orientation.setFromAxisAngle(heading, Vec3.up())
+        self.assertGreater(abs(state.orientation.dot(expected_orientation)), 0.9999)
+
     def test_virtual_joystick_clamps_and_maps_mouse_up_to_positive_pitch(self) -> None:
         right_x, right_y = move_virtual_joystick(0.0, 0.0, 1000, 0, 1000, 0.3)
         self.assertAlmostEqual(right_x, 0.3)
@@ -253,7 +324,7 @@ class FollowCameraTests(unittest.TestCase):
         camera.reset(state)
         self.assertAlmostEqual(
             (camera_node.getPos() - state.position).length(),
-            (20.0**2 + 4.0**2) ** 0.5,
+            (20.0**2 + 6.0**2) ** 0.5,
             places=3,
         )
         state.travel_blend = 1.0
@@ -264,9 +335,24 @@ class FollowCameraTests(unittest.TestCase):
         self.assertAlmostEqual(lens.getFov()[0], 78.0, places=4)
         self.assertAlmostEqual(
             (camera_node.getPos() - state.position).length(),
-            (26.0**2 + 4.0**2) ** 0.5,
+            (26.0**2 + 6.0**2) ** 0.5,
             places=3,
         )
+
+    def test_ship_is_composed_into_lower_half_of_camera_view(self) -> None:
+        state = FlightState()
+        scene_root = NodePath(PandaNode("camera-test-root"))
+        camera_node = scene_root.attachNewNode("camera")
+        lens = PerspectiveLens()
+        lens.setFov(65.0)
+        camera = FollowCamera(camera_node, lens)
+        camera.reset(state)
+
+        ship_in_camera = camera_node.getRelativePoint(scene_root, Point3(0, 0, 0))
+        film_position = Point2()
+        self.assertTrue(lens.project(ship_in_camera, film_position))
+        self.assertLess(film_position.y, 0.0)
+        self.assertGreater(film_position.y, -0.5)
 
     def test_camera_up_tracks_ship_through_vertical_orientation(self) -> None:
         for pitch in (89.9, 90.0, -89.9, -90.0):

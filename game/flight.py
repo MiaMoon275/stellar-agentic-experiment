@@ -21,10 +21,11 @@ class FlightConfig:
     maximum_strafe_speed: float = 30.0
     strafe_damping: float = 0.90
     maximum_mouse_rotation_degrees_per_second: float = 120.0
-    maximum_roll_degrees_per_second: float = 60.0
+    maximum_roll_degrees_per_second: float = 90.0
     roll_response_seconds: float = 0.12
     maximum_bank_degrees: float = 18.0
     bank_response_seconds: float = 0.12
+    attitude_recovery_seconds: float = 0.8
     joystick_radius_aspect2d: float = 0.3
     travel_transition_seconds: float = 0.35
 
@@ -45,6 +46,10 @@ class FlightState:
     speed_limit: float = 80.0
     roll_rate_degrees_per_second: float = 0.0
     bank_degrees: float = 0.0
+    heading_degrees: float = 0.0
+    horizon_recovery_enabled: bool = True
+    mouse_was_held: bool = False
+    horizon_recovery_active: bool = False
 
     @property
     def travel_active(self) -> bool:
@@ -60,6 +65,7 @@ class FlightInput:
     right: bool = False
     roll_left: bool = False
     roll_right: bool = False
+    mouse_held: bool = False
     joystick_x: float = 0.0
     joystick_y: float = 0.0
 
@@ -106,6 +112,13 @@ def toggle_travel_drive(state: FlightState) -> None:
         state.travel_requested = True
 
 
+def toggle_horizon_recovery(state: FlightState) -> None:
+    """Toggle automatic pitch/roll recovery without changing the ship attitude."""
+    state.horizon_recovery_enabled = not state.horizon_recovery_enabled
+    if not state.horizon_recovery_enabled:
+        state.horizon_recovery_active = False
+
+
 def update_flight(
     state: FlightState,
     controls: FlightInput,
@@ -114,6 +127,12 @@ def update_flight(
 ) -> None:
     """Update ship orientation and translation for one bounded time step."""
     dt = max(0.0, min(dt, 0.1))
+    if controls.mouse_held:
+        state.horizon_recovery_active = False
+    elif state.mouse_was_held and state.horizon_recovery_enabled:
+        state.horizon_recovery_active = True
+    state.mouse_was_held = controls.mouse_held
+
     target_blend = 1.0 if state.travel_requested and state.propulsion_percent > 0 else 0.0
     if config.travel_transition_seconds > 0.0 and dt > 0.0:
         blend_step = 1.0 - math.exp(-dt / config.travel_transition_seconds)
@@ -124,6 +143,7 @@ def update_flight(
     joystick_x = max(-1.0, min(1.0, controls.joystick_x / config.joystick_radius_aspect2d))
     joystick_y = max(-1.0, min(1.0, controls.joystick_y / config.joystick_radius_aspect2d))
     yaw_degrees = -joystick_x * config.maximum_mouse_rotation_degrees_per_second * dt
+    state.heading_degrees += yaw_degrees
     pitch_degrees = joystick_y * config.maximum_mouse_rotation_degrees_per_second * dt
     previous_bank = state.bank_degrees
     bank_target = max(
@@ -156,6 +176,8 @@ def update_flight(
     if manual_roll_active:
         _rotate_local(state, roll_degrees, Vec3(0, 1, 0))
     _rotate_local(state, state.bank_degrees - previous_bank, Vec3(0, 1, 0))
+    if state.horizon_recovery_active and not controls.mouse_held and not manual_roll_active:
+        _recover_horizon(state, dt, config)
 
     maximum_speed = config.maximum_normal_speed + (
         config.maximum_travel_speed - config.maximum_normal_speed
@@ -223,3 +245,34 @@ def _update_strafe_axis(
     if abs(current_speed) < 0.01:
         return 0.0
     return current_speed
+
+
+def _recover_horizon(state: FlightState, dt: float, config: FlightConfig) -> None:
+    target = LQuaternionf()
+    target.setFromAxisAngle(state.heading_degrees, Vec3.up())
+    current = state.orientation
+    dot = current.dot(target)
+    if dot < 0.0:
+        target = LQuaternionf(
+            -target.getR(),
+            -target.getI(),
+            -target.getJ(),
+            -target.getK(),
+        )
+        dot = -dot
+    if dot >= 0.999999:
+        state.orientation = target
+        state.horizon_recovery_active = False
+        return
+
+    if config.attitude_recovery_seconds <= 0.0:
+        blend = 1.0
+    else:
+        blend = 1.0 - math.exp(-dt / config.attitude_recovery_seconds)
+    state.orientation = LQuaternionf(
+        current.getR() + (target.getR() - current.getR()) * blend,
+        current.getI() + (target.getI() - current.getI()) * blend,
+        current.getJ() + (target.getJ() - current.getJ()) * blend,
+        current.getK() + (target.getK() - current.getK()) * blend,
+    )
+    state.orientation.normalize()

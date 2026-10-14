@@ -49,6 +49,6 @@ class FollowCamera:
     @staticmethod
     def _desired_pose(state: FlightState) -> tuple[Vec3, Vec3]:
         distance = 20.0 + 6.0 * state.travel_blend
-        position = state.position + state.orientation.xform(Vec3(0, -distance, 4.0))
-        look_point = state.position + state.orientation.xform(Vec3(0, 5.0, 0.0))
+        position = state.position + state.orientation.xform(Vec3(0, -distance, 6.0))
+        look_point = state.position + state.orientation.xform(Vec3(0, 5.0, 3.0))
         return position, look_point

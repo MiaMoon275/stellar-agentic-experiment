@@ -16,6 +16,8 @@ Every number must come from actual runtime state. If a measurement/status source
 ## Normal settings
 Keep the initial set small and safe: mouse sensitivity, HUD scale, and audio volume only if audio exists. Bound sensitivity and UI scale and apply them immediately. Do not show audio options before audio is implemented.
 
+The root `userconfig.json` is the editable user-settings file. It configures whether mouse-release horizon recovery starts enabled, the key that toggles recovery at runtime (`num_lock` by default), joystick opacity from 0.0 to 1.0, and joystick visual scale from 0.5 to 2.0. Joystick scale affects only the indicator presentation; mouse input normalization and maximum turn rate remain unchanged. Missing or invalid values use defaults.
+
 ## Test parameters
 Tests may adjust normal/travel speed or collision visualization if values are validated, show units and can be reset to documented defaults. Changing a parameter is an explicit debug action; it must not take effect each frame or merely by opening the window. Initial movement values are in [Flight Controls and Camera](flight-controls-and-camera.md).
 
