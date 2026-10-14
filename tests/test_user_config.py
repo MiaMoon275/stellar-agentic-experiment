@@ -22,6 +22,8 @@ class UserConfigTests(unittest.TestCase):
                     {
                         "auto_level_enabled": False,
                         "auto_level_toggle_key": " NUM_LOCK ",
+                        "travel_toggle_key": " T ",
+                        "emergency_stop_key": " C ",
                         "joystick_opacity": 0.4,
                         "joystick_visual_scale": 1.5,
                     }
@@ -32,6 +34,8 @@ class UserConfigTests(unittest.TestCase):
 
         self.assertFalse(config.auto_level_enabled)
         self.assertEqual(config.auto_level_toggle_key, "num_lock")
+        self.assertEqual(config.travel_toggle_key, "t")
+        self.assertEqual(config.emergency_stop_key, "c")
         self.assertEqual(config.joystick_opacity, 0.4)
         self.assertEqual(config.joystick_visual_scale, 1.5)
 
@@ -44,6 +48,8 @@ class UserConfigTests(unittest.TestCase):
                         "joystick_opacity": 2.0,
                         "joystick_visual_scale": 0.1,
                         "auto_level_toggle_key": " ",
+                        "travel_toggle_key": " ",
+                        "emergency_stop_key": 1,
                     }
                 ),
                 encoding="utf-8",
@@ -53,6 +59,8 @@ class UserConfigTests(unittest.TestCase):
         self.assertEqual(config.joystick_opacity, 1.0)
         self.assertEqual(config.joystick_visual_scale, 0.5)
         self.assertEqual(config.auto_level_toggle_key, "num_lock")
+        self.assertEqual(config.travel_toggle_key, "t")
+        self.assertEqual(config.emergency_stop_key, "c")
 
 
 if __name__ == "__main__":

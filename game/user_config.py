@@ -13,6 +13,8 @@ from typing import Any
 class UserConfig:
     auto_level_enabled: bool = True
     auto_level_toggle_key: str = "num_lock"
+    travel_toggle_key: str = "t"
+    emergency_stop_key: str = "c"
     joystick_opacity: float = 1.0
     joystick_visual_scale: float = 1.0
 
@@ -37,9 +39,20 @@ def load_user_config(path: Path) -> UserConfig:
     else:
         toggle_key = toggle_key.strip().lower()
 
+    travel_toggle_key = _normalized_key(
+        raw.get("travel_toggle_key"),
+        defaults.travel_toggle_key,
+    )
+    emergency_stop_key = _normalized_key(
+        raw.get("emergency_stop_key"),
+        defaults.emergency_stop_key,
+    )
+
     return UserConfig(
         auto_level_enabled=auto_level_enabled,
         auto_level_toggle_key=toggle_key,
+        travel_toggle_key=travel_toggle_key,
+        emergency_stop_key=emergency_stop_key,
         joystick_opacity=_bounded_number(
             raw.get("joystick_opacity"), defaults.joystick_opacity, 0.0, 1.0
         ),
@@ -47,6 +60,12 @@ def load_user_config(path: Path) -> UserConfig:
             raw.get("joystick_visual_scale"), defaults.joystick_visual_scale, 0.5, 2.0
         ),
     )
+
+
+def _normalized_key(value: Any, default: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return default
+    return value.strip().lower()
 
 
 def _bounded_number(value: Any, default: float, minimum: float, maximum: float) -> float:

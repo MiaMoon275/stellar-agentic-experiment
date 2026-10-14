@@ -11,7 +11,7 @@ Test each work package against its criteria in the [Implementation Plan](impleme
 | Runtime stability | The test world runs for 10 minutes without an unhandled error, continuously growing task/node count or critical log message. |
 | Ship and modules | Exactly one hull and exactly five correct modules: two Blasters, one Sentinel and two Boosters on the five defined anchors. No required asset is missing. |
 | Repeatability | Identical inputs for identical simulation duration produce the same flight state within defined tolerance. Movement uses `dt`/fixed steps, not render-frame count. |
-| Zero propulsion | Setting propulsion to 0 immediately sets translational velocity to zero in every flight mode; position changes by no more than 0.01 m over the following 5 s without external forces. All three rotation axes remain controllable. |
+| Zero speed input | Setting the user speed input to 0 immediately updates the target while actual velocity decelerates using ship-profile tuning; C stops within the configured emergency-stop time. After braking, position changes by no more than 0.01 m over 5 s without RCS or external forces. All three rotation axes remain controllable while braking. |
 | Mouse control | Left-button drag controls pitch/yaw with the specified axes and signs; a click selects exactly one object. GUI interaction does not rotate the ship. |
 | WASD/QE | WASD moves along local axes, combined input remains normalized, Q/E rotates about the longitudinal axis. At 100%, normal speed does not exceed its configured limit. |
 | Travel drive | T changes the visible state; speed does not exceed the initial 320 m/s target. Entry/exit is smooth, pressing T mid-transition reverses the request, and propulsion setpoint is preserved. |

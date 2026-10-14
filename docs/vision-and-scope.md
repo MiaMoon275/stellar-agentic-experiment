@@ -31,7 +31,7 @@ Use a Z-up coordinate system and the `+Y` forward axis declared by the model met
 **Explicitly excluded:** multiplayer, quests, a full economy, persistent saves, extensive enemy AI, a procedural galaxy, realistic orbital/Newtonian simulation, complex damage simulation and content beyond the test world. These are possible later extensions, not prerequisites.
 
 ## Success criteria
-The prototype is playable when it starts reproducibly, shows each intended module exactly once, stops translation at zero propulsion without preventing rotation, switches between normal and travel speeds, fires continuously while requested, synchronizes target selection through both paths, and supports HUD/window workflows without input conflicts. Measurable criteria are in [Quality and Acceptance](quality-and-acceptance.md).
+The prototype is playable when it starts reproducibly, shows each intended module exactly once, decelerates smoothly to rest at zero user speed input without preventing rotation, switches between normal and travel speeds, fires continuously while requested, synchronizes target selection through both paths, and supports HUD/window workflows without input conflicts. Measurable criteria are in [Quality and Acceptance](quality-and-acceptance.md).
 
 ## Status
 This document describes the target state. The current repository contains neither the core game loop nor these game systems. Verified facts and unresolved questions are listed in [Decisions and Open Questions](decisions-and-open-questions.md).

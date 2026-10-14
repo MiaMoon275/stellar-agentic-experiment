@@ -1,0 +1,20 @@
+import unittest
+from pathlib import Path
+
+from game.ship_assembly import resolve_interceptor_assembly
+
+
+class ShipAssemblyTests(unittest.TestCase):
+    def test_interceptor_assembly_loads_asset_model_and_flight_profile(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+        assembly = resolve_interceptor_assembly(project_root)
+
+        self.assertEqual(assembly.ship_model_path.name, "Interceptor-Mk1.obj")
+        self.assertEqual(len(assembly.modules), 5)
+        self.assertEqual(assembly.flight_profile.maximum_normal_speed, 80.0)
+        self.assertEqual(assembly.flight_profile.maximum_travel_speed, 320.0)
+        self.assertEqual(assembly.flight_profile.emergency_stop_seconds, 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

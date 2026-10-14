@@ -33,12 +33,12 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** The world supports visual and close-range tests without random placement.
 
 ## P4 - Flight controller and propulsion
-- **Status:** Implemented in `game/flight.py` and integrated into the existing Panda task in `game/runtime.py`. Deterministic unit checks cover zero propulsion, input normalization, throttle bounds and travel transitions. Visible mouse/focus checks remain manual.
+- **Status:** Implemented in `game/flight.py` and integrated into the existing Panda task in `game/runtime.py`. User speed input is distinct from actual velocity; `T`/`C` are configurable, and ship-specific speed/handling values load from each asset's `.ship.json`. Deterministic checks cover smooth emergency braking, input normalization, bounds, profile loading and travel transitions. Visible mouse/focus checks remain manual.
 - **Goal:** Implement time-based arcade movement, rotation, throttle and travel-drive switching.
 - **Prerequisites:** P2 and P3.
 - **Systems:** Input adapter, flight state, movement simulation.
-- **Deliverables:** Mouse, WASD, Q/E, wheel and T behavior from [Flight Controls and Camera](flight-controls-and-camera.md).
-- **Acceptance:** Zero propulsion stops translation but permits rotation; limits and travel transitions meet measured criteria.
+- **Deliverables:** Mouse, WASD, Q/E, wheel, configurable T and C behavior, distinct speed target/actual velocity, and asset-defined ship handling from [Flight Controls and Camera](flight-controls-and-camera.md).
+- **Acceptance:** Zero speed input decelerates smoothly according to the ship profile and permits rotation; emergency stop reaches rest within its configured time; limits and travel transitions meet measured criteria.
 - **Dependencies:** P1-P3.
 - **Definition of done:** Input respects focus, uses `dt`/fixed steps and is repeatable; zero-state regression test passes.
 

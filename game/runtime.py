@@ -23,7 +23,8 @@ from game.flight import (
     FlightConfig,
     FlightInput,
     FlightState,
-    adjust_propulsion,
+    adjust_speed_input,
+    emergency_stop,
     ease_joystick_to_center,
     move_virtual_joystick,
     toggle_horizon_recovery,
@@ -50,21 +51,28 @@ class GameRuntime(ShowBase):
         self.project_root = project_root.resolve()
         self.headless = headless
         self.user_config = load_user_config(self.project_root / "userconfig.json")
+        self.ship_assembly = resolve_interceptor_assembly(self.project_root)
         self.scene_root: NodePath | None = None
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
-        self.strafe_acceleration = 40.0
-        self.max_strafe_velocity = 30.0
-        self.strafe_damping = 0.90
+        flight_profile = self.ship_assembly.flight_profile
         self.flight_config = FlightConfig(
-            strafe_acceleration=self.strafe_acceleration,
-            maximum_strafe_speed=self.max_strafe_velocity,
-            strafe_damping=self.strafe_damping,
+            maximum_normal_speed=flight_profile.maximum_normal_speed,
+            maximum_travel_speed=flight_profile.maximum_travel_speed,
+            normal_acceleration=flight_profile.normal_acceleration,
+            travel_acceleration=flight_profile.travel_acceleration,
+            normal_deceleration=flight_profile.normal_deceleration,
+            travel_deceleration=flight_profile.travel_deceleration,
+            emergency_stop_seconds=flight_profile.emergency_stop_seconds,
+            maximum_strafe_speed=flight_profile.maximum_strafe_speed,
+            strafe_acceleration=flight_profile.strafe_acceleration,
+            strafe_damping=flight_profile.strafe_damping,
         )
         self.flight_state = FlightState(
             position=Vec3(PLAYER_SHIP_POSITION),
+            speed_limit=self.flight_config.maximum_normal_speed,
             horizon_recovery_enabled=self.user_config.auto_level_enabled,
         )
         self.held_flight_keys: set[str] = set()
@@ -111,6 +119,7 @@ class GameRuntime(ShowBase):
         self.scene_root = self.render.attachNewNode("runtime-scene")
         self.flight_state = FlightState(
             position=Vec3(PLAYER_SHIP_POSITION),
+            speed_limit=self.flight_config.maximum_normal_speed,
             horizon_recovery_enabled=self.user_config.auto_level_enabled,
         )
         self.held_flight_keys.clear()
@@ -121,7 +130,7 @@ class GameRuntime(ShowBase):
         self._install_lighting(self.scene_root)
         _, self.cube_ids = build_test_world(self.scene_root)
 
-        assembly = resolve_interceptor_assembly(self.project_root)
+        assembly = self.ship_assembly
         self.player_ship = self.scene_root.attachNewNode("player-ship-interceptor-mk1")
         self.player_ship.setPos(PLAYER_SHIP_POSITION)
         hull, hull_center, hull_texture = load_obj_model(
@@ -144,9 +153,10 @@ class GameRuntime(ShowBase):
             self.accept(f"{key}-up", self._set_flight_key, [key, False])
         self.accept("mouse1", self._set_left_mouse, [True])
         self.accept("mouse1-up", self._set_left_mouse, [False])
-        self.accept("wheel_up", self._adjust_propulsion, [1])
-        self.accept("wheel_down", self._adjust_propulsion, [-1])
-        self.accept("t", self._toggle_travel_drive)
+        self.accept("wheel_up", self._adjust_speed_input, [1])
+        self.accept("wheel_down", self._adjust_speed_input, [-1])
+        self.accept(self.user_config.travel_toggle_key, self._toggle_travel_drive)
+        self.accept(self.user_config.emergency_stop_key, self._emergency_stop)
         self.accept(self.user_config.auto_level_toggle_key, self._toggle_horizon_recovery)
         self.accept("window-event", self._on_window_event)
 
@@ -186,8 +196,11 @@ class GameRuntime(ShowBase):
         if self._joystick_marker is not None:
             self._joystick_marker.setPos(self._virtual_joystick.x, 0, self._virtual_joystick.y)
 
-    def _adjust_propulsion(self, direction: int) -> None:
-        adjust_propulsion(self.flight_state, direction, self.flight_config)
+    def _adjust_speed_input(self, direction: int) -> None:
+        adjust_speed_input(self.flight_state, direction, self.flight_config)
+
+    def _emergency_stop(self) -> None:
+        emergency_stop(self.flight_state, self.flight_config)
 
     def _toggle_travel_drive(self) -> None:
         toggle_travel_drive(self.flight_state)

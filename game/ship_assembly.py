@@ -12,8 +12,7 @@ from typing import Any
 Vector3 = tuple[float, float, float]
 Bounds3 = tuple[Vector3, Vector3]
 
-_SHIP_MODEL = Path("models/ships/Interceptor-Mk1/Interceptor-Mk1.obj")
-_ANCHORS_FILE = Path("models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json")
+_SHIP_PROFILE = Path("models/ships/Interceptor-Mk1/Interceptor-Mk1.ship.json")
 _REQUIRED_LOADOUT = (
     ("weapon_forward_01_S", "Blaster-Mk1"),
     ("weapon_forward_02_S", "Blaster-Mk1"),
@@ -57,21 +56,54 @@ class MountedModule:
 
 
 @dataclass(frozen=True)
+class ShipFlightProfile:
+    """Validated per-ship speed, acceleration, inertia, and strafe settings."""
+
+    maximum_normal_speed: float
+    maximum_travel_speed: float
+    normal_acceleration: float
+    travel_acceleration: float
+    normal_deceleration: float
+    travel_deceleration: float
+    emergency_stop_seconds: float
+    maximum_strafe_speed: float
+    strafe_acceleration: float
+    strafe_damping: float
+
+
+@dataclass(frozen=True)
 class ShipAssembly:
     """Immutable description of the hull and its ordered mounted modules."""
 
     ship_model_path: Path
+    flight_profile: ShipFlightProfile
     modules: tuple[MountedModule, ...]
 
 
 def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
     """Load and validate the required Interceptor-Mk1 assembly under project_root."""
     root = Path(project_root).expanduser().resolve()
-    ship_path = root / _SHIP_MODEL
-    if not ship_path.is_file():
-        raise AssemblyError(f"Schiffsmodell fehlt: {ship_path}")
-
-    anchors_path = root / _ANCHORS_FILE
+    profile_path = root / _SHIP_PROFILE
+    profile_data = _mapping(_read_json(profile_path, "Schiffsprofil"), str(profile_path))
+    if profile_data.get("schema") != "spacegame.ship.v1":
+        raise AssemblyError(
+            f"Nicht unterstütztes Schiffsprofilschema in {profile_path}: "
+            f"{profile_data.get('schema')!r}"
+        )
+    if profile_data.get("name") != "Interceptor-Mk1":
+        raise AssemblyError(
+            f"Schiffsname in {profile_path} ist {profile_data.get('name')!r}, "
+            "erwartet wird 'Interceptor-Mk1'"
+        )
+    ship_directory = profile_path.parent
+    ship_path = _ship_resource(ship_directory, profile_data.get("model"), "Modell", profile_path)
+    anchors_path = _ship_resource(
+        ship_directory,
+        profile_data.get("anchors"),
+        "Ankerdefinition",
+        profile_path,
+    )
+    flight_profile = _validate_flight_profile(profile_data.get("flight"), profile_path)
     anchor_data = _read_json(anchors_path, "Ankerdefinition")
     anchors = _validate_anchor_document(anchor_data, anchors_path)
     anchor_by_id: dict[str, dict[str, Any]] = {}
@@ -123,7 +155,84 @@ def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
             )
         )
 
-    return ShipAssembly(ship_model_path=ship_path.resolve(), modules=tuple(mounted))
+    return ShipAssembly(
+        ship_model_path=ship_path,
+        flight_profile=flight_profile,
+        modules=tuple(mounted),
+    )
+
+
+def _ship_resource(directory: Path, value: Any, label: str, profile_path: Path) -> Path:
+    if not isinstance(value, str) or not value.strip():
+        raise AssemblyError(f"Ungültiges Schiffsprofil in {profile_path}: '{label}' muss ein Pfad sein")
+    relative_path = Path(value)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise AssemblyError(f"Ungültiger assetrelativer {label}-Pfad in {profile_path}: {value!r}")
+    resource_path = (directory / relative_path).resolve()
+    if not resource_path.is_relative_to(directory.resolve()):
+        raise AssemblyError(f"{label}-Pfad verlässt das Schiffsasset-Verzeichnis in {profile_path}")
+    if not resource_path.is_file():
+        raise AssemblyError(f"{label} fehlt laut Schiffsprofil {profile_path}: {resource_path}")
+    return resource_path
+
+
+def _validate_flight_profile(value: Any, profile_path: Path) -> ShipFlightProfile:
+    flight = _mapping(value, f"{profile_path}: flight")
+
+    def positive(name: str) -> float:
+        number = flight.get(name)
+        if (
+            isinstance(number, bool)
+            or not isinstance(number, (int, float))
+            or not math.isfinite(float(number))
+            or number <= 0
+        ):
+            raise AssemblyError(
+                f"Ungültiger Wert in {profile_path}: flight.{name} muss positiv und endlich sein"
+            )
+        return float(number)
+
+    def nonnegative(name: str) -> float:
+        number = flight.get(name)
+        if (
+            isinstance(number, bool)
+            or not isinstance(number, (int, float))
+            or not math.isfinite(float(number))
+            or number < 0
+        ):
+            raise AssemblyError(
+                f"Ungültiger Wert in {profile_path}: flight.{name} muss nichtnegativ und endlich sein"
+            )
+        return float(number)
+
+    maximum_normal_speed = positive("maximum_normal_speed_mps")
+    maximum_travel_speed = positive("maximum_travel_speed_mps")
+    if maximum_travel_speed < maximum_normal_speed:
+        raise AssemblyError(
+            f"Ungültiges Schiffsprofil in {profile_path}: Reisegeschwindigkeit liegt unter Normaltempo"
+        )
+    strafe_damping = flight.get("strafe_damping")
+    if (
+        isinstance(strafe_damping, bool)
+        or not isinstance(strafe_damping, (int, float))
+        or not math.isfinite(float(strafe_damping))
+        or not 0.0 <= strafe_damping <= 1.0
+    ):
+        raise AssemblyError(
+            f"Ungültiger Wert in {profile_path}: flight.strafe_damping muss zwischen 0 und 1 liegen"
+        )
+    return ShipFlightProfile(
+        maximum_normal_speed=maximum_normal_speed,
+        maximum_travel_speed=maximum_travel_speed,
+        normal_acceleration=positive("normal_acceleration_mps2"),
+        travel_acceleration=positive("travel_acceleration_mps2"),
+        normal_deceleration=positive("normal_deceleration_mps2"),
+        travel_deceleration=positive("travel_deceleration_mps2"),
+        emergency_stop_seconds=positive("emergency_stop_seconds"),
+        maximum_strafe_speed=positive("maximum_strafe_speed_mps"),
+        strafe_acceleration=positive("strafe_acceleration_mps2"),
+        strafe_damping=float(strafe_damping),
+    )
 
 
 def _read_json(path: Path, resource_label: str) -> Any:

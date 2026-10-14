@@ -38,9 +38,9 @@ Each flight task update translates device state to a neutral input snapshot, upd
 | Application/task orchestration | Startup, runtime/window lifecycle, task order | Flight rules or HUD content |
 | World/object registry | Registered objects, IDs, categories, lifecycle and selected target | Widget state or flight input |
 | Input adapter | Key/mouse state, UI focus priority, actions | Persistent widget or ship-NodePath mutations |
-| Flight controller | Propulsion setpoint and rotation/maneuver inputs | Camera or UI layout |
-| Movement simulation | Velocity, position, simple collisions/bounds, time step | Rendering and widget queries |
-| Ship/module adapter | Model resources, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
+| Flight controller | User speed input and rotation/maneuver inputs | Camera or UI layout |
+| Movement simulation | Actual velocity, position, ship-profile acceleration/braking, simple collisions/bounds, time step | Rendering and widget queries |
+| Ship/module adapter | Model resources, ship profile, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
 | Weapon logic | Fire request, cooldown, optional energy/ammo and projectile events | Device polling |
 | Camera controller | Normal/travel/idle pose and smoothing | Ship movement or propulsion values |
 | HUD/object list | Presentation of read-only state and UI actions | Authoritative target or ship values |

@@ -16,7 +16,8 @@ from game.flight import (
     FlightConfig,
     FlightInput,
     FlightState,
-    adjust_propulsion,
+    adjust_speed_input,
+    emergency_stop,
     ease_joystick_to_center,
     move_virtual_joystick,
     toggle_horizon_recovery,
@@ -31,20 +32,30 @@ class FlightStateTests(unittest.TestCase):
         self.config = FlightConfig()
         self.state = FlightState()
 
-    def test_zero_propulsion_stops_translation_but_keeps_mouse_rotation(self) -> None:
-        self.state.velocity = Vec3(12, -3, 2)
-        update_flight(
-            self.state,
-            FlightInput(joystick_x=0.3),
-            1 / 60,
-            self.config,
-        )
+    def test_emergency_stop_zeros_target_and_brakes_actual_speed_in_one_second(self) -> None:
+        self.state.speed_input_percent = 100.0
+        self.state.forward_speed = 80.0
+
+        emergency_stop(self.state, self.config)
+
+        self.assertEqual(self.state.speed_input_percent, 0.0)
+        self.assertEqual(self.state.forward_speed, 80.0)
+        for _ in range(5):
+            update_flight(self.state, FlightInput(), 0.1, self.config)
+        self.assertAlmostEqual(self.state.forward_speed, 40.0, places=4)
+        self.assertGreater(self.state.position.y, 0.0)
+        emergency_stop(self.state, self.config)
+        for _ in range(5):
+            update_flight(self.state, FlightInput(), 0.1, self.config)
+        self.assertEqual(self.state.forward_speed, 0.0)
         self.assertEqual(self.state.velocity, Vec3(0, 0, 0))
-        self.assertEqual(self.state.position, Vec3(0, 0, 0))
-        self.assertNotEqual(self.state.orientation, type(self.state.orientation)())
+
+        previous_orientation = self.state.orientation
+        update_flight(self.state, FlightInput(joystick_x=0.3), 1 / 60, self.config)
+        self.assertNotEqual(self.state.orientation, previous_orientation)
 
     def test_strafing_diagonal_is_normalized_and_speed_limited(self) -> None:
-        self.state.propulsion_percent = 100
+        self.state.speed_input_percent = 100
         for _ in range(240):
             update_flight(
                 self.state,
@@ -58,13 +69,13 @@ class FlightStateTests(unittest.TestCase):
 
     def test_propulsion_clamps_and_zero_disables_travel(self) -> None:
         for _ in range(30):
-            adjust_propulsion(self.state, 1, self.config)
-        self.assertEqual(self.state.propulsion_percent, 100.0)
+            adjust_speed_input(self.state, 1, self.config)
+        self.assertEqual(self.state.speed_input_percent, 100.0)
         toggle_travel_drive(self.state)
         self.assertTrue(self.state.travel_active)
         for _ in range(30):
-            adjust_propulsion(self.state, -1, self.config)
-        self.assertEqual(self.state.propulsion_percent, 0.0)
+            adjust_speed_input(self.state, -1, self.config)
+        self.assertEqual(self.state.speed_input_percent, 0.0)
         self.assertFalse(self.state.travel_active)
         self.assertEqual(self.state.velocity, Vec3(0, 0, 0))
 
@@ -77,7 +88,7 @@ class FlightStateTests(unittest.TestCase):
         self.assertTrue(self.state.horizon_recovery_enabled)
 
     def test_travel_transition_increases_speed_limit_and_toggles_off(self) -> None:
-        self.state.propulsion_percent = 100
+        self.state.speed_input_percent = 100
         toggle_travel_drive(self.state)
         for _ in range(240):
             update_flight(self.state, FlightInput(), 1 / 60, self.config)
@@ -136,25 +147,29 @@ class FlightStateTests(unittest.TestCase):
             places=3,
         )
 
-    def test_throttle_persists_forward_motion_and_zero_stops_immediately(self) -> None:
+    def test_speed_input_persists_and_zero_target_brakes_without_velocity_snap(self) -> None:
         self.state.position = Vec3(0, 0, 0)
-        adjust_propulsion(self.state, 1, self.config)
+        adjust_speed_input(self.state, 1, self.config)
         for _ in range(60):
             update_flight(self.state, FlightInput(), 1 / 60, self.config)
-        self.assertEqual(self.state.propulsion_percent, 5.0)
+        self.assertEqual(self.state.speed_input_percent, 5.0)
         self.assertGreater(self.state.velocity.y, 0.0)
         self.assertGreater(self.state.position.y, 0.0)
 
         position = Vec3(self.state.position)
-        adjust_propulsion(self.state, -1, self.config)
+        current_speed = self.state.forward_speed
+        adjust_speed_input(self.state, -1, self.config)
+        self.assertEqual(self.state.speed_input_percent, 0.0)
+        self.assertEqual(self.state.forward_speed, current_speed)
         update_flight(self.state, FlightInput(), 1 / 60, self.config)
-        self.assertEqual(self.state.velocity, Vec3(0, 0, 0))
-        self.assertEqual(self.state.position, position)
+        self.assertGreater(self.state.forward_speed, 0.0)
+        self.assertLess(self.state.forward_speed, current_speed)
+        self.assertGreater(self.state.position.y, position.y)
 
     def test_wasd_strafes_on_local_horizontal_and_vertical_axes(self) -> None:
-        forward = FlightState(propulsion_percent=100)
-        right = FlightState(propulsion_percent=100)
-        down = FlightState(propulsion_percent=100)
+        forward = FlightState(speed_input_percent=100)
+        right = FlightState(speed_input_percent=100)
+        down = FlightState(speed_input_percent=100)
         for _ in range(120):
             update_flight(forward, FlightInput(up=True), 1 / 60, self.config)
             update_flight(right, FlightInput(right=True), 1 / 60, self.config)
@@ -472,7 +487,7 @@ class FollowCameraTests(unittest.TestCase):
         for recovery_enabled in (False, True):
             state = FlightState(
                 forward_speed=80.0,
-                propulsion_percent=100.0,
+                speed_input_percent=100.0,
                 horizon_recovery_enabled=recovery_enabled,
                 mouse_was_held=True,
             )

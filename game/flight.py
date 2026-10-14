@@ -17,6 +17,9 @@ class FlightConfig:
     maximum_travel_speed: float = 320.0
     normal_acceleration: float = 40.0
     travel_acceleration: float = 80.0
+    normal_deceleration: float = 80.0
+    travel_deceleration: float = 320.0
+    emergency_stop_seconds: float = 1.0
     strafe_acceleration: float = 40.0
     maximum_strafe_speed: float = 30.0
     strafe_damping: float = 0.90
@@ -41,11 +44,12 @@ class FlightState:
     forward_speed: float = 0.0
     displacement: Vec3 = field(default_factory=Vec3)
     orientation: LQuaternionf = field(default_factory=LQuaternionf)
-    propulsion_percent: float = 0.0
+    speed_input_percent: float = 0.0
     travel_requested: bool = False
     travel_blend: float = 0.0
     speed_limit: float = 80.0
     roll_rate_degrees_per_second: float = 0.0
+    emergency_braking_deceleration: float | None = None
     bank_degrees: float = 0.0
     heading_degrees: float = 0.0
     horizon_recovery_enabled: bool = True
@@ -104,23 +108,46 @@ def ease_joystick_to_center(joystick: Vec2, dt: float, recovery_seconds: float) 
     return result
 
 
-def adjust_propulsion(state: FlightState, direction: int, config: FlightConfig) -> None:
-    """Apply one wheel event, clamping the persistent propulsion setpoint."""
-    state.propulsion_percent = max(
+def adjust_speed_input(state: FlightState, direction: int, config: FlightConfig) -> None:
+    """Adjust the user's persistent forward-speed target by one wheel step."""
+    state.speed_input_percent = max(
         0.0,
-        min(100.0, state.propulsion_percent + direction * config.wheel_step_percent),
+        min(100.0, state.speed_input_percent + direction * config.wheel_step_percent),
     )
-    if state.propulsion_percent == 0.0:
-        state.travel_requested = False
+    if state.speed_input_percent == 0.0:
+        emergency_stop(state, config)
+    else:
+        state.emergency_braking_deceleration = None
+
+
+def emergency_stop(state: FlightState, config: FlightConfig) -> None:
+    """Zero the user's speed target and smoothly brake all current translation."""
+    state.speed_input_percent = 0.0
+    state.travel_requested = False
+    if state.emergency_braking_deceleration is not None:
+        return
+    local_velocity = Vec3(
+        state.strafe_velocity.x,
+        state.forward_speed,
+        state.strafe_velocity.z,
+    )
+    current_speed = local_velocity.length()
+    if current_speed <= 1e-6:
         state.forward_speed = 0.0
-        state.velocity = state.orientation.xform(state.strafe_velocity)
+        state.strafe_velocity = Vec3(0, 0, 0)
+        state.emergency_braking_deceleration = None
+        return
+    state.emergency_braking_deceleration = current_speed / max(
+        config.emergency_stop_seconds,
+        1e-6,
+    )
 
 
 def toggle_travel_drive(state: FlightState) -> None:
     """Toggle travel mode only when propulsion is nonzero."""
     if state.travel_requested:
         state.travel_requested = False
-    elif state.propulsion_percent > 0.0:
+    elif state.speed_input_percent > 0.0:
         state.travel_requested = True
 
 
@@ -145,7 +172,7 @@ def update_flight(
         state.horizon_recovery_active = True
     state.mouse_was_held = controls.mouse_held
 
-    target_blend = 1.0 if state.travel_requested and state.propulsion_percent > 0 else 0.0
+    target_blend = 1.0 if state.travel_requested and state.speed_input_percent > 0 else 0.0
     if config.travel_transition_seconds > 0.0 and dt > 0.0:
         blend_step = 1.0 - math.exp(-dt / config.travel_transition_seconds)
         state.travel_blend += (target_blend - state.travel_blend) * blend_step
@@ -207,33 +234,60 @@ def update_flight(
         0.0,
         int(controls.up) - int(controls.down),
     )
-    if strafe_input.lengthSquared() > 1.0:
-        strafe_input.normalize()
-    state.strafe_velocity = Vec3(
-        _update_strafe_axis(state.strafe_velocity.x, strafe_input.x, dt, config),
-        0.0,
-        _update_strafe_axis(state.strafe_velocity.z, strafe_input.z, dt, config),
-    )
-    if state.strafe_velocity.length() > config.maximum_strafe_speed:
-        state.strafe_velocity.normalize()
-        state.strafe_velocity *= config.maximum_strafe_speed
+    if state.emergency_braking_deceleration is None:
+        if strafe_input.lengthSquared() > 1.0:
+            strafe_input.normalize()
+        state.strafe_velocity = Vec3(
+            _update_strafe_axis(state.strafe_velocity.x, strafe_input.x, dt, config),
+            0.0,
+            _update_strafe_axis(state.strafe_velocity.z, strafe_input.z, dt, config),
+        )
+        if state.strafe_velocity.length() > config.maximum_strafe_speed:
+            state.strafe_velocity.normalize()
+            state.strafe_velocity *= config.maximum_strafe_speed
 
     maximum_acceleration = config.normal_acceleration + (
         config.travel_acceleration - config.normal_acceleration
     ) * state.travel_blend
-    target_forward_speed = maximum_speed * state.propulsion_percent / 100.0
-    forward_delta = target_forward_speed - state.forward_speed
-    maximum_forward_delta = maximum_acceleration * dt
-    state.forward_speed += max(
-        -maximum_forward_delta,
-        min(maximum_forward_delta, forward_delta),
-    )
+    maximum_deceleration = config.normal_deceleration + (
+        config.travel_deceleration - config.normal_deceleration
+    ) * state.travel_blend
+    target_forward_speed = maximum_speed * state.speed_input_percent / 100.0
+    if state.emergency_braking_deceleration is not None:
+        local_velocity = Vec3(
+            state.strafe_velocity.x,
+            state.forward_speed,
+            state.strafe_velocity.z,
+        )
+        current_speed = local_velocity.length()
+        next_speed = max(0.0, current_speed - state.emergency_braking_deceleration * dt)
+        if next_speed == 0.0 or current_speed <= 1e-6:
+            local_velocity = Vec3(0, 0, 0)
+            state.emergency_braking_deceleration = None
+        else:
+            local_velocity *= next_speed / current_speed
+        state.forward_speed = local_velocity.y
+        state.strafe_velocity = Vec3(local_velocity.x, 0.0, local_velocity.z)
+    else:
+        forward_delta = target_forward_speed - state.forward_speed
+        maximum_forward_delta = (
+            maximum_acceleration if forward_delta >= 0.0 else maximum_deceleration
+        ) * dt
+        state.forward_speed += max(
+            -maximum_forward_delta,
+            min(maximum_forward_delta, forward_delta),
+        )
+
     local_velocity = Vec3(
         state.strafe_velocity.x,
         state.forward_speed,
         state.strafe_velocity.z,
     )
-    if local_velocity.length() > maximum_speed:
+    if (
+        state.emergency_braking_deceleration is None
+        and state.forward_speed <= maximum_speed
+        and local_velocity.length() > maximum_speed
+    ):
         local_velocity.normalize()
         local_velocity *= maximum_speed
     state.velocity = state.orientation.xform(local_velocity)
