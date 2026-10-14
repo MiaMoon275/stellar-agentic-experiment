@@ -6,8 +6,29 @@ import math
 from pathlib import Path
 
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import AmbientLight, DirectionalLight, NodePath, Vec3, Vec4, WindowProperties
+from panda3d.core import (
+    AmbientLight,
+    ClockObject,
+    DirectionalLight,
+    LineSegs,
+    NodePath,
+    TransparencyAttrib,
+    Vec2,
+    Vec3,
+    Vec4,
+    WindowProperties,
+)
 
+from game.flight import (
+    FlightConfig,
+    FlightInput,
+    FlightState,
+    adjust_propulsion,
+    move_virtual_joystick,
+    toggle_travel_drive,
+    update_flight,
+)
+from game.follow_camera import FollowCamera
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.test_world import SCALE_CUBES, build_test_world
@@ -30,11 +51,33 @@ class GameRuntime(ShowBase):
         self.module_nodes: dict[str, NodePath] = {}
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
+        self.strafe_acceleration = 40.0
+        self.max_strafe_velocity = 30.0
+        self.strafe_damping = 0.90
+        self.flight_config = FlightConfig(
+            strafe_acceleration=self.strafe_acceleration,
+            maximum_strafe_speed=self.max_strafe_velocity,
+            strafe_damping=self.strafe_damping,
+        )
+        self.flight_state = FlightState(position=Vec3(PLAYER_SHIP_POSITION))
+        self.held_flight_keys: set[str] = set()
+        self._left_mouse_held = False
+        self._mouse_captured = False
+        self._window_focused = True
+        self._virtual_joystick = Vec2(0, 0)
+        self._joystick_marker: NodePath | None = None
         if headless:
             super().__init__(windowType="none")
         else:
             super().__init__()
         self.disableMouse()
+        if not headless:
+            self._create_joystick_indicator()
+        self.follow_camera = (
+            FollowCamera(self.camera, self.camLens)
+            if not headless and self.camera is not None
+            else None
+        )
         if not headless and self.win is not None:
             properties = WindowProperties()
             properties.setTitle("SpaceGamePrototype | Runtime Test World")
@@ -44,6 +87,9 @@ class GameRuntime(ShowBase):
         try:
             self.rebuild_scene()
             self.accept("escape", self.userExit)
+            self._bind_flight_input()
+            if not headless:
+                self.taskMgr.add(self._update_flight, "flight-and-camera-update")
         except Exception:
             self.close_runtime()
             raise
@@ -55,6 +101,10 @@ class GameRuntime(ShowBase):
         self.module_nodes.clear()
         self.model_texture_paths.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
+        self.flight_state = FlightState(position=Vec3(PLAYER_SHIP_POSITION))
+        self.held_flight_keys.clear()
+        self._left_mouse_held = False
+        self._release_mouse_capture()
         self._install_lighting(self.scene_root)
         _, self.cube_ids = build_test_world(self.scene_root)
 
@@ -72,7 +122,163 @@ class GameRuntime(ShowBase):
 
         for module in assembly.modules:
             self._mount_module(module, hull_center)
-        self._position_initial_view()
+        if self.follow_camera is not None:
+            self.follow_camera.reset(self.flight_state)
+
+    def _bind_flight_input(self) -> None:
+        for key in ("w", "a", "s", "d", "q", "e"):
+            self.accept(key, self._set_flight_key, [key, True])
+            self.accept(f"{key}-up", self._set_flight_key, [key, False])
+        self.accept("mouse1", self._set_left_mouse, [True])
+        self.accept("mouse1-up", self._set_left_mouse, [False])
+        self.accept("wheel_up", self._adjust_propulsion, [1])
+        self.accept("wheel_down", self._adjust_propulsion, [-1])
+        self.accept("t", self._toggle_travel_drive)
+        self.accept("window-event", self._on_window_event)
+
+    def _set_flight_key(self, key: str, pressed: bool) -> None:
+        if pressed:
+            self.held_flight_keys.add(key)
+        else:
+            self.held_flight_keys.discard(key)
+
+    def _set_left_mouse(self, pressed: bool) -> None:
+        self._left_mouse_held = pressed
+        if pressed:
+            self._virtual_joystick = Vec2(0, 0)
+            self._update_joystick_indicator()
+            self._capture_mouse()
+        else:
+            self._virtual_joystick = Vec2(0, 0)
+            self._update_joystick_indicator()
+            self._release_mouse_capture()
+
+    def _create_joystick_indicator(self) -> None:
+        radius = self.flight_config.joystick_radius_aspect2d
+        ring = LineSegs("mouse-joystick-ring")
+        ring.setThickness(1.5)
+        ring.setColor(0.3, 0.9, 0.82, 0.58)
+        segments = 48
+        for index in range(segments + 1):
+            angle = 2.0 * math.pi * index / segments
+            point = (radius * math.cos(angle), 0, radius * math.sin(angle))
+            if index == 0:
+                ring.moveTo(*point)
+            else:
+                ring.drawTo(*point)
+        ring_path = self.aspect2d.attachNewNode(ring.create())
+        ring_path.setTransparency(TransparencyAttrib.M_alpha)
+
+        marker = LineSegs("mouse-joystick-marker")
+        marker.setThickness(2.0)
+        marker.setColor(0.95, 0.75, 0.36, 0.9)
+        marker.moveTo(-0.018, 0, 0)
+        marker.drawTo(0.018, 0, 0)
+        marker.moveTo(0, 0, -0.018)
+        marker.drawTo(0, 0, 0.018)
+        self._joystick_marker = self.aspect2d.attachNewNode(marker.create())
+        self._joystick_marker.setTransparency(TransparencyAttrib.M_alpha)
+
+    def _update_joystick_indicator(self) -> None:
+        if self._joystick_marker is not None:
+            self._joystick_marker.setPos(self._virtual_joystick.x, 0, self._virtual_joystick.y)
+
+    def _adjust_propulsion(self, direction: int) -> None:
+        adjust_propulsion(self.flight_state, direction, self.flight_config)
+
+    def _toggle_travel_drive(self) -> None:
+        toggle_travel_drive(self.flight_state)
+
+    def _capture_mouse(self) -> None:
+        if self.win is None or not self.win.isActive():
+            return
+        properties = WindowProperties()
+        properties.setMouseMode(WindowProperties.M_confined)
+        properties.setCursorHidden(True)
+        self.win.requestProperties(properties)
+        self._center_mouse_pointer()
+        self._mouse_captured = True
+
+    def _release_mouse_capture(self) -> None:
+        if self.win is None or not self._mouse_captured:
+            return
+        properties = WindowProperties()
+        properties.setMouseMode(WindowProperties.M_absolute)
+        properties.setCursorHidden(False)
+        self.win.requestProperties(properties)
+        self._mouse_captured = False
+
+    def _center_mouse_pointer(self) -> None:
+        if self.win is None:
+            return
+        self.win.movePointer(0, self.win.getXSize() // 2, self.win.getYSize() // 2)
+
+    def _on_window_event(self, window: NodePath) -> None:
+        if window == self.win and not self.win.isActive():
+            self._clear_flight_input()
+
+    def _clear_flight_input(self) -> None:
+        self.held_flight_keys.clear()
+        self._left_mouse_held = False
+        self._virtual_joystick = Vec2(0, 0)
+        self._update_joystick_indicator()
+        self._release_mouse_capture()
+        self.flight_state.forward_speed = 0.0
+        self.flight_state.strafe_velocity = Vec3(0, 0, 0)
+        self.flight_state.velocity = Vec3(0, 0, 0)
+        self.flight_state.displacement = Vec3(0, 0, 0)
+
+    def _update_flight(self, task):
+        if self.win is None or not self.win.isActive():
+            if self._window_focused:
+                self._clear_flight_input()
+            self._window_focused = False
+            return task.cont
+        if not self._window_focused:
+            self._window_focused = True
+            self._clear_flight_input()
+
+        if self.player_ship is None:
+            return task.cont
+        dt = min(max(ClockObject.getGlobalClock().getDt(), 0.0), 0.1)
+        mouse_delta_x = 0.0
+        mouse_delta_y = 0.0
+        if self._mouse_captured:
+            center_x = self.win.getXSize() // 2
+            center_y = self.win.getYSize() // 2
+            pointer = self.win.getPointer(0)
+            mouse_delta_x = pointer.getX() - center_x
+            mouse_delta_y = pointer.getY() - center_y
+            joystick_x, joystick_y = move_virtual_joystick(
+                self._virtual_joystick.x,
+                self._virtual_joystick.y,
+                mouse_delta_x,
+                mouse_delta_y,
+                self.win.getYSize(),
+                self.flight_config.joystick_radius_aspect2d,
+            )
+            self._virtual_joystick = Vec2(joystick_x, joystick_y)
+            self._center_mouse_pointer()
+        self._update_joystick_indicator()
+
+        keys = self.held_flight_keys
+        controls = FlightInput(
+            up="w" in keys,
+            down="s" in keys,
+            left="a" in keys,
+            right="d" in keys,
+            roll_left="q" in keys,
+            roll_right="e" in keys,
+            joystick_x=self._virtual_joystick.x if self._left_mouse_held else 0.0,
+            joystick_y=self._virtual_joystick.y if self._left_mouse_held else 0.0,
+        )
+        update_flight(self.flight_state, controls, dt, self.flight_config)
+        self.player_ship.setQuat(self.flight_state.orientation)
+        self.player_ship.setPos(self.player_ship, self.flight_state.displacement)
+        self.flight_state.position = self.player_ship.getPos()
+        if self.follow_camera is not None:
+            self.follow_camera.update(self.flight_state, dt)
+        return task.cont
 
     def _mount_module(self, module: MountedModule, hull_center: Vec3) -> None:
         if self.player_ship is None:
@@ -105,12 +311,6 @@ class GameRuntime(ShowBase):
         key_path = root.attachNewNode(key)
         key_path.setHpr(25, -48, 0)
         root.setLight(key_path)
-
-    def _position_initial_view(self) -> None:
-        if self.camera is None:
-            return
-        self.camera.setPos(INITIAL_CAMERA_POSITION)
-        self.camera.lookAt(INITIAL_CAMERA_TARGET, Vec3(0, 0, 1))
 
     def validate_scene(self) -> tuple[int, int]:
         """Check resources, loadout transforms, and clean deterministic reconstruction."""

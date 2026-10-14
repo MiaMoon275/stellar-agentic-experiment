@@ -3,7 +3,7 @@
 ## Purpose and scope
 This documentation is the authoritative technical foundation for a playable 3D arcade space-flight prototype built with Panda3D. It defines the intended runtime, controls, modular ship, test world, targeting, HUD and GUI. It does not claim that the game features are already implemented.
 
-As of 2026-10-14, the repository contains a Panda3D runtime entry point, a static Interceptor-Mk1 presentation with five validated module instances, a deterministic visual test world, `model-viewer.py`, and OBJ, MTL, PNG and JSON model assets. Panda3D 1.10.16 is pinned in `requirements.txt`. Flight, follow camera, targeting, HUD and window-management systems are not implemented.
+As of 2026-10-14, the repository contains a Panda3D runtime entry point, an `Interceptor-Mk1` presentation with five validated module instances, a deterministic visual test world, basic arcade flight controls and a follow camera, `model-viewer.py`, and OBJ, MTL, PNG and JSON model assets. Panda3D 1.10.16 is pinned in `requirements.txt`. Targeting, HUD and window-management systems are not implemented.
 
 ## Authority and precedence
 1. [Quality and Acceptance](quality-and-acceptance.md) defines measurable completion criteria.
@@ -45,8 +45,8 @@ flowchart TD
 ```
 
 ## Current status
-- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the fully mounted `Interceptor-Mk1`; and a fixed background, reference grid, XYZ axes and scale cubes.
-- **Not present:** flight/game-state simulation, follow camera, targeting, HUD, window management, collision behavior and game settings.
+- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the fully mounted `Interceptor-Mk1`; a fixed background, reference grid, XYZ axes and scale cubes; arcade flight controls; and a normal/travel/idle follow camera.
+- **Not present:** targeting, HUD, window management, collision behavior and game settings.
 - **Not yet decided:** weapon/shield balance values and later gameplay systems.
 
 The viewer uses Panda3D together with Tkinter, but Tkinter is only part of that tool. The game HUD will be newly implemented with Panda3D DirectGUI.

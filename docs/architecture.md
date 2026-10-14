@@ -1,7 +1,7 @@
 # Architecture
 
 ## Current state and principles
-Panda3D is the intended runtime and 3D engine. The repository does not yet contain a game application: `model-viewer.py` is a standalone preview tool using Panda3D `ShowBase`, Tkinter windows and a Panda task loop stepped by Tkinter `after`. There is no game scene manager, flight simulation, game camera, target manager, game GUI or game configuration.
+Panda3D is the runtime and 3D engine. `main.py` starts the game runtime; `model-viewer.py` remains a standalone preview tool using Panda3D `ShowBase`, Tkinter windows and a Panda task loop stepped by Tkinter `after`. The game runtime has basic flight simulation and a follow camera; target management, game GUI and game settings remain unimplemented.
 
 The active Python environment reports Panda3D 1.10.16. Without a project manifest this is not a reproducible project requirement. Pin and document the chosen dependency version before the first runtime milestone.
 
@@ -13,7 +13,7 @@ Principles:
 - Panda3D `NodePath` objects belong to the scene/presentation layer; game rules and resource metadata do not depend on widgets.
 
 ## Runtime and data flow
-The runtime entry point is `main.py`; `game/runtime.py` owns the `ShowBase` window and one replaceable scene root. `game/obj_pipeline.py` owns model NodePaths and asset loading, while `game/test_world.py` owns deterministic visual reference geometry. The current scene is static and does not yet implement simulation tasks or gameplay systems.
+The runtime entry point is `main.py`; `game/runtime.py` owns the `ShowBase` window, one replaceable scene root, input adaptation and the flight/camera task. `game/flight.py` owns authoritative ship state and movement integration; `game/follow_camera.py` reads that state for presentation. `game/obj_pipeline.py` owns model NodePaths and asset loading, while `game/test_world.py` owns deterministic visual reference geometry.
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
   G --> I
 ```
 
-Each simulation step reads input, updates controlled state, calculates movement/actions, then updates presentation. Use a fixed simulation step with an accumulator (initial target 1/60 s) for repeatable movement; rendering may run at another frequency. Clamp large time gaps after pause/focus loss rather than applying an unbounded movement step.
+Each flight task update translates device state to a neutral input snapshot, updates orientation and movement using `dt`, then updates ship and camera presentation. The current implementation clamps long frame gaps to 0.1 s; a fixed-step accumulator remains a future option if repeatability requirements expand.
 
 ## Responsibilities and boundaries
 
@@ -53,7 +53,7 @@ At minimum, keep simple data models for `ShipState`, `WorldObject`/`Targetable` 
 A target needs a stable ID, category, display name, world reference and only the status values available for its type. An unmeasured shield value is `unavailable`, not an invented reading. HUD and object list consume the same target state.
 
 ## Scene and object lifecycle
-At startup, load and validate resources, create the scene root and test world, and instantiate the ship with its modules. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding a test scene must not leave duplicate objects or modules. Input beyond Escape and simulation tasks are not part of this package.
+At startup, load and validate resources, create the scene root and test world, and instantiate the ship with its modules. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding a test scene must not leave duplicate objects or modules. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; headless validation constructs the same deterministic scene without a visible camera task.
 
 Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
 

@@ -33,6 +33,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** The world supports visual and close-range tests without random placement.
 
 ## P4 - Flight controller and propulsion
+- **Status:** Implemented in `game/flight.py` and integrated into the existing Panda task in `game/runtime.py`. Deterministic unit checks cover zero propulsion, input normalization, throttle bounds and travel transitions. Visible mouse/focus checks remain manual.
 - **Goal:** Implement time-based arcade movement, rotation, throttle and travel-drive switching.
 - **Prerequisites:** P2 and P3.
 - **Systems:** Input adapter, flight state, movement simulation.
@@ -42,6 +43,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Input respects focus, uses `dt`/fixed steps and is repeatable; zero-state regression test passes.
 
 ## P5 - Follow camera
+- **Status:** Implemented in `game/follow_camera.py`; normal, idle and travel poses are driven from flight state without changing ship movement. Visible camera-feel checks remain manual.
 - **Goal:** Integrate normal, travel and idle camera behavior.
 - **Prerequisites:** P4 provides authoritative pose and mode.
 - **Systems:** Camera controller, FOV/distance, optional effects.

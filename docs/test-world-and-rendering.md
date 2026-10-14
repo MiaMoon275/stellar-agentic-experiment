@@ -1,7 +1,7 @@
 # Test World and Rendering
 
 ## Purpose
-The initial test world is a small, reproducible visual scene for checking asset integration and scale. Flight, camera, selection and GUI checks remain future work; the current runtime does not implement those systems.
+The test world is a small, reproducible visual scene for checking asset integration, scale, flight and camera behavior. Selection and GUI checks remain future work.
 
 ## Scene contents
 - A dark, spatially readable space background; use a restrained skybox or equivalent environment.

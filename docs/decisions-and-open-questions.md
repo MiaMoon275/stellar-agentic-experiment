@@ -20,6 +20,7 @@ This document separates verified facts, normative project decisions and unresolv
 ## Normative decisions
 - Build the game runtime on Panda3D and implement its GUI with Panda3D DirectGUI. Keep Tkinter limited to the preview tool.
 - Use Z-up and ship forward `+Y`, matching the existing anchor data. Anchor units are meters.
+- Flight-control acceptance update (2026-10-14): throttle is persistent forward thrust; A/D strafe along local X and W/S strafe along local Z. Rightward mouse movement turns the ship right, mouse-induced bank is bounded and self-leveling, and Q/E roll uses a smoothed, reduced rate.
 - The initial player ship is `Interceptor-Mk1`, fully and exactly equipped with two `Blaster-Mk1`, one `Sentinel-Mk1` and two `Booster-Mk1` modules, each on a compatible existing anchor. This fills all five slots without inventing slot data.
 - Store the selected target as one authoritative world-state ID. 3D hits and list selections update the same state.
 - Separate flight, camera, world state and UI. DirectGUI displays data and sends actions but does not own game logic.
@@ -42,6 +43,6 @@ This document separates verified facts, normative project decisions and unresolv
 - **Collision shape:** No hitboxes are present. Define simple sphere/box shapes for the test world and compare them against model scale.
 - **Asset license/distribution:** This cannot be established from the visible files and must be checked before external release.
 
-The initial runtime and static visual scene are present. Flight, follow camera, targeting, HUD, collision behavior, and interactive test objects remain unresolved implementation packages, not hidden runtime features.
+The runtime, static visual scene, basic flight controls, and follow camera are present. Targeting, HUD, collision behavior, and interactive test objects remain unresolved implementation packages, not hidden runtime features.
 
 The unresolved items do not block a first test scene, except choosing a reproducible Panda3D dependency. Unverified values must be labeled as configurable prototype/test data.
