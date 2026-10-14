@@ -3,7 +3,7 @@
 This document defines required behavior and records the implemented flight controls and camera behavior.
 
 ## Coordinates and axes
-The module data declares meters and forward `+Y`; the viewer uses Z-up. The game therefore uses Z-up: ship forward is local `+Y`, right is `+X`, up is `+Z`. Compute angles in radians. Positive yaw rotates about local `+Z`, positive pitch about local `+X`, and positive roll about local `+Y`. Do not silently invert these conventions in the input curve.
+The module data declares meters and forward `+Y`; the viewer uses Z-up. The game therefore uses Z-up: ship forward is local `+Y`, right is `+X`, up is `+Z`. Keep orientation as a normalized quaternion and apply yaw, pitch, and roll increments around the ship's current local axes. Positive yaw uses local `+Z`, positive pitch local `+X`, and positive roll local `+Y`. Do not derive ship roll from a projected world-up vector; that reference is singular when forward points along world Z.
 
 ## Input bindings
 
@@ -12,7 +12,7 @@ The module data declares meters and forward `+Y`; the viewer uses Z-up. The game
 | Hold left mouse and move | A virtual joystick inside a centered 0.3 aspect2d-radius ring; moving right yaws right and moving up pitches up. Displacement is clamped and scales pitch/yaw rate linearly. Releasing the button recenters it. |
 | W / S | Vertical strafe along local `+Z` / `-Z`. |
 | A / D | Left / right strafe along local `-X` / `+X`. |
-| Q / E | Roll left / right about local `-Y` / `+Y`. |
+| Q / E | Roll left / right about local `-Y` / `+Y`; angular velocity eases out on release while attitude is retained. |
 | Mouse wheel up / down | Increase / decrease persistent forward-thrust setpoint by 5 percentage points. |
 | T | Toggle travel-drive request; pressing again requests exit. |
 | Hold right mouse | Continuous fire request for equipped weapons; cooldown and any implemented resource limits still apply. |
@@ -23,7 +23,7 @@ The ship moves forward along local `+Y` whenever propulsion is above zero. A/D a
 - Propulsion setpoint is clamped to `[0, 100]%`; each wheel event changes it by 5 percentage points.
 - Simulation updates use `dt`, not frame-based constants. Key-repeat must not multiply wheel increments.
 - Initial tuning for the first playable implementation: maximum normal speed 80 m/s at 100%, maximum travel speed 320 m/s (4x), linear acceleration limit 40 m/s^2 normal and 80 m/s^2 in travel mode. These are proposed starting values, not measured repository data. Adjustments require documented acceptance tests and must preserve the control invariants.
-- Mouse pitch/yaw rate scales linearly with virtual-stick displacement and caps at 120 degrees/s at the 0.3 aspect2d ring. Q/E roll is time-based, eases toward a maximum 60 degrees/s, and eases out when released. Mouse-induced bank is capped at 18 degrees and continuously eases toward level. The stabilizer measures actual ship roll against world-up, so it recovers from both turn banking and released Q/E rolls.
+- Mouse pitch/yaw rate scales linearly with virtual-stick displacement and caps at 120 degrees/s at the 0.3 aspect2d ring. Q/E roll is time-based, eases toward a maximum 60 degrees/s, and eases out when released; the ship does not automatically undo the resulting 6DOF attitude. Mouse-induced bank is capped at 18 degrees and returns as a relative local-roll offset, without measuring against world-up.
 - With propulsion above zero, the ship continues toward its persistent forward-thrust target even when WASD is released. Setting propulsion to exactly 0 immediately clears main-drive velocity; neutral controls then hold position, while explicitly held RCS controls can still translate the ship.
 
 These values are tuning parameters. They do not permit changing zero-propulsion behavior, bindings or synchronized UI state.
@@ -67,6 +67,6 @@ Follow camera pose with time-based smoothing; use the shortest quaternion path f
 ## Runtime implementation and manual checks
 `game/flight.py` owns the authoritative flight state, propulsion setpoint, travel request/blend, and movement integration. Mouse pitch/yaw rates cap at 120 degrees/s at the joystick ring and scale linearly toward its center; the ring radius is 0.3 aspect2d units. Q/E roll eases toward a maximum 60 degrees/s. `game/runtime.py` translates Panda3D key, wheel, mouse, and focus state into one `FlightInput` per task update. While left mouse is held, the cursor is hidden and confined to the window, then recentered each update; Panda3D's `M_relative` mode has no effect on Windows. Losing focus clears held controls, releases capture, and resets the virtual stick. Reacquiring focus requires a fresh input press.
 
-`game/follow_camera.py` reads the flight state only. It follows from 20 m behind/4 m above in normal and idle flight, blends to 26 m and 78-degree FOV in travel, and smooths its position and look point with a 0.2-second time constant. A world-up vector keeps ship roll from rolling the camera horizon.
+`game/follow_camera.py` reads the flight state only. It follows from 20 m behind/4 m above in normal and idle flight, blends to 26 m and 78-degree FOV in travel, and smooths its position and look point with a 0.2-second time constant. Camera up follows the ship's local up axis, avoiding a world-up look-at singularity when the ship points vertically.
 
-Automated state checks: `python -m unittest discover -s tests -v`. Visible checks: run `python main.py`, increase throttle with the wheel and confirm forward motion continues without further wheel input, steer with the mouse inside the centered ring, strafe with A/D and W/S, roll with Q/E, and toggle travel with T. Verify that zero propulsion stops forward drive while intentional RCS strafing and rotation remain available, the ring clamp is visually respected, mouse banking levels smoothly, and alt-tabbing clears held inputs. Manual mouse/focus and camera-feel checks require a visible desktop session.
+Automated state checks: `python -m unittest discover -s tests -v`. Visible checks: run `python main.py`, increase throttle with the wheel and confirm forward motion continues without further wheel input, steer with the mouse inside the centered ring, strafe with A/D and W/S, roll with Q/E, and toggle travel with T. Verify that zero propulsion stops forward drive while intentional RCS strafing and rotation remain available, the ring clamp is visually respected, mouse-induced bank returns smoothly after release, the ship retains its Q/E roll attitude, and alt-tabbing clears held inputs. Manual mouse/focus and camera-feel checks require a visible desktop session.

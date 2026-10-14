@@ -1,6 +1,6 @@
 import unittest
 
-from panda3d.core import NodePath, PerspectiveLens, Vec3
+from panda3d.core import LQuaternionf, NodePath, PerspectiveLens, Vec3
 
 from game.flight import (
     FlightConfig,
@@ -152,7 +152,7 @@ class FlightStateTests(unittest.TestCase):
     def test_quaternion_rotation_continues_smoothly_past_ninety_degrees(self) -> None:
         state = FlightState()
         previous_forward = Vec3(0, 1, 0)
-        for _ in range(220):
+        for _ in range(55):
             update_flight(state, FlightInput(joystick_x=0.3), 1 / 60, self.config)
             forward = state.orientation.xform(Vec3(0, 1, 0))
             self.assertGreater(previous_forward.dot(forward), 0.99)
@@ -160,9 +160,36 @@ class FlightStateTests(unittest.TestCase):
             previous_forward = forward
         self.assertLess(Vec3(0, 1, 0).dot(previous_forward), 0.0)
 
+    def test_flight_has_no_world_up_roll_correction_near_vertical_poles(self) -> None:
+        for pitch in (89.9, 90.0, -89.9, -90.0):
+            state = FlightState()
+            state.orientation.setFromAxisAngle(pitch, Vec3.right())
+            before_forward = state.orientation.xform(Vec3(0, 1, 0))
+            before_up = state.orientation.xform(Vec3(0, 0, 1))
+
+            for _ in range(10):
+                update_flight(state, FlightInput(), 1 / 60, self.config)
+
+            self.assertGreater(before_forward.dot(state.orientation.xform(Vec3(0, 1, 0))), 0.99999)
+            self.assertGreater(before_up.dot(state.orientation.xform(Vec3(0, 0, 1))), 0.99999)
+
+    def test_local_yaw_remains_smooth_when_facing_a_pole(self) -> None:
+        state = FlightState()
+        state.orientation.setFromAxisAngle(90.0, Vec3.right())
+        previous_forward = state.orientation.xform(Vec3(0, 1, 0))
+        for _ in range(120):
+            update_flight(state, FlightInput(joystick_x=0.3), 1 / 60, self.config)
+            forward = state.orientation.xform(Vec3(0, 1, 0))
+            self.assertGreater(previous_forward.dot(forward), 0.99)
+            previous_forward = forward
+        self.assertLess(
+            state.orientation.xform(Vec3(0, 1, 0)).dot(Vec3(0, 1, 0)),
+            0.99,
+        )
+
         state = FlightState()
         previous_forward = Vec3(0, 1, 0)
-        for _ in range(220):
+        for _ in range(55):
             update_flight(state, FlightInput(joystick_y=0.3), 1 / 60, self.config)
             forward = state.orientation.xform(Vec3(0, 1, 0))
             self.assertGreater(previous_forward.dot(forward), 0.99)
@@ -197,26 +224,21 @@ class FlightStateTests(unittest.TestCase):
             update_flight(self.state, FlightInput(), 1 / 60, self.config)
         self.assertLess(abs(self.state.bank_degrees), abs(bank_after_turn))
         self.assertAlmostEqual(self.state.bank_degrees, 0.0, places=2)
-        self.assert_world_level(self.state.orientation)
+        self.assertAlmostEqual(self.state.orientation.length(), 1.0, places=5)
 
-    def test_explicit_roll_returns_to_world_level_after_release(self) -> None:
+    def test_explicit_roll_stops_when_released_without_forcing_world_level(self) -> None:
         for _ in range(30):
             update_flight(self.state, FlightInput(roll_right=True), 1 / 60, self.config)
         self.assertGreater(abs(self.state.orientation.xform(Vec3(0, 0, 1)).x), 0.1)
         for _ in range(240):
             update_flight(self.state, FlightInput(), 1 / 60, self.config)
-        self.assert_world_level(self.state.orientation)
-
-    def assert_world_level(self, orientation) -> None:
-        forward = orientation.xform(Vec3(0, 1, 0))
-        forward.normalize()
-        current_up = orientation.xform(Vec3(0, 0, 1))
-        world_up_projected = Vec3(0, 0, 1) - forward * forward.z
-        if world_up_projected.lengthSquared() < 1e-8:
-            return
-        current_up.normalize()
-        world_up_projected.normalize()
-        self.assertGreater(current_up.dot(world_up_projected), 0.999)
+        settled_up = self.state.orientation.xform(Vec3(0, 0, 1))
+        self.assertAlmostEqual(self.state.roll_rate_degrees_per_second, 0.0, places=2)
+        for _ in range(60):
+            update_flight(self.state, FlightInput(), 1 / 60, self.config)
+        current_up = self.state.orientation.xform(Vec3(0, 0, 1))
+        self.assertGreater(settled_up.dot(current_up), 0.99999)
+        self.assertGreater(abs(current_up.x), 0.1)
 
 
 class FollowCameraTests(unittest.TestCase):
@@ -245,6 +267,19 @@ class FollowCameraTests(unittest.TestCase):
             (26.0**2 + 4.0**2) ** 0.5,
             places=3,
         )
+
+    def test_camera_up_tracks_ship_through_vertical_orientation(self) -> None:
+        for pitch in (89.9, 90.0, -89.9, -90.0):
+            state = FlightState()
+            state.orientation = LQuaternionf()
+            state.orientation.setFromAxisAngle(pitch, Vec3.right())
+            camera_node = NodePath("vertical-test-camera")
+            camera = FollowCamera(camera_node, PerspectiveLens())
+            camera.reset(state)
+            initial_up = camera_node.getQuat().xform(Vec3(0, 0, 1))
+            camera.update(state, 1 / 60)
+            current_up = camera_node.getQuat().xform(Vec3(0, 0, 1))
+            self.assertGreater(initial_up.dot(current_up), 0.99999)
 
 
 if __name__ == "__main__":

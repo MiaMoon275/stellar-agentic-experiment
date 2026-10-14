@@ -20,7 +20,7 @@ This document separates verified facts, normative project decisions and unresolv
 ## Normative decisions
 - Build the game runtime on Panda3D and implement its GUI with Panda3D DirectGUI. Keep Tkinter limited to the preview tool.
 - Use Z-up and ship forward `+Y`, matching the existing anchor data. Anchor units are meters.
-- Flight-control acceptance update (2026-10-14): throttle is persistent forward thrust; A/D strafe along local X and W/S strafe along local Z. Rightward mouse movement turns the ship right, mouse-induced bank is bounded and self-leveling, and Q/E roll uses a smoothed, reduced rate.
+- Flight-control acceptance update (2026-10-14): throttle is persistent forward thrust; A/D strafe along local X and W/S strafe along local Z. All rotations use normalized quaternions and current ship-local axes. Rightward mouse movement turns the ship right; mouse-induced bank is a bounded relative roll offset, while Q/E roll eases angular velocity on release without forcing the ship back to world-up. Camera up follows ship-local up to avoid a vertical-flight singularity.
 - The initial player ship is `Interceptor-Mk1`, fully and exactly equipped with two `Blaster-Mk1`, one `Sentinel-Mk1` and two `Booster-Mk1` modules, each on a compatible existing anchor. This fills all five slots without inventing slot data.
 - Store the selected target as one authoritative world-state ID. 3D hits and list selections update the same state.
 - Separate flight, camera, world state and UI. DirectGUI displays data and sends actions but does not own game logic.

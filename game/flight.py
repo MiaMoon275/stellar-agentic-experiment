@@ -125,6 +125,7 @@ def update_flight(
     joystick_y = max(-1.0, min(1.0, controls.joystick_y / config.joystick_radius_aspect2d))
     yaw_degrees = -joystick_x * config.maximum_mouse_rotation_degrees_per_second * dt
     pitch_degrees = joystick_y * config.maximum_mouse_rotation_degrees_per_second * dt
+    previous_bank = state.bank_degrees
     bank_target = max(
         -config.maximum_bank_degrees,
         min(
@@ -154,14 +155,7 @@ def update_flight(
     manual_roll_active = roll_axis != 0 or abs(state.roll_rate_degrees_per_second) > 0.5
     if manual_roll_active:
         _rotate_local(state, roll_degrees, Vec3(0, 1, 0))
-    else:
-        current_bank = _world_bank_degrees(state.orientation)
-        if current_bank is not None:
-            _rotate_local(
-                state,
-                (state.bank_degrees - current_bank) * bank_blend,
-                Vec3(0, 1, 0),
-            )
+    _rotate_local(state, state.bank_degrees - previous_bank, Vec3(0, 1, 0))
 
     maximum_speed = config.maximum_normal_speed + (
         config.maximum_travel_speed - config.maximum_normal_speed
@@ -229,19 +223,3 @@ def _update_strafe_axis(
     if abs(current_speed) < 0.01:
         return 0.0
     return current_speed
-
-
-def _world_bank_degrees(orientation: LQuaternionf) -> float | None:
-    """Measure roll relative to world-up, excluding pitch and heading."""
-    forward = orientation.xform(Vec3(0, 1, 0))
-    forward.normalize()
-    current_up = orientation.xform(Vec3(0, 0, 1))
-    current_up -= forward * current_up.dot(forward)
-    target_up = Vec3(0, 0, 1) - forward * forward.z
-    if current_up.lengthSquared() < 1e-8 or target_up.lengthSquared() < 1e-8:
-        return None
-    current_up.normalize()
-    target_up.normalize()
-    sine = forward.dot(target_up.cross(current_up))
-    cosine = max(-1.0, min(1.0, target_up.dot(current_up)))
-    return math.degrees(math.atan2(sine, cosine))
