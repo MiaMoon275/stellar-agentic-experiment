@@ -12,7 +12,7 @@ from typing import Any
 Vector3 = tuple[float, float, float]
 Bounds3 = tuple[Vector3, Vector3]
 
-_SHIP_PROFILE = Path("models/ships/Interceptor-Mk1/Interceptor-Mk1.ship.json")
+_SHIP_PROFILE = Path("assets/ships/Interceptor-Mk1.ship.json")
 _REQUIRED_LOADOUT = (
     ("weapon_forward_01_S", "Blaster-Mk1"),
     ("weapon_forward_02_S", "Blaster-Mk1"),
@@ -76,6 +76,7 @@ class ShipAssembly:
     """Immutable description of the hull and its ordered mounted modules."""
 
     ship_model_path: Path
+    ship_texture_path: Path
     flight_profile: ShipFlightProfile
     modules: tuple[MountedModule, ...]
 
@@ -95,14 +96,14 @@ def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
             f"Schiffsname in {profile_path} ist {profile_data.get('name')!r}, "
             "erwartet wird 'Interceptor-Mk1'"
         )
-    ship_directory = profile_path.parent
-    ship_path = _ship_resource(ship_directory, profile_data.get("model"), "Modell", profile_path)
+    ship_path = _ship_resource(root, profile_data.get("model"), "Modell", profile_path)
     anchors_path = _ship_resource(
-        ship_directory,
+        root,
         profile_data.get("anchors"),
         "Ankerdefinition",
         profile_path,
     )
+    texture_path = _ship_resource(root, profile_data.get("texture"), "Hull-Textur", profile_path)
     flight_profile = _validate_flight_profile(profile_data.get("flight"), profile_path)
     anchor_data = _read_json(anchors_path, "Ankerdefinition")
     anchors = _validate_anchor_document(anchor_data, anchors_path)
@@ -157,20 +158,21 @@ def resolve_interceptor_assembly(project_root: str | Path) -> ShipAssembly:
 
     return ShipAssembly(
         ship_model_path=ship_path,
+        ship_texture_path=texture_path,
         flight_profile=flight_profile,
         modules=tuple(mounted),
     )
 
 
-def _ship_resource(directory: Path, value: Any, label: str, profile_path: Path) -> Path:
+def _ship_resource(project_root: Path, value: Any, label: str, profile_path: Path) -> Path:
     if not isinstance(value, str) or not value.strip():
-        raise AssemblyError(f"Ungültiges Schiffsprofil in {profile_path}: '{label}' muss ein Pfad sein")
+        raise AssemblyError(f"Ungültiges Schiffsprofil in {profile_path}: '{label}' muss ein projekt-relativer Pfad sein")
     relative_path = Path(value)
     if relative_path.is_absolute() or ".." in relative_path.parts:
-        raise AssemblyError(f"Ungültiger assetrelativer {label}-Pfad in {profile_path}: {value!r}")
-    resource_path = (directory / relative_path).resolve()
-    if not resource_path.is_relative_to(directory.resolve()):
-        raise AssemblyError(f"{label}-Pfad verlässt das Schiffsasset-Verzeichnis in {profile_path}")
+        raise AssemblyError(f"Ungültiger projekt-relativer {label}-Pfad in {profile_path}: {value!r}")
+    resource_path = (project_root / relative_path).resolve()
+    if not resource_path.is_relative_to(project_root):
+        raise AssemblyError(f"{label}-Pfad verlässt das Projektverzeichnis in {profile_path}")
     if not resource_path.is_file():
         raise AssemblyError(f"{label} fehlt laut Schiffsprofil {profile_path}: {resource_path}")
     return resource_path

@@ -10,6 +10,11 @@ class ShipAssemblyTests(unittest.TestCase):
         assembly = resolve_interceptor_assembly(project_root)
 
         self.assertEqual(assembly.ship_model_path.name, "Interceptor-Mk1.obj")
+        self.assertEqual(assembly.ship_texture_path.name, "Interceptor-Mk1.png")
+        self.assertEqual(
+            assembly.ship_texture_path.parent,
+            project_root / "models/ships/Interceptor-Mk1",
+        )
         self.assertEqual(len(assembly.modules), 5)
         self.assertEqual(assembly.flight_profile.maximum_normal_speed, 80.0)
         self.assertEqual(assembly.flight_profile.maximum_travel_speed, 320.0)

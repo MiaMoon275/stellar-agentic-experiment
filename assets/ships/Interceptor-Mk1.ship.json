@@ -1,8 +1,9 @@
 {
   "schema": "spacegame.ship.v1",
   "name": "Interceptor-Mk1",
-  "model": "Interceptor-Mk1.obj",
-  "anchors": "Interceptor-Mk1.anchors.json",
+  "model": "models/ships/Interceptor-Mk1/Interceptor-Mk1.obj",
+  "texture": "models/ships/Interceptor-Mk1/Interceptor-Mk1.png",
+  "anchors": "models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json",
   "flight": {
     "maximum_normal_speed_mps": 80.0,
     "maximum_travel_speed_mps": 320.0,

@@ -6,17 +6,21 @@ Normal settings control usability and presentation. Debug tools expose technical
 ## Minimum debug readouts
 - FPS and actual frame time from runtime measurements.
 - Actual flight speed (magnitude and optionally local components) and separate user speed-input target.
+- In-game flight diagnostics are toggled with F11 and refresh their values once per second. They show target/actual speed, velocity, measured acceleration, ship position, travel blend, active braking and estimated remaining stop time, attitude/rotation, mouse/RCS/key inputs, and the active ship's handling profile.
 - Travel drive: requested, active, entering or exiting. Do not report a key press as a confirmed state.
 - Current target ID and display name, or “No target”.
 - Optional active simulation rate/step duration if a fixed step is implemented.
 - Toggles for world axes, grid, collision bounds and module anchor/slot axes.
 
 Every number must come from actual runtime state. If a measurement/status source does not exist, show “unavailable”. Do not present an estimate as an exact simulation value.
+The F11 overlay is read-only; opening or updating it must not change flight state.
 
 ## Normal settings
 Keep the initial set small and safe: mouse sensitivity, HUD scale, and audio volume only if audio exists. Bound sensitivity and UI scale and apply them immediately. Do not show audio options before audio is implemented.
 
-The root `userconfig.json` is the editable user-settings file. It configures whether mouse-release horizon recovery starts enabled, the key that toggles recovery at runtime (`num_lock` by default), the travel toggle (`t`) and emergency stop (`c`). It also stores joystick opacity from 0.0 to 1.0 and visual scale from 0.5 to 2.0. Joystick scale affects only the indicator presentation; mouse input normalization and maximum turn rate remain unchanged. Missing or invalid values use defaults.
+The root `userconfig.json` is the editable controls/settings file. It configures whether mouse-release horizon recovery starts enabled, the key that toggles recovery at runtime (`num_lock` by default), the travel toggle (`t`) and emergency stop (`c`). It also stores joystick opacity from 0.0 to 1.0 and visual scale from 0.5 to 2.0. Joystick scale affects only the indicator presentation; mouse input normalization and maximum turn rate remain unchanged. Missing or invalid values use defaults.
+
+The root `video_settings.json` controls startup video options. Set `vsync` to `true` to enable Panda3D's `sync-video`; it defaults to `false` when the file or value is missing or invalid. The setting is applied before the graphics window is created.
 
 ## Test parameters
 Tests may adjust normal/travel speed or collision visualization if values are validated, show units and can be reset to documented defaults. Changing a parameter is an explicit debug action; it must not take effect each frame or merely by opening the window. Initial movement values are in [Flight Controls and Camera](flight-controls-and-camera.md).
@@ -24,7 +28,8 @@ Tests may adjust normal/travel speed or collision visualization if values are va
 `Reset defaults` restores all editable debug parameters to named initial values and refreshes the display. It does not erase game state or modify resources.
 
 ## Acceptance criteria
-- FPS, speed, propulsion, travel state and target reflect runtime values.
+- F11 toggles the read-only flight overlay; values refresh once per second, with speed input, target speed and actual speed shown separately.
+- FPS, acceleration, braking, ship profile, travel state and target reflect runtime values.
 - Travel readout distinguishes off, transition and active.
 - Axes, grid, collision bounds and module anchors toggle independently.
 - Invalid test values are rejected or clamped to allowed bounds.

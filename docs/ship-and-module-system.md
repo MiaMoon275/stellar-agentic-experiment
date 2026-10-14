@@ -7,7 +7,7 @@ The repository contains one ship and three module types. Read measurements and o
 |---|---|
 | `models/ships/Interceptor-Mk1/Interceptor-Mk1.obj` | OBJ hull with matching MTL and PNG files |
 | `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` | `modelweaver.anchors.v1`, meters, forward `+Y`, five anchors |
-| `models/ships/Interceptor-Mk1/Interceptor-Mk1.ship.json` | Runtime hull/anchor references and per-ship flight tuning (`spacegame.ship.v1`) |
+| `assets/ships/Interceptor-Mk1.ship.json` | Project-relative hull, explicit texture and anchor references plus per-ship flight tuning (`spacegame.ship.v1`) |
 | `models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj` and `.module.json` | `weapon_forward`, class S, `modelweaver.module.v1` |
 | `models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.obj` and `.module.json` | `weapon_turret`, class S |
 | `models/ships/modules/Booster-Mk1/Booster-Mk1.obj` and `.module.json` | `engine`, class M |
@@ -27,7 +27,7 @@ The player ship starts with all five anchors occupied:
 
 This mapping follows the existing type/class pairs and requires no new slot data. Give each module instance a unique anchor ID even when multiple instances share one model file.
 
-Each ship asset has its own `.ship.json` profile. Keep hull/anchor paths relative to that asset directory and define normal/travel speed, acceleration/deceleration, emergency-stop time and RCS response there. Acceleration and braking values express the craft's handling/inertia; do not put per-ship flight tuning in global runtime constants.
+Each ship has a `.ship.json` profile in `assets/ships/`, separate from its model files. Keep model, texture and anchor paths project-relative; the profile selects the hull texture explicitly. Define normal/travel speed, acceleration/deceleration, emergency-stop time and RCS response there. Acceleration and braking values express the craft's handling/inertia; do not put per-ship flight tuning in global runtime constants.
 
 ## Assembly and coordinates
 1. Load and validate anchor/module JSON schemas, types, numeric values and vector dimensions.

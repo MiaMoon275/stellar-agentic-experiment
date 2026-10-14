@@ -17,6 +17,7 @@ from panda3d.core import (
     Vec3,
     Vec4,
     WindowProperties,
+    loadPrcFileData,
 )
 
 from game.flight import (
@@ -31,11 +32,13 @@ from game.flight import (
     toggle_travel_drive,
     update_flight,
 )
+from game.debug_overlay import FlightDebugOverlay
 from game.follow_camera import FollowCamera
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.test_world import SCALE_CUBES, build_test_world
 from game.user_config import load_user_config
+from game.video_config import load_video_config
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +54,11 @@ class GameRuntime(ShowBase):
         self.project_root = project_root.resolve()
         self.headless = headless
         self.user_config = load_user_config(self.project_root / "userconfig.json")
+        self.video_config = load_video_config(self.project_root / "video_settings.json")
+        loadPrcFileData(
+            "spacegame-video-settings",
+            f"sync-video {'#t' if self.video_config.vsync else '#f'}",
+        )
         self.ship_assembly = resolve_interceptor_assembly(self.project_root)
         self.scene_root: NodePath | None = None
         self.player_ship: NodePath | None = None
@@ -82,6 +90,8 @@ class GameRuntime(ShowBase):
         self._virtual_joystick = Vec2(0, 0)
         self._joystick_return_active = False
         self._joystick_marker: NodePath | None = None
+        self._actual_acceleration = Vec3(0, 0, 0)
+        self.debug_overlay: FlightDebugOverlay | None = None
         if headless:
             super().__init__(windowType="none")
         else:
@@ -89,6 +99,7 @@ class GameRuntime(ShowBase):
         self.disableMouse()
         if not headless:
             self._create_joystick_indicator()
+            self.debug_overlay = FlightDebugOverlay(self.aspect2d)
         self.follow_camera = (
             FollowCamera(self.camera, self.camLens)
             if not headless and self.camera is not None
@@ -126,6 +137,7 @@ class GameRuntime(ShowBase):
         self._left_mouse_held = False
         self._virtual_joystick = Vec2(0, 0)
         self._joystick_return_active = False
+        self._actual_acceleration = Vec3(0, 0, 0)
         self._release_mouse_capture()
         self._install_lighting(self.scene_root)
         _, self.cube_ids = build_test_world(self.scene_root)
@@ -138,6 +150,7 @@ class GameRuntime(ShowBase):
             self.player_ship,
             assembly.ship_model_path,
             "Interceptor-Mk1-hull",
+            diffuse_texture_path=assembly.ship_texture_path,
         )
         hull.setPos(-hull_center)
         self.model_texture_paths["hull"] = hull_texture
@@ -158,6 +171,7 @@ class GameRuntime(ShowBase):
         self.accept(self.user_config.travel_toggle_key, self._toggle_travel_drive)
         self.accept(self.user_config.emergency_stop_key, self._emergency_stop)
         self.accept(self.user_config.auto_level_toggle_key, self._toggle_horizon_recovery)
+        self.accept("f11", self._toggle_debug_overlay)
         self.accept("window-event", self._on_window_event)
 
     def _set_flight_key(self, key: str, pressed: bool) -> None:
@@ -208,6 +222,11 @@ class GameRuntime(ShowBase):
     def _toggle_horizon_recovery(self) -> None:
         toggle_horizon_recovery(self.flight_state)
 
+    def _toggle_debug_overlay(self) -> None:
+        if self.debug_overlay is not None:
+            self.debug_overlay.toggle()
+            self._update_debug_overlay(0.0)
+
     def _capture_mouse(self) -> None:
         if self.win is None or not self.win.isActive():
             return
@@ -233,8 +252,13 @@ class GameRuntime(ShowBase):
         self.win.movePointer(0, self.win.getXSize() // 2, self.win.getYSize() // 2)
 
     def _on_window_event(self, window: NodePath) -> None:
-        if window == self.win and not self.win.isActive():
+        if window != self.win:
+            return
+        if not self.win.isActive():
             self._clear_flight_input()
+        if self.debug_overlay is not None and self.win.getYSize() > 0:
+            aspect_ratio = self.win.getXSize() / self.win.getYSize()
+            self.debug_overlay.layout(aspect_ratio)
 
     def _clear_flight_input(self) -> None:
         self.held_flight_keys.clear()
@@ -246,9 +270,11 @@ class GameRuntime(ShowBase):
         self.flight_state.mouse_was_held = False
         self.flight_state.horizon_recovery_active = False
         self.flight_state.forward_speed = 0.0
+        self.flight_state.emergency_braking_deceleration = None
         self.flight_state.strafe_velocity = Vec3(0, 0, 0)
         self.flight_state.velocity = Vec3(0, 0, 0)
         self.flight_state.displacement = Vec3(0, 0, 0)
+        self._actual_acceleration = Vec3(0, 0, 0)
 
     def _update_flight(self, task):
         if self.win is None or not self.win.isActive():
@@ -262,7 +288,8 @@ class GameRuntime(ShowBase):
 
         if self.player_ship is None:
             return task.cont
-        dt = min(max(ClockObject.getGlobalClock().getDt(), 0.0), 0.1)
+        frame_dt = max(ClockObject.getGlobalClock().getDt(), 0.0)
+        dt = min(frame_dt, 0.1)
         mouse_delta_x = 0.0
         mouse_delta_y = 0.0
         if self._mouse_captured:
@@ -293,7 +320,12 @@ class GameRuntime(ShowBase):
             joystick_x=self._virtual_joystick.x if self._left_mouse_held else 0.0,
             joystick_y=self._virtual_joystick.y if self._left_mouse_held else 0.0,
         )
+        previous_velocity = Vec3(self.flight_state.velocity)
         update_flight(self.flight_state, controls, dt, self.flight_config)
+        if dt > 0.0:
+            self._actual_acceleration = (self.flight_state.velocity - previous_velocity) / dt
+        else:
+            self._actual_acceleration = Vec3(0, 0, 0)
         if self._joystick_return_active:
             self._virtual_joystick = ease_joystick_to_center(
                 self._virtual_joystick,
@@ -308,7 +340,22 @@ class GameRuntime(ShowBase):
         self.flight_state.position = self.player_ship.getPos()
         if self.follow_camera is not None:
             self.follow_camera.update(self.flight_state, dt)
+        self._update_debug_overlay(frame_dt)
         return task.cont
+
+    def _update_debug_overlay(self, frame_dt: float) -> None:
+        if self.debug_overlay is None or not self.debug_overlay.visible:
+            return
+        self.debug_overlay.update(
+            state=self.flight_state,
+            config=self.flight_config,
+            frame_dt=frame_dt,
+            acceleration=self._actual_acceleration,
+            held_keys=self.held_flight_keys,
+            mouse_held=self._left_mouse_held,
+            joystick=self._virtual_joystick,
+            ship_name=self.ship_assembly.ship_model_path.stem,
+        )
 
     def _mount_module(self, module: MountedModule, hull_center: Vec3) -> None:
         if self.player_ship is None:
@@ -376,8 +423,7 @@ class GameRuntime(ShowBase):
             if not texture_path.is_file():
                 raise AssertionError(f"Texturdatei fehlt: {texture_path}")
 
-        hull_path = self.project_root / "models/ships/Interceptor-Mk1/Interceptor-Mk1.obj"
-        hull_source = hull_path.read_text(encoding="utf-8-sig")
+        hull_source = assembly.ship_model_path.read_text(encoding="utf-8-sig")
         hull_center = _model_center(parse_obj_data(hull_source)[0])
         for descriptor in assembly.modules:
             node = self.module_nodes[descriptor.anchor_id]
@@ -399,7 +445,7 @@ class GameRuntime(ShowBase):
             if self.model_texture_paths[descriptor.anchor_id] != expected_texture:
                 raise AssertionError(f"Falsche Textur für Anchor {descriptor.anchor_id}")
 
-        expected_hull_texture = find_diffuse_texture(hull_path, hull_source)
+        expected_hull_texture = assembly.ship_texture_path
         if self.model_texture_paths["hull"] != expected_hull_texture:
             raise AssertionError("Falsche Hull-Textur")
 

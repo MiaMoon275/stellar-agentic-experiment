@@ -24,13 +24,25 @@ class ModelLoadError(RuntimeError):
     """A model or one of its required material resources could not be loaded."""
 
 
-def load_obj_model(loader: object, parent: NodePath, model_path: Path, name: str) -> tuple[NodePath, Vec3, Path]:
-    """Load one bundled OBJ and its MTL diffuse texture."""
+def load_obj_model(
+    loader: object,
+    parent: NodePath,
+    model_path: Path,
+    name: str,
+    diffuse_texture_path: Path | None = None,
+) -> tuple[NodePath, Vec3, Path]:
+    """Load one bundled OBJ and its selected or MTL-referenced diffuse texture."""
     model_path = model_path.resolve()
     try:
         source = model_path.read_text(encoding="utf-8-sig")
         vertices, triangles, triangle_uvs = parse_obj_data(source)
-        texture_path = find_diffuse_texture(model_path, source)
+        texture_path = (
+            diffuse_texture_path.resolve()
+            if diffuse_texture_path is not None
+            else find_diffuse_texture(model_path, source)
+        )
+        if not texture_path.is_file():
+            raise FileNotFoundError(f"Diffuse-Textur fehlt: {texture_path}")
     except (OSError, UnicodeError, ValueError) as error:
         raise ModelLoadError(f"Modellressource {model_path} ist ungültig: {error}") from error
 
