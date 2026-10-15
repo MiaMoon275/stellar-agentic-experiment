@@ -18,6 +18,8 @@ This document separates verified facts, normative project decisions and unresolv
 - The current runtime adapts the viewer's verified OBJ technique. A native Panda3D OBJ-loader comparison has not yet been executed; retain the custom path unless a native-loader probe proves equivalent asset and texture fidelity.
 
 ## Normative decisions
+- Static world and faction asset requirements are documented in [Static World and Faction Asset System](asset-system.md). The repository currently contains no assets or loader support for factions, maps, fields, stargates, stations or highways; this documentation does not claim those systems are implemented.
+- Static definitions use stable IDs and typed references. Mutable player reputation, alignment, discovery and access permissions are runtime state. `faction_id: null` means neutral/unowned where faction assignment applies. New asset definitions follow the existing `asset_type` discriminator convention.
 - Build the game runtime on Panda3D and implement its GUI with Panda3D DirectGUI. Keep Tkinter limited to the preview tool.
 - Use Z-up and ship forward `+Y`, matching the existing anchor data. Anchor units are meters.
 - Flight-control acceptance update (2026-10-14): throttle is persistent forward thrust; A/D strafe along local X and W/S strafe along local Z. All rotations use normalized quaternions and current ship-local axes. Rightward mouse movement turns the ship right; releasing left mouse smoothly restores ecliptic pitch/roll while preserving the ship's actual horizontal world heading. Q/E roll eases angular velocity on release, and camera up follows ship-local up to avoid a vertical-flight singularity.
@@ -39,6 +41,8 @@ This document separates verified facts, normative project decisions and unresolv
 - A complex spaceflight/physics model is unnecessary for the requested arcade behavior and introduces extra untestable parameters.
 
 ## Open questions and assumptions
+- **World/faction asset schemas:** Before implementation, define required/optional fields and ranges for each new asset type; the field size and density semantics; the reputation scale, faction relationship values, thresholds and action outcomes; and how assets are laid out and versioned. See [Static World and Faction Asset System](asset-system.md).
+- **Map and route behavior:** Decide whether stargate links are directional or shared/bidirectional; specify highway spline type, endpoint handling and degenerate-route behavior; and define map discovery and transition behavior.
 - **Runtime dependency:** Resolved for the initial runtime package: Panda3D 1.10.16 is pinned. Revisit only as an intentional dependency upgrade.
 - **Startup window:** Desired window size, fullscreen behavior and supported resolution range are not established by existing code or project rules.
 - **Weapon tuning:** JSON carries and P6 consumes provisional fire rate, damage, projectile speed/range/lifetime, effect type, cone and muzzle-offset values for the existing weapon modules. These values are not balanced. Energy-cost values are stored but no energy-reserve simulation exists; placeholder shield/hull values are test data.
