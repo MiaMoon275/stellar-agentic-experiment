@@ -55,6 +55,8 @@ A target needs a stable ID, category, display name, world reference and only the
 ## Scene and object lifecycle
 At startup, `game/asset_loader.py` loads versioned ship/module definitions by ID and validates project-relative resources. `game/ship_assembly.py` resolves the selected ship's declared modules against its anchor metadata before the runtime creates the scene root, test world and mounted ship. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding a test scene must not leave duplicate objects or modules. Asset definitions are immutable; per-instance flight values live in `FlightState`. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; headless validation constructs the same deterministic scene without a visible camera task.
 
+The [World and Faction Assets](world-and-faction-assets.md) document specifies future static faction and world-content definitions. The current loader accepts only ship and module definitions; faction reputation, maps, fields, gates, stations, and highways are not yet loaded or simulated. Their definitions must remain immutable content, while reputation, alignment, docking eligibility, and travel state belong to runtime/gameplay state.
+
 Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
 
 ## Input and flight
@@ -69,7 +71,7 @@ The world registry is authoritative for target ID. Raycast hits and list selecti
 ## HUD and resources
 Use Panda3D DirectGUI for the new HUD and windows. Tkinter in the viewer is not a game runtime dependency. The viewer provides verified references for OBJ triangle construction, textures, lighting, camera orbit and anchor orientation. See [Test World and Rendering](test-world-and-rendering.md).
 
-Resolve asset definitions by stable ID and their resources relative to the project root derived from the runtime source path, not the current working directory. `game/asset_loader.py` validates JSON structure, schema version, required fields and referenced files; a load error identifies the resource and cause. A visual placeholder must not masquerade as the original asset. `requirements.txt` pins Panda3D 1.10.16, matching the verified active environment for the initial runtime.
+Resolve asset definitions by stable ID and their resources relative to the project root derived from the runtime source path, not the current working directory. `game/asset_loader.py` currently validates ship/module JSON structure, schema version, required fields and referenced files; a load error identifies the resource and cause. World-asset definitions and their future validation requirements are specified in [World and Faction Assets](world-and-faction-assets.md), but are not implemented by this loader. A visual placeholder must not masquerade as the original asset. `requirements.txt` pins Panda3D 1.10.16, matching the verified active environment for the initial runtime.
 
 ## Configuration and debugging
 Keep validated gameplay defaults centralized. Debug readouts use actual runtime values. Test changes are bounded, visible and resettable, and use a distinct debug path. See [Debugging and Settings](debugging-and-settings.md).

@@ -19,6 +19,7 @@ If documents conflict, record and resolve the discrepancy in `decisions-and-open
 - [Architecture](architecture.md)
 - [Flight Controls and Camera](flight-controls-and-camera.md)
 - [Ship and Module System](ship-and-module-system.md)
+- [World and Faction Assets](world-and-faction-assets.md)
 - [Targeting and Interaction](targeting-and-interaction.md)
 - [HUD and GUI](hud-and-gui.md)
 - [Window Management](window-management.md)
@@ -29,7 +30,7 @@ If documents conflict, record and resolve the discrepancy in `decisions-and-open
 - [Decisions and Open Questions](decisions-and-open-questions.md)
 
 ## Topic dependencies
-Resource integration and coordinate conventions underpin ship assembly and the test world. The test world enables repeatable flight and camera checks. The interaction system and object registry provide one target state to both the HUD and object list. Window management extends the GUI without owning flight or game logic. Debug tools read system state and must not modify it implicitly.
+Resource integration and coordinate conventions underpin ship assembly and the test world. The world and faction asset specification describes a future content layer and does not imply that its asset types are loaded by the current runtime. The test world enables repeatable flight and camera checks. The interaction system and object registry provide one target state to both the HUD and object list. Window management extends the GUI without owning flight or game logic. Debug tools read system state and must not modify it implicitly.
 
 ```mermaid
 flowchart TD
