@@ -3,12 +3,12 @@
 ## Game asset definitions
 Versioned game-asset definitions are stored separately from models and technical model data:
 
-| Asset-ID | Definition | Vorhandene Ressourcen |
+| Asset ID | Definition | Existing resources |
 |---|---|---|
-| `interceptor_mk1` | `assets/ships/interceptor_mk1/ship.json` | Hull-OBJ/PNG und `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` |
-| `blaster_mk1` | `assets/ships/modules/blaster_mk1/module.json` | OBJ/PNG und `Blaster-Mk1.module.json` |
-| `sentinel_mk1` | `assets/ships/modules/sentinel_mk1/module.json` | OBJ/PNG und `Sentinel-Mk1.module.json` |
-| `booster_mk1` | `assets/ships/modules/booster_mk1/module.json` | OBJ/PNG und `Booster-Mk1.module.json` |
+| `interceptor_mk1` | `assets/ships/interceptor_mk1/ship.json` | Hull OBJ/PNG and `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` |
+| `blaster_mk1` | `assets/ships/modules/blaster_mk1/module.json` | OBJ/PNG and `Blaster-Mk1.module.json` |
+| `sentinel_mk1` | `assets/ships/modules/sentinel_mk1/module.json` | OBJ/PNG and `Sentinel-Mk1.module.json` |
+| `booster_mk1` | `assets/ships/modules/booster_mk1/module.json` | OBJ/PNG and `Booster-Mk1.module.json` |
 
 Schema v1 requires `id`, `name`, `asset_type`, integer `schema_version`, `model`, nonempty `textures` and `materials` objects, and `configs`. Ships add `anchors` and `modules` (assignments of `anchor_id` to `module_id`); modules add `module_type` and `mount_metadata`. Model, texture, material, anchor and metadata paths are project-relative. `materials.mtl` explicitly references the existing MTL file; the OBJ, MTL, PNG, `.anchors.json` and `.module.json` files have not been moved. The technical `.module.json` files retain their existing `modelweaver.module.v1` format and remain usable by the viewer.
 
