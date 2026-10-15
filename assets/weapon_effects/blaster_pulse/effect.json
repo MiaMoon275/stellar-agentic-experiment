@@ -9,11 +9,70 @@
     "color": [0.2, 0.78, 1.0, 1.0],
     "size": 0.44,
     "glow_intensity": 1.8,
+    "layers": {
+      "core": {
+        "color": [0.86, 0.96, 1.0, 1.0],
+        "size_scale": 0.52,
+        "opacity": 1.0
+      },
+      "shell": {
+        "color": [0.16, 0.66, 1.0, 0.58],
+        "size_scale": 1.9,
+        "opacity": 0.48
+      }
+    },
+    "muzzle_flash": {
+      "enabled": true,
+      "core_color": [0.9, 0.98, 1.0, 1.0],
+      "shell_color": [0.62, 0.88, 1.0, 0.45],
+      "size_scale": 1.3,
+      "core_scale": 0.42,
+      "shell_scale": 1.65,
+      "lifetime_seconds": 0.055,
+      "fade_power": 1.25
+    },
     "trail": {
       "enabled": true,
       "duration_seconds": 0.018,
       "width_pixels": 3.0,
-      "color": [0.15, 0.62, 1.0, 0.9]
+      "color": [0.15, 0.62, 1.0, 0.9],
+      "fade_power": 1.55,
+      "segments": 10
+    },
+    "impacts": {
+      "hull": {
+        "shape": "orb",
+        "core_color": [0.8, 0.95, 1.0, 1.0],
+        "shell_color": [0.3, 0.78, 1.0, 0.45],
+        "size_scale": 0.9,
+        "core_scale": 0.35,
+        "shell_scale": 1.8,
+        "lifetime_seconds": 0.14,
+        "fade_power": 1.2,
+        "growth_scale": 1.0
+      },
+      "shield": {
+        "shape": "ring",
+        "core_color": [0.5, 0.9, 1.0, 0.75],
+        "shell_color": [0.24, 0.82, 1.0, 0.36],
+        "size_scale": 1.25,
+        "core_scale": 0.3,
+        "shell_scale": 2.0,
+        "lifetime_seconds": 0.2,
+        "fade_power": 0.9,
+        "growth_scale": 1.35
+      },
+      "destruction": {
+        "shape": "orb",
+        "core_color": [0.74, 0.94, 1.0, 1.0],
+        "shell_color": [0.12, 0.56, 1.0, 0.4],
+        "size_scale": 1.8,
+        "core_scale": 0.35,
+        "shell_scale": 1.8,
+        "lifetime_seconds": 0.32,
+        "fade_power": 1.15,
+        "growth_scale": 2.2
+      }
     }
   }
 }

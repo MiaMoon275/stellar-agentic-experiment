@@ -40,10 +40,11 @@ class EngineEffectTests(unittest.TestCase):
     def test_particle_emission_ranges_from_idle_through_full_throttle(self) -> None:
         particles = self.visual["particles"]
 
-        self.assertGreaterEqual(particles["birth_rate_idle"], 1.0)
+        self.assertEqual(particles["birth_rate_idle"], 0.0)
         self.assertGreater(particles["birth_rate_maximum"], particles["birth_rate_idle"])
         self.assertGreater(particles["lifetime_seconds"], 0.0)
         self.assertGreater(particles["size_meters"], 0.0)
+        self.assertEqual(set(self.visual["layers"]), {"core", "shell"})
 
     def test_emitter_is_at_the_booster_rear_envelope(self) -> None:
         metadata = Path(__file__).resolve().parents[1] / "models/ships/modules/Booster-Mk1/Booster-Mk1.module.json"

@@ -13,6 +13,38 @@ from game.geometry import ray_sphere_distance
 
 
 @dataclass(frozen=True)
+class SpriteLayerConfig:
+    color: tuple[float, float, float, float]
+    size_scale: float
+    opacity: float
+
+
+@dataclass(frozen=True)
+class TimedFlashConfig:
+    enabled: bool
+    core_color: tuple[float, float, float, float]
+    shell_color: tuple[float, float, float, float]
+    size_scale: float
+    core_scale: float
+    shell_scale: float
+    lifetime_seconds: float
+    fade_power: float
+
+
+@dataclass(frozen=True)
+class ImpactVisualConfig:
+    shape: str
+    core_color: tuple[float, float, float, float]
+    shell_color: tuple[float, float, float, float]
+    size_scale: float
+    core_scale: float
+    shell_scale: float
+    lifetime_seconds: float
+    fade_power: float
+    growth_scale: float = 1.0
+
+
+@dataclass(frozen=True)
 class ProjectileVisualConfig:
     shape: str
     color: tuple[float, float, float, float]
@@ -22,6 +54,20 @@ class ProjectileVisualConfig:
     trail_duration_seconds: float
     trail_width_pixels: float
     trail_color: tuple[float, float, float, float]
+    trail_fade_power: float = 1.8
+    trail_segments: int = 8
+    core_layer: SpriteLayerConfig = SpriteLayerConfig((1.0, 1.0, 1.0, 1.0), 0.5, 1.0)
+    shell_layer: SpriteLayerConfig = SpriteLayerConfig((0.2, 0.8, 1.0, 0.45), 1.8, 0.45)
+    muzzle_flash: TimedFlashConfig = TimedFlashConfig(
+         True, (1.0, 1.0, 1.0, 1.0), (1.0, 1.0, 1.0, 0.45), 1.5, 0.45, 1.8, 0.06, 1.0
+    )
+    hull_impact: ImpactVisualConfig = ImpactVisualConfig(
+         "orb", (1.0, 0.5, 0.2, 1.0), (1.0, 0.5, 0.2, 0.5), 1.0, 0.45, 1.8, 0.16, 1.0
+    )
+    shield_impact: ImpactVisualConfig = ImpactVisualConfig(
+         "ring", (0.2, 0.8, 1.0, 1.0), (0.2, 0.8, 1.0, 0.5), 1.3, 0.3, 2.0, 0.2, 1.0
+    )
+    destruction: ImpactVisualConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +89,33 @@ class WeaponConfig:
         effect = config["effect"]
         visual = effect["visual"]
         trail = visual["trail"]
+        layers = visual.get("layers", {})
+        muzzle = visual.get("muzzle_flash", {})
+        impacts = visual.get("impacts", {})
+
+        def layer_config(name: str, fallback: tuple[float, float, float, float], size: float, opacity: float) -> SpriteLayerConfig:
+            layer = layers.get(name, {})
+            return SpriteLayerConfig(
+                color=tuple(float(value) for value in layer.get("color", fallback)),
+                size_scale=float(layer.get("size_scale", size)),
+                opacity=float(layer.get("opacity", opacity)),
+            )
+
+        def impact_config(name: str, fallback: tuple[float, float, float, float], size: float, lifetime: float) -> ImpactVisualConfig:
+            impact = impacts.get(name, {})
+            color = tuple(float(value) for value in impact.get("color", fallback))
+            return ImpactVisualConfig(
+                shape=impact.get("shape", "orb" if name == "hull" else "ring"),
+                core_color=tuple(float(value) for value in impact.get("core_color", color)),
+                shell_color=tuple(float(value) for value in impact.get("shell_color", color)),
+                size_scale=float(impact.get("size_scale", size)),
+                core_scale=float(impact.get("core_scale", 0.45)),
+                shell_scale=float(impact.get("shell_scale", 1.8)),
+                lifetime_seconds=float(impact.get("lifetime_seconds", lifetime)),
+                fade_power=float(impact.get("fade_power", 1.0)),
+                growth_scale=float(impact.get("growth_scale", 1.0)),
+            )
+
         offset = config.get("muzzle_offset", (0.0, 0.0, 0.0))
         return cls(
             effect_id=effect["id"],
@@ -56,6 +129,27 @@ class WeaponConfig:
                 trail_duration_seconds=float(trail["duration_seconds"]),
                 trail_width_pixels=float(trail["width_pixels"]),
                 trail_color=tuple(float(value) for value in trail["color"]),
+                trail_fade_power=float(trail.get("fade_power", 1.8)),
+                trail_segments=int(trail.get("segments", 8)),
+                core_layer=layer_config("core", tuple(float(value) for value in visual["color"]), 0.48, 1.0),
+                shell_layer=layer_config("shell", tuple(float(value) for value in visual["color"]), 1.8, 0.42),
+                muzzle_flash=TimedFlashConfig(
+                    enabled=bool(muzzle.get("enabled", True)),
+                    core_color=tuple(float(value) for value in muzzle.get("core_color", visual["color"])),
+                    shell_color=tuple(float(value) for value in muzzle.get("shell_color", muzzle.get("color", visual["color"]))),
+                    size_scale=float(muzzle.get("size_scale", 1.5)),
+                    core_scale=float(muzzle.get("core_scale", 0.45)),
+                    shell_scale=float(muzzle.get("shell_scale", 1.8)),
+                    lifetime_seconds=float(muzzle.get("lifetime_seconds", 0.06)),
+                    fade_power=float(muzzle.get("fade_power", 1.0)),
+                ),
+                hull_impact=impact_config("hull", (1.0, 0.5, 0.2, 1.0), 1.0, 0.16),
+                shield_impact=impact_config("shield", tuple(float(value) for value in visual["color"]), 1.3, 0.2),
+                destruction=(
+                    impact_config("destruction", (1.0, 0.6, 0.25, 1.0), 2.0, 0.4)
+                    if "destruction" in impacts
+                    else None
+                ),
             ),
             fire_rate=float(config["fire_rate"]),
             damage=float(config["damage"]),
@@ -109,10 +203,12 @@ class Projectile:
 class ProjectileHit:
     projectile_id: int
     target_id: str
+    position: Vec3
     damage: float
     damage_type: str
     effect_id: str
     effect_type: str
+    visual: ProjectileVisualConfig
 
 
 @dataclass(frozen=True)
@@ -225,10 +321,12 @@ class WeaponSystem:
                     ProjectileHit(
                         projectile_id=projectile.id,
                         target_id=nearest_target.id,
+                        position=Vec3(projectile.position),
                         damage=projectile.damage,
                         damage_type=projectile.damage_type,
                         effect_id=projectile.effect_id,
                         effect_type=projectile.effect_type,
+                        visual=projectile.visual,
                     )
                 )
                 continue

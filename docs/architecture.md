@@ -57,6 +57,8 @@ At startup, `game/asset_loader.py` loads versioned ship/module definitions by ID
 
 Static faction/world requirements and weapon/engine effect assets are specified in [Asset Systems](asset-system.md). Faction, map, field, stargate, station and highway types are not currently supported by the loader. Effect definitions are resolved from module `effect_id` references and supply immutable projectile or exhaust visuals; engine effects read the target throttle while mutable per-session state remains separate.
 
+`game/vfx.py` owns shared transient sprite rendering, radial/ring textures, fade timing and pooling. Weapon logic emits projectile/hit data; the runtime applies confirmed damage before requesting impact presentation. VFX nodes never participate in aiming, collision or damage. Effect assets configure the currently supported energy-projectile and engine-particle layers; unsupported weapon families remain outside gameplay until authoritative simulation events exist. Engine particles use two configured systems per module, with the global Panda particle manager owning frame updates and cleanup bounded by the scene lifecycle.
+
 Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
 
 ## Input and flight

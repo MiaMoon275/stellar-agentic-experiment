@@ -21,7 +21,9 @@ This document separates verified facts, normative project decisions and unresolv
 - Static world/faction requirements and weapon shot-effect assets are documented in [Asset Systems](asset-system.md). The repository currently contains no assets or loader support for factions, maps, fields, stargates, stations or highways; those systems are not implemented.
 - Static definitions use stable IDs and typed references. Mutable player reputation, alignment, discovery and access permissions are runtime state. `faction_id: null` means neutral/unowned where faction assignment applies. New asset definitions follow the existing `asset_type` discriminator convention.
 - Weapon modules reference standalone `weapon_effect` assets with `configs.effect_id`; visual configuration is immutable and separate from projectile gameplay tuning.
-- Engine modules reference standalone `engine_effect` assets rendered as continuous Panda3D sprite particles. Emission rate, particle speed and intensity follow target throttle percentage, retaining a low idle effect at zero.
+- Engine modules reference standalone `engine_effect` assets rendered as continuous Panda3D sprite particles. Emission rate, particle speed and intensity follow target throttle percentage; zero throttle stops births and lets existing particles expire.
+- Engine effect profiles use separate JSON-configured plasma-core and outer-shell particle systems; zero target throttle stops births while existing particles expire. Weapon projectile, muzzle and confirmed impact visuals share one pooled billboard VFX manager.
+- Current VFX support is energy projectiles and shield/hull damage only. Beam, kinetic, rocket, explosion and surface-normal gameplay events do not exist; do not represent them as implemented effects.
 - Module audio uses project-relative `sounds/` paths and Panda3D's `p3openal_audio` backend exclusively; no other audio backend is allowed for loading or playback.
 - Build the game runtime on Panda3D and implement its GUI with Panda3D DirectGUI. Keep Tkinter limited to the preview tool.
 - Use Z-up and ship forward `+Y`, matching the existing anchor data. Anchor units are meters.

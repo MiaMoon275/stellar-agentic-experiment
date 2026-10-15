@@ -120,6 +120,8 @@ class WeaponSystemTests(unittest.TestCase):
 
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0].target_id, "enemy")
+        self.assertAlmostEqual(hits[0].position.y, 4.5, places=5)
+        self.assertEqual(hits[0].visual, make_config().visual)
         self.assertEqual(weapons.projectiles, [])
         self.assertEqual(weapons.advance_projectiles(1.0, (ProjectileTarget("enemy", Vec3(0, 5, 0), 0.5),)), ())
 

@@ -4,13 +4,12 @@
   "asset_type": "engine_effect",
   "schema_version": 1,
   "visual": {
-    "color": [0.22, 0.68, 1.0, 0.92],
     "emitter_offset": [0.0, -1.28, 0.0],
-    "idle_intensity": 0.12,
+    "idle_intensity": 0.08,
     "maximum_intensity": 1.0,
     "glow_intensity": 2.1,
     "particles": {
-      "birth_rate_idle": 8.0,
+      "birth_rate_idle": 0.0,
       "birth_rate_maximum": 120.0,
       "size_meters": 0.28,
       "lifetime_seconds": 0.42,
@@ -18,6 +17,22 @@
       "velocity_mps": 4.0,
       "velocity_spread_mps": 1.0,
       "emitter_radius_meters": 0.08
+    },
+    "layers": {
+      "core": {
+        "color": [0.82, 0.82, 0.82, 1.0],
+        "size_scale": 0.1,
+        "opacity": 1.0,
+        "birth_rate_scale": 0.82,
+        "velocity_scale": 1.0
+      },
+      "shell": {
+        "color": [0.82, 0.82, 0.82, 1.0],
+        "size_scale": 3.2,
+        "opacity": 0.44,
+        "birth_rate_scale": 1.0,
+        "velocity_scale": 0.76
+      }
     }
   }
 }

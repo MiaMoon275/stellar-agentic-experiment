@@ -98,7 +98,11 @@ class AssetLoaderTests(unittest.TestCase):
 
         self.assertEqual(blaster.effect_type, "energy_projectile")
         self.assertEqual(blaster.visual["shape"], "orb")
+        self.assertEqual(blaster.visual["muzzle_flash"]["lifetime_seconds"], 0.055)
+        self.assertEqual(blaster.visual["impacts"]["shield"]["shape"], "ring")
+        self.assertGreater(blaster.visual["impacts"]["destruction"]["growth_scale"], 1.0)
         self.assertEqual(sentinel.visual["shape"], "diamond")
+        self.assertEqual(sentinel.visual["trail"]["segments"], 12)
         self.assertNotEqual(blaster.visual["color"], sentinel.visual["color"])
 
     def test_missing_weapon_effect_reference_is_rejected(self) -> None:
@@ -118,6 +122,29 @@ class AssetLoaderTests(unittest.TestCase):
 
             with self.assertRaisesRegex(AssetLoadError, "Schusseffekt 'missing_effect' nicht gefunden"):
                 load_asset_definition(root, "test_weapon", "module")
+
+    def test_module_without_optional_sound_block_remains_compatible(self) -> None:
+        valid_configs = {
+            "effect_id": "test_effect",
+            "fire_rate": 3.0,
+            "damage": 12.0,
+            "damage_type": "energy",
+            "projectile_speed": 220.0,
+            "range": 900.0,
+            "projectile_lifetime": 4.5,
+            "firing_cone_angle": 30.0,
+        }
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            self._write_weapon_asset(root, valid_configs)
+            definition_path = root / "assets/ships/modules/test_weapon/module.json"
+            definition = json.loads(definition_path.read_text(encoding="utf-8"))
+            definition.pop("sounds")
+            definition_path.write_text(json.dumps(definition), encoding="utf-8")
+
+            module = load_asset_definition(root, "test_weapon", "module")
+
+            self.assertEqual(dict(module.sounds), {})
 
     def test_weapon_fire_rate_and_firing_cone_are_separate_config_values(self) -> None:
         project_root = Path(__file__).resolve().parents[1]

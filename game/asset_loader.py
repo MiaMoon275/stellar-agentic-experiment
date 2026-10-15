@@ -192,9 +192,9 @@ def load_asset_definition(
         raise AssetLoadError(f"Ungültiger module_type in {definition_path}")
     sound_fields = {"fire"} if module_type in _WEAPON_MODULE_TYPES else {"engine_loop"} if module_type == "engine" else set()
     raw_sounds = data.get("sounds", {})
-    if not isinstance(raw_sounds, dict) or set(raw_sounds) != sound_fields:
+    if not isinstance(raw_sounds, dict) or set(raw_sounds) - sound_fields:
         expected = ", ".join(sorted(sound_fields)) or "no sound fields"
-        raise AssetLoadError(f"Ungültige sounds in {definition_path}: erwartet {expected}")
+        raise AssetLoadError(f"Ungültige sounds in {definition_path}: erlaubt {expected}")
     sounds = {
         name: _resource_path(root, value, f"Sound '{name}'", definition_path)
         for name, value in raw_sounds.items()
@@ -255,7 +255,12 @@ def load_weapon_effect_definition(
 
     visual = data["visual"]
     visual_fields = {"shape", "color", "size", "glow_intensity", "trail"}
-    if not isinstance(visual, dict) or set(visual) != visual_fields:
+    optional_visual_fields = {"layers", "muzzle_flash", "impacts"}
+    if (
+        not isinstance(visual, dict)
+        or not visual_fields <= set(visual)
+        or set(visual) - visual_fields - optional_visual_fields
+    ):
         raise AssetLoadError(f"Ungültige visual-Definition in {definition_path}")
     if not isinstance(visual["shape"], str) or visual["shape"] not in {"orb", "diamond"}:
         raise AssetLoadError(f"Ungültige visual.shape in {definition_path}: 'orb' oder 'diamond' erwartet")
@@ -270,7 +275,11 @@ def load_weapon_effect_definition(
 
     trail = visual["trail"]
     trail_fields = {"enabled", "duration_seconds", "width_pixels", "color"}
-    if not isinstance(trail, dict) or set(trail) != trail_fields:
+    if (
+        not isinstance(trail, dict)
+        or not trail_fields <= set(trail)
+        or set(trail) - trail_fields - {"fade_power", "segments"}
+    ):
         raise AssetLoadError(f"Ungültige visual.trail-Definition in {definition_path}")
     if not isinstance(trail["enabled"], bool):
         raise AssetLoadError(f"Ungültiger visual.trail.enabled in {definition_path}: Boolean erwartet")
@@ -287,6 +296,14 @@ def load_weapon_effect_definition(
     ):
         raise AssetLoadError(f"Ungültige visual.trail.width_pixels in {definition_path}: erwartet 0 bis 16 Pixel")
     _validate_color(trail["color"], f"{definition_path}: visual.trail.color")
+    if "fade_power" in trail and (
+        not _is_finite_number(trail["fade_power"])
+        or not 0.2 <= trail["fade_power"] <= 4.0
+    ):
+        raise AssetLoadError(f"Ungültiges visual.trail.fade_power in {definition_path}")
+    if "segments" in trail and (type(trail["segments"]) is not int or not 2 <= trail["segments"] <= 24):
+        raise AssetLoadError(f"Ungültiges visual.trail.segments in {definition_path}")
+    _validate_weapon_visual_profiles(visual, definition_path)
 
     return WeaponEffectDefinition(
         id=effect_id,
@@ -295,6 +312,72 @@ def load_weapon_effect_definition(
         definition_path=definition_path,
         visual=_freeze(visual),
     )
+
+
+def _validate_weapon_visual_profiles(visual: dict[str, Any], definition_path: Path) -> None:
+    layers = visual.get("layers")
+    if layers is not None:
+        if not isinstance(layers, dict) or set(layers) != {"core", "shell"}:
+            raise AssetLoadError(f"Ungültige visual.layers-Definition in {definition_path}")
+        for layer_name, layer in layers.items():
+            context = f"{definition_path}: visual.layers.{layer_name}"
+            if not isinstance(layer, dict) or set(layer) != {"color", "size_scale", "opacity"}:
+                raise AssetLoadError(f"Ungültige Sprite-Layerdefinition in {context}")
+            _validate_color(layer["color"], f"{context}.color")
+            for field, minimum, maximum in (("size_scale", 0.05, 5.0), ("opacity", 0.0, 1.0)):
+                if not _is_finite_number(layer[field]) or not minimum <= layer[field] <= maximum:
+                    raise AssetLoadError(f"Ungültiger Wert in {context}.{field}")
+
+    muzzle = visual.get("muzzle_flash")
+    if muzzle is not None:
+        if not isinstance(muzzle, dict) or set(muzzle) != {
+            "enabled", "core_color", "shell_color", "size_scale", "core_scale", "shell_scale",
+            "lifetime_seconds", "fade_power"
+        }:
+            raise AssetLoadError(f"Ungültige visual.muzzle_flash-Definition in {definition_path}")
+        if not isinstance(muzzle["enabled"], bool):
+            raise AssetLoadError(f"Ungültiger visual.muzzle_flash.enabled in {definition_path}")
+        _validate_color(muzzle["core_color"], f"{definition_path}: visual.muzzle_flash.core_color")
+        _validate_color(muzzle["shell_color"], f"{definition_path}: visual.muzzle_flash.shell_color")
+        for field, minimum, maximum in (
+            ("size_scale", 0.1, 5.0),
+            ("core_scale", 0.05, 2.0),
+            ("shell_scale", 0.1, 5.0),
+            ("lifetime_seconds", 0.01, 0.5),
+            ("fade_power", 0.2, 4.0),
+        ):
+            if not _is_finite_number(muzzle[field]) or not minimum <= muzzle[field] <= maximum:
+                raise AssetLoadError(f"Ungültiger visual.muzzle_flash.{field} in {definition_path}")
+
+    impacts = visual.get("impacts")
+    if impacts is not None:
+        if (
+            not isinstance(impacts, dict)
+            or not {"hull", "shield"} <= set(impacts)
+            or set(impacts) - {"hull", "shield", "destruction"}
+        ):
+            raise AssetLoadError(f"Ungültige visual.impacts-Definition in {definition_path}")
+        for impact_name, impact in impacts.items():
+            context = f"{definition_path}: visual.impacts.{impact_name}"
+            if not isinstance(impact, dict) or set(impact) != {
+                "shape", "core_color", "shell_color", "size_scale", "core_scale", "shell_scale",
+                "lifetime_seconds", "fade_power", "growth_scale"
+            }:
+                raise AssetLoadError(f"Ungültiges Trefferprofil in {context}")
+            if not isinstance(impact["shape"], str) or impact["shape"] not in {"orb", "diamond", "ring"}:
+                raise AssetLoadError(f"Ungültiges visual.impacts.{impact_name}.shape in {definition_path}")
+            _validate_color(impact["core_color"], f"{context}.core_color")
+            _validate_color(impact["shell_color"], f"{context}.shell_color")
+            for field, minimum, maximum in (
+                ("size_scale", 0.1, 8.0),
+                ("core_scale", 0.05, 2.0),
+                ("shell_scale", 0.1, 5.0),
+                ("lifetime_seconds", 0.02, 2.0),
+                ("fade_power", 0.2, 4.0),
+                ("growth_scale", 0.5, 4.0),
+            ):
+                if not _is_finite_number(impact[field]) or not minimum <= impact[field] <= maximum:
+                    raise AssetLoadError(f"Ungültiger Wert in {context}.{field}")
 
 
 def load_engine_effect_definition(
@@ -322,12 +405,11 @@ def load_engine_effect_definition(
 
     visual = data["visual"]
     visual_fields = {
-        "color", "emitter_offset", "idle_intensity", "maximum_intensity",
-        "glow_intensity", "particles",
+        "emitter_offset", "idle_intensity", "maximum_intensity",
+        "glow_intensity", "particles", "layers",
     }
     if not isinstance(visual, dict) or set(visual) != visual_fields:
         raise AssetLoadError(f"Ungültige visual-Definition in {definition_path}")
-    _validate_color(visual["color"], f"{definition_path}: visual.color")
     _validate_vector3(visual["emitter_offset"], f"{definition_path}: visual.emitter_offset")
     for field, minimum, maximum in (
         ("idle_intensity", 0.0, 1.0),
@@ -349,7 +431,7 @@ def load_engine_effect_definition(
     if not isinstance(particles, dict) or set(particles) != particle_fields:
         raise AssetLoadError(f"Ungültige visual.particles-Definition in {definition_path}")
     for field, minimum, maximum in (
-        ("birth_rate_idle", 0.1, 200.0),
+        ("birth_rate_idle", 0.0, 200.0),
         ("birth_rate_maximum", 0.1, 500.0),
         ("size_meters", 0.01, 2.0),
         ("lifetime_seconds", 0.05, 5.0),
@@ -361,8 +443,27 @@ def load_engine_effect_definition(
         value = particles[field]
         if not _is_finite_number(value) or not minimum <= value <= maximum:
             raise AssetLoadError(f"Ungültiger visual.particles.{field} in {definition_path}")
-    if particles["birth_rate_maximum"] < particles["birth_rate_idle"]:
+    if particles["birth_rate_maximum"] <= 0.0 or particles["birth_rate_maximum"] < particles["birth_rate_idle"]:
         raise AssetLoadError(f"visual.particles.birth_rate_maximum ist kleiner als birth_rate_idle in {definition_path}")
+
+    layers = visual["layers"]
+    if not isinstance(layers, dict) or set(layers) != {"core", "shell"}:
+        raise AssetLoadError(f"Ungültige visual.layers-Definition in {definition_path}")
+    for layer_name, layer in layers.items():
+        context = f"{definition_path}: visual.layers.{layer_name}"
+        if not isinstance(layer, dict) or set(layer) != {
+            "color", "size_scale", "opacity", "birth_rate_scale", "velocity_scale"
+        }:
+            raise AssetLoadError(f"Ungültige Engine-Partikelschicht in {context}")
+        _validate_color(layer["color"], f"{context}.color")
+        for field, minimum, maximum in (
+            ("size_scale", 0.1, 4.0),
+            ("opacity", 0.0, 1.0),
+            ("birth_rate_scale", 0.1, 2.0),
+            ("velocity_scale", 0.1, 2.0),
+        ):
+            if not _is_finite_number(layer[field]) or not minimum <= layer[field] <= maximum:
+                raise AssetLoadError(f"Ungültiger Wert in {context}.{field}")
 
     return EngineEffectDefinition(
         id=effect_id,
