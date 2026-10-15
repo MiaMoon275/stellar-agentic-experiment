@@ -1,22 +1,22 @@
 # Ship and Module System
 
 ## Game asset definitions
-Versionierte Spielasset-Definitionen liegen getrennt von Modellen und technischen Modelldaten:
+Versioned game asset definitions are stored separately from models and technical model metadata:
 
-| Asset-ID | Definition | Vorhandene Ressourcen |
+| Asset ID | Definition | Existing resources |
 |---|---|---|
-| `interceptor_mk1` | `assets/ships/interceptor_mk1/ship.json` | Hull-OBJ/PNG und `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` |
-| `blaster_mk1` | `assets/ships/modules/blaster_mk1/module.json` | OBJ/PNG und `Blaster-Mk1.module.json` |
-| `sentinel_mk1` | `assets/ships/modules/sentinel_mk1/module.json` | OBJ/PNG und `Sentinel-Mk1.module.json` |
-| `booster_mk1` | `assets/ships/modules/booster_mk1/module.json` | OBJ/PNG und `Booster-Mk1.module.json` |
+| `interceptor_mk1` | `assets/ships/interceptor_mk1/ship.json` | Hull OBJ/PNG and `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` |
+| `blaster_mk1` | `assets/ships/modules/blaster_mk1/module.json` | OBJ/PNG and `Blaster-Mk1.module.json` |
+| `sentinel_mk1` | `assets/ships/modules/sentinel_mk1/module.json` | OBJ/PNG and `Sentinel-Mk1.module.json` |
+| `booster_mk1` | `assets/ships/modules/booster_mk1/module.json` | OBJ/PNG and `Booster-Mk1.module.json` |
 
-Das Schema v1 verlangt `id`, `name`, `asset_type`, Integer `schema_version`, `model`, nichtleere `textures`- und `materials`-Objekte sowie `configs`. Schiffe ergänzen `anchors` und `modules` (Zuordnungen aus `anchor_id`/`module_id`); Module ergänzen `module_type` und `mount_metadata`. Modell-, Textur-, Material-, Anker- und Metadatenpfade sind projekt-relativ. `materials.mtl` referenziert die vorhandene MTL-Datei explizit; die OBJ-, MTL-, PNG- sowie `.anchors.json`- und `.module.json`-Dateien wurden nicht verschoben. Die technischen `.module.json`-Dateien behalten ihr vorhandenes `modelweaver.module.v1`-Format und bleiben vom Viewer verwendbar.
+Schema v1 requires `id`, `name`, `asset_type`, integer `schema_version`, `model`, nonempty `textures` and `materials` objects, and `configs`. Ships add `anchors` and `modules` (assignments of `anchor_id` to `module_id`); modules add `module_type` and `mount_metadata`. Model, texture, material, anchor and metadata paths are project-relative. `materials.mtl` explicitly references the existing MTL file; OBJ, MTL, PNG, `.anchors.json` and `.module.json` files remain in their existing locations. Technical `.module.json` files retain their existing `modelweaver.module.v1` format and remain usable by the viewer.
 
-`game/asset_loader.py` lädt nach stabiler ID, prüft JSON, Pflicht- und unbekannte Felder, Typ und Schema-Version sowie alle referenzierten Dateien. Absolute Pfade, Traversal außerhalb des Projekts und fehlende Ressourcen werden verständlich abgewiesen. Geladene Definitionen und Konfigurationen sind unveränderlich. `game/ship_assembly.py` validiert anschließend Flugwerte, Anker, Modulkompatibilität und Mount-Geometrie. `game/runtime.py` konsumiert die aufgelösten Model- und Texturpfade; veränderlicher Zustand bleibt in den Runtime-Instanzen.
+`game/asset_loader.py` loads definitions by stable ID and validates JSON, required/unknown fields, type, schema version and referenced files. Absolute paths, traversal outside the project and missing resources are rejected with actionable errors. Loaded definitions and configs are immutable. `game/ship_assembly.py` then validates flight values, anchors, module compatibility and mount geometry. `game/runtime.py` consumes resolved model, texture and weapon-effect data; mutable state remains in runtime instances.
 
-Die tatsächlich verwendeten Beispiele sind [Interceptor-Schiff](../assets/ships/interceptor_mk1/ship.json), [Blaster](../assets/ships/modules/blaster_mk1/module.json), [Sentinel](../assets/ships/modules/sentinel_mk1/module.json) und [Booster](../assets/ships/modules/booster_mk1/module.json). Waffen-`configs` enthalten `effect.type`, `fire_rate` (positive Schüsse/s), `damage` (positiv), `damage_type` (Text), `projectile_speed`, `range` und `projectile_lifetime` (jeweils positiv), `firing_cone_angle` (0 bis 180 Grad), optional `energy_cost` (nichtnegativ) und optional `muzzle_offset` (endlicher 3D-Vektor). Effektdefinitionen enthalten nur Daten, keinen ausführbaren Code. `fire_rate` und `firing_cone_angle` sind unabhängige Größen. Die vorhandenen Mündungsversätze sind im jeweiligen lokalen Modellkoordinatensystem definiert und anhand der Modellaustritte ausgerichtet.
+The active definitions are [Interceptor ship](../assets/ships/interceptor_mk1/ship.json), [Blaster](../assets/ships/modules/blaster_mk1/module.json), [Sentinel](../assets/ships/modules/sentinel_mk1/module.json) and [Booster](../assets/ships/modules/booster_mk1/module.json). Weapon-module `configs` contain `effect_id`, `fire_rate` (positive shots/s), `damage` (positive), `damage_type` (text), `projectile_speed`, `range` and `projectile_lifetime` (all positive), `firing_cone_angle` (0 to 180 degrees), optional nonnegative `energy_cost` and optional finite 3D-vector `muzzle_offset`. `effect_id` references a standalone `weapon_effect` definition; effect definitions contain data only, no executable code. `fire_rate` and `firing_cone_angle` are independent values. Existing muzzle offsets use each module's local model coordinates and align with the measured model exits.
 
-Die Blaster- und Sentinel-Werte in den JSON-Definitionen sind explizite, vorläufige Prototyp-Tunings aus dem konzeptionellen Schema-Beispiel, keine verifizierte Balance. `firing_cone_angle` bezeichnet den maximalen Winkel zwischen Waffenachse und Schussrichtung (Halbwinkel). `muzzle_offset` ist im lokalen Modellkoordinatensystem angegeben. Die vorhandenen Offsets liegen 4 cm vor den vermessenen `+Y`-Modellspitzen; sie sind keine zusätzlichen globalen Slotkoordinaten. `energy_projectile` ist der derzeit akzeptierte Effekt-Typ. Engine-Configs bleiben leer, solange keine belastbaren moduleigenen Werte vorliegen.
+Blaster and Sentinel gameplay values are explicit provisional prototype tunings, not verified balance. `firing_cone_angle` is the maximum half-angle between weapon axis and shot direction. `muzzle_offset` is expressed in local model coordinates; existing offsets are 4 cm ahead of the measured `+Y` model tips, not additional global slot coordinates. The current weapon effect type is `energy_projectile`. Engine modules reference a standalone engine effect through `configs.effect_id`; throttle response follows target thrust, not actual velocity.
 
 ## Existing assets
 The repository contains one ship and three module types. Read measurements and orientations from the JSON files; do not duplicate slot data in another configuration.
@@ -25,7 +25,10 @@ The repository contains one ship and three module types. Read measurements and o
 |---|---|
 | `models/ships/Interceptor-Mk1/Interceptor-Mk1.obj` | OBJ hull with matching MTL and PNG files |
 | `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` | `modelweaver.anchors.v1`, meters, forward `+Y`, five anchors |
-| `assets/ships/interceptor_mk1/ship.json` | Projekt-relative Hull-, Textur- und Ankerreferenzen, Loadout und Flugtuning (Asset-Schema v1) |
+| `assets/ships/interceptor_mk1/ship.json` | Project-relative hull, texture and anchor references, loadout and flight tuning (asset schema v1) |
+| `assets/weapon_effects/blaster_pulse/effect.json` | `weapon_effect` visual referenced by `blaster_mk1` |
+| `assets/weapon_effects/sentinel_burst/effect.json` | `weapon_effect` visual referenced by `sentinel_mk1` |
+| `assets/engine_effects/booster_exhaust/effect.json` | `engine_effect` visual referenced by `booster_mk1` |
 | `models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj` and `.module.json` | `weapon_forward`, class S, `modelweaver.module.v1` |
 | `models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.obj` and `.module.json` | `weapon_turret`, class S |
 | `models/ships/modules/Booster-Mk1/Booster-Mk1.obj` and `.module.json` | `engine`, class M |

@@ -12,10 +12,11 @@
   },
   "module_type": "weapon_turret",
   "mount_metadata": "models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.module.json",
+  "sounds": {
+    "fire": "sounds/laserSmall_001.ogg"
+  },
   "configs": {
-    "effect": {
-      "type": "energy_projectile"
-    },
+    "effect_id": "sentinel_burst",
     "fire_rate": 3.0,
     "damage": 12.0,
     "damage_type": "energy",

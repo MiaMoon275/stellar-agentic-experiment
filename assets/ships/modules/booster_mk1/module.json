@@ -12,5 +12,10 @@
   },
   "module_type": "engine",
   "mount_metadata": "models/ships/modules/Booster-Mk1/Booster-Mk1.module.json",
-  "configs": {}
+  "sounds": {
+    "engine_loop": "sounds/thrusterFire_000.ogg"
+  },
+  "configs": {
+    "effect_id": "booster_exhaust"
+  }
 }

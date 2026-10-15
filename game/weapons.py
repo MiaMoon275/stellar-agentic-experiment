@@ -13,8 +13,22 @@ from game.geometry import ray_sphere_distance
 
 
 @dataclass(frozen=True)
+class ProjectileVisualConfig:
+    shape: str
+    color: tuple[float, float, float, float]
+    size: float
+    glow_intensity: float
+    trail_enabled: bool
+    trail_duration_seconds: float
+    trail_width_pixels: float
+    trail_color: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
 class WeaponConfig:
+    effect_id: str
     effect_type: str
+    visual: ProjectileVisualConfig
     fire_rate: float
     damage: float
     damage_type: str
@@ -27,9 +41,22 @@ class WeaponConfig:
     @classmethod
     def from_asset_config(cls, config: Mapping[str, Any]) -> WeaponConfig:
         effect = config["effect"]
+        visual = effect["visual"]
+        trail = visual["trail"]
         offset = config.get("muzzle_offset", (0.0, 0.0, 0.0))
         return cls(
+            effect_id=effect["id"],
             effect_type=effect["type"],
+            visual=ProjectileVisualConfig(
+                shape=visual["shape"],
+                color=tuple(float(value) for value in visual["color"]),
+                size=float(visual["size"]),
+                glow_intensity=float(visual["glow_intensity"]),
+                trail_enabled=trail["enabled"],
+                trail_duration_seconds=float(trail["duration_seconds"]),
+                trail_width_pixels=float(trail["width_pixels"]),
+                trail_color=tuple(float(value) for value in trail["color"]),
+            ),
             fire_rate=float(config["fire_rate"]),
             damage=float(config["damage"]),
             damage_type=config["damage_type"],
@@ -59,11 +86,23 @@ class Projectile:
     speed: float
     damage: float
     damage_type: str
+    effect_id: str
     effect_type: str
+    visual: ProjectileVisualConfig
     maximum_range: float
     remaining_lifetime: float
     owner_id: str | None = None
+    mount_id: str | None = None
     travelled: float = 0.0
+
+    @property
+    def trail_progress(self) -> float:
+        """Fraction of the configured trail lifetime elapsed since firing."""
+        duration = self.visual.trail_duration_seconds
+        if not self.visual.trail_enabled or duration <= 0.0 or self.speed <= 0.0:
+            return 0.0
+        elapsed = self.travelled / self.speed
+        return max(0.0, min(1.0, elapsed / duration))
 
 
 @dataclass(frozen=True)
@@ -72,6 +111,7 @@ class ProjectileHit:
     target_id: str
     damage: float
     damage_type: str
+    effect_id: str
     effect_type: str
 
 
@@ -128,10 +168,13 @@ class WeaponSystem:
                 speed=mount.config.projectile_speed,
                 damage=mount.config.damage,
                 damage_type=mount.config.damage_type,
+                effect_id=mount.config.effect_id,
                 effect_type=mount.config.effect_type,
+                visual=mount.config.visual,
                 maximum_range=mount.config.range,
                 remaining_lifetime=mount.config.projectile_lifetime,
                 owner_id=mount.owner_id,
+                mount_id=mount.id,
             )
             self._next_projectile_id += 1
             self._cooldowns[mount.id] = 1.0 / mount.config.fire_rate
@@ -184,6 +227,7 @@ class WeaponSystem:
                         target_id=nearest_target.id,
                         damage=projectile.damage,
                         damage_type=projectile.damage_type,
+                        effect_id=projectile.effect_id,
                         effect_type=projectile.effect_type,
                     )
                 )

@@ -3,7 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from game.asset_loader import AssetLoadError, load_asset_definition
+from game.asset_loader import (
+    AssetLoadError,
+    load_asset_definition,
+    load_weapon_effect_definition,
+)
 
 
 class AssetLoaderTests(unittest.TestCase):
@@ -16,11 +20,38 @@ class AssetLoaderTests(unittest.TestCase):
             "textures/test.png": "",
             "materials/test.mtl": "",
             "models/test.module.json": "{}",
+            "sounds/test.ogg": "test sound",
         }
         for resource, contents in resources.items():
             resource_path = root / resource
             resource_path.parent.mkdir(parents=True, exist_ok=True)
             resource_path.write_text(contents, encoding="utf-8")
+        effect_path = root / "assets/weapon_effects/test_effect/effect.json"
+        effect_path.parent.mkdir(parents=True)
+        effect_path.write_text(
+            json.dumps(
+                {
+                    "id": "test_effect",
+                    "name": "Test Effect",
+                    "asset_type": "weapon_effect",
+                    "schema_version": 1,
+                    "effect_type": "energy_projectile",
+                    "visual": {
+                        "shape": "orb",
+                        "color": [0.2, 0.8, 1.0, 1.0],
+                        "size": 0.4,
+                        "glow_intensity": 1.5,
+                        "trail": {
+                            "enabled": True,
+                            "duration_seconds": 0.02,
+                            "width_pixels": 2.0,
+                            "color": [0.2, 0.8, 1.0, 1.0],
+                        },
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         definition_path.write_text(
             json.dumps(
                 {
@@ -33,6 +64,7 @@ class AssetLoaderTests(unittest.TestCase):
                     "materials": {"mtl": "materials/test.mtl"},
                     "module_type": "weapon_forward",
                     "mount_metadata": "models/test.module.json",
+                    "sounds": {"fire": "sounds/test.ogg"},
                     "configs": configs,
                 }
             ),
@@ -52,8 +84,40 @@ class AssetLoaderTests(unittest.TestCase):
         self.assertEqual(blaster.model_path.name, "Blaster-Mk1.obj")
         self.assertEqual(blaster.textures["diffuse"].name, "Blaster-Mk1.png")
         self.assertEqual(blaster.materials["mtl"].name, "Blaster-Mk1.mtl")
+        self.assertEqual(blaster.configs["effect_id"], "blaster_pulse")
+        self.assertEqual(blaster.sounds["fire"].name, "laserSmall_000.ogg")
+        booster = load_asset_definition(project_root, "booster_mk1", "module")
+        self.assertEqual(booster.sounds["engine_loop"].name, "thrusterFire_000.ogg")
         with self.assertRaises(TypeError):
             ship.configs["flight"] = {}
+
+    def test_weapon_effect_assets_have_distinct_valid_visual_definitions(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+        blaster = load_weapon_effect_definition(project_root, "blaster_pulse")
+        sentinel = load_weapon_effect_definition(project_root, "sentinel_burst")
+
+        self.assertEqual(blaster.effect_type, "energy_projectile")
+        self.assertEqual(blaster.visual["shape"], "orb")
+        self.assertEqual(sentinel.visual["shape"], "diamond")
+        self.assertNotEqual(blaster.visual["color"], sentinel.visual["color"])
+
+    def test_missing_weapon_effect_reference_is_rejected(self) -> None:
+        valid_configs = {
+            "effect_id": "missing_effect",
+            "fire_rate": 3.0,
+            "damage": 12.0,
+            "damage_type": "energy",
+            "projectile_speed": 220.0,
+            "range": 900.0,
+            "projectile_lifetime": 4.5,
+            "firing_cone_angle": 30.0,
+        }
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            self._write_weapon_asset(root, valid_configs)
+
+            with self.assertRaisesRegex(AssetLoadError, "Schusseffekt 'missing_effect' nicht gefunden"):
+                load_asset_definition(root, "test_weapon", "module")
 
     def test_weapon_fire_rate_and_firing_cone_are_separate_config_values(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
@@ -66,7 +130,7 @@ class AssetLoaderTests(unittest.TestCase):
 
     def test_invalid_weapon_values_are_rejected(self) -> None:
         valid_configs = {
-            "effect": {"type": "energy_projectile"},
+            "effect_id": "test_effect",
             "fire_rate": 3.0,
             "damage": 12.0,
             "damage_type": "energy",

@@ -12,10 +12,11 @@
   },
   "module_type": "weapon_forward",
   "mount_metadata": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.module.json",
+  "sounds": {
+    "fire": "sounds/laserSmall_000.ogg"
+  },
   "configs": {
-    "effect": {
-      "type": "energy_projectile"
-    },
+    "effect_id": "blaster_pulse",
     "fire_rate": 3.0,
     "damage": 12.0,
     "damage_type": "energy",

@@ -1,0 +1,19 @@
+{
+  "id": "blaster_pulse",
+  "name": "Blaster Pulse",
+  "asset_type": "weapon_effect",
+  "schema_version": 1,
+  "effect_type": "energy_projectile",
+  "visual": {
+    "shape": "orb",
+    "color": [0.2, 0.78, 1.0, 1.0],
+    "size": 0.44,
+    "glow_intensity": 1.8,
+    "trail": {
+      "enabled": true,
+      "duration_seconds": 0.018,
+      "width_pixels": 3.0,
+      "color": [0.15, 0.62, 1.0, 0.9]
+    }
+  }
+}

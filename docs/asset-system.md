@@ -1,7 +1,7 @@
-# Static World and Faction Asset System
+# Asset Systems
 
 ## Scope and status
-This document defines the intended data model for static world and faction content. It is a requirement, not evidence that these asset types or their runtime systems are implemented. The current asset loader supports the existing versioned ship and module definitions only. Add support for new asset types deliberately, without changing the meaning of existing schemas.
+This document defines requirements for static world/faction assets plus weapon and engine effect assets. Faction, map, field, stargate, station and highway types remain future requirements; the current loader supports versioned ship/module definitions and both effect asset types. Add asset types deliberately, without changing the meaning of existing schemas.
 
 Static content is stored in individual JSON asset files and referenced by stable, unique IDs. Names and descriptions may change; IDs should remain stable so references do not break. Keep shared definitions immutable at runtime. Mutable reputation, discovery, damage and other play-session state belongs to runtime state, not shared asset files.
 
@@ -162,7 +162,55 @@ The spline type, endpoint handling, behavior for too few or duplicate connectors
 }
 ```
 
+## Weapon shot effects
+A weapon shot effect is a standalone `weapon_effect` asset stored at `assets/weapon_effects/<effect_id>/effect.json`. Weapon module definitions reference it by stable ID in `configs.effect_id`; they do not embed effect presentation data. Damage, projectile speed, range, lifetime and fire rate remain module gameplay values, separate from the effect's visual description.
+
+Schema v1 requires `id`, `name`, `asset_type` (`weapon_effect`), `schema_version`, `effect_type` and `visual`. The currently supported `effect_type` is `energy_projectile`. `visual` requires:
+
+- `shape`: `orb` or `diamond`.
+- `color`: four RGBA components in the range 0 to 1.
+- `size`: projectile diameter in meters, from 0.01 to 5.
+- `glow_intensity`: color multiplier from 0 to 8. It controls the radial sprite brightness; it is not a post-processing bloom setting.
+- `trail`: required object with `enabled`, `duration_seconds`, `width_pixels` and `color`. Duration is from 0 to 2 seconds; width is from 0 to 16 pixels. When enabled, both duration and width must be greater than zero. Trail length is derived from projectile speed multiplied by duration.
+
+The runtime currently renders `orb` as a radial billboard and `diamond` as a diamond-shaped billboard. These enums are the implemented shape choices; the schema can be extended with additional procedural shapes or resource references as rendering support is added.
+
+```json
+{
+  "id": "blaster_pulse",
+  "name": "Blaster Pulse",
+  "asset_type": "weapon_effect",
+  "schema_version": 1,
+  "effect_type": "energy_projectile",
+  "visual": {
+    "shape": "orb",
+    "color": [0.2, 0.78, 1.0, 1.0],
+    "size": 0.44,
+    "glow_intensity": 1.8,
+    "trail": {
+      "enabled": true,
+      "duration_seconds": 0.018,
+      "width_pixels": 3.0,
+      "color": [0.15, 0.62, 1.0, 0.9]
+    }
+  }
+}
+```
+
+Each weapon module has its own effect asset: `blaster_mk1` references `blaster_pulse`, and `sentinel_mk1` references `sentinel_burst`. The booster is an engine module and has no shot effect.
+
+Module definitions also require a `sounds` object: weapon modules use `fire`, while engine modules use `engine_loop`. Values are project-relative resource paths, currently pointing to OGG files under the root `sounds/` directory. The runtime selects Panda3D's `p3openal_audio` backend before `ShowBase` initialization; all module audio is loaded through `loader.loadSfx` and played through that backend. Fire sounds play only for projectiles successfully spawned by a weapon; engine loops start with the mounted module and their volume follows target throttle. Sounds and particle effects are stopped or cleaned up when the scene is rebuilt or the runtime closes.
+
+## Engine effects
+An engine effect is a standalone `engine_effect` asset stored at `assets/engine_effects/<effect_id>/effect.json`. An engine module references it in `configs.effect_id`. The configured emitter offset is in the module's local coordinates and places the effect at the exhaust nozzle.
+
+Schema v1 requires `id`, `name`, `asset_type` (`engine_effect`), `schema_version` and `visual`. The visual object defines RGBA `color`, 3D `emitter_offset`, `idle_intensity`, `maximum_intensity`, `glow_intensity` and a `particles` object. `particles` requires `birth_rate_idle` and `birth_rate_maximum` (particles/second), `size_meters`, `lifetime_seconds`, `lifetime_spread_seconds`, `velocity_mps`, `velocity_spread_mps` and `emitter_radius_meters`. Size, radius and emitter offset are in meters; velocity is meters/second; intensity is normalized from 0 to 1; glow intensity is a brightness multiplier from 0 to 8. Maximum intensity and birth rate must be at least their idle values.
+
+The effect is a continuous Panda3D SpriteParticleRenderer stream emitted from a small sphere at the nozzle, travelling along local negative Y. Emission rate, particle speed and intensity follow the ship's commanded `speed_input_percent`, not actual velocity. An emergency stop therefore returns the visual to its low idle output immediately while the ship decelerates. Particle properties and numeric ranges are validated by the loader.
+
+The current `booster_mk1` module references `booster_exhaust`. The same engine asset is used for both installed Booster-Mk1 instances; changing the asset reference allows a different engine module to use another effect.
+
 ## Validation and implementation boundary
 Load and validate each definition by stable ID, schema version, asset type, required fields, finite numeric values, ranges and typed references. Resolve all references before using the content; report the source asset and invalid reference on failure. Keep per-session discovery, reputation, alignment, docking permission and other mutable state outside static asset definitions.
 
-The repository currently has no faction, map, field, stargate, station or highway assets. The existing deterministic test-world station and gate placeholders are runtime scene objects, not definitions in this asset system. Adding these schemas must not imply that the corresponding loader, map transition, NPC, diplomacy, docking or highway gameplay is implemented.
+The repository currently has no faction, map, field, stargate, station or highway assets. The existing deterministic test-world station and gate placeholders are runtime scene objects, not definitions in this asset system. Weapon and engine effect definitions are loaded and applied to projectile/exhaust visuals; their glow values do not imply bloom post-processing or arbitrary executable/custom shader behavior.

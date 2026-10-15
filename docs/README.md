@@ -3,7 +3,7 @@
 ## Purpose and scope
 This documentation is the authoritative technical foundation for a playable 3D arcade space-flight prototype built with Panda3D. It defines intended behavior and records which systems are implemented; proposed behavior is not evidence that code exists.
 
-As of 2026-10-14, the repository contains a Panda3D runtime entry point, versioned JSON game-asset definitions for `Interceptor-Mk1` and its three module types, a central asset-ID loader, a five-module assembly, a deterministic test world, arcade flight controls and a follow camera, plus independent P6 target selection, cursor-aimed weapons, projectiles and prototype shield/hull damage. Panda3D 1.10.16 is pinned in `requirements.txt`. HUD, object-list and window-management systems are not implemented.
+As of 2026-10-15, the repository contains a Panda3D runtime entry point, versioned JSON assets for `Interceptor-Mk1`, its three module types, two weapon shot effects and a particle-based Booster exhaust effect, a central asset-ID loader, a five-module assembly, a deterministic test world, arcade flight controls and a follow camera, plus independent P6 target selection, cursor-aimed weapons, projectiles and prototype shield/hull damage. Weapon and engine visuals are data-driven; module audio uses OpenAL exclusively. Panda3D 1.10.16 is pinned in `requirements.txt`. HUD, object-list and window-management systems are not implemented.
 
 ## Authority and precedence
 1. [Quality and Acceptance](quality-and-acceptance.md) defines measurable completion criteria.
@@ -17,7 +17,7 @@ If documents conflict, record and resolve the discrepancy in `decisions-and-open
 ## Documents
 - [Vision and Scope](vision-and-scope.md)
 - [Architecture](architecture.md)
-- [Static World and Faction Asset System](asset-system.md)
+- [Asset Systems](asset-system.md)
 - [Flight Controls and Camera](flight-controls-and-camera.md)
 - [Ship and Module System](ship-and-module-system.md)
 - [Targeting and Interaction](targeting-and-interaction.md)

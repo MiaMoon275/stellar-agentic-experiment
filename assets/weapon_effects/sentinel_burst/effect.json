@@ -1,0 +1,19 @@
+{
+  "id": "sentinel_burst",
+  "name": "Sentinel Burst",
+  "asset_type": "weapon_effect",
+  "schema_version": 1,
+  "effect_type": "energy_projectile",
+  "visual": {
+    "shape": "diamond",
+    "color": [1.0, 0.36, 0.12, 1.0],
+    "size": 0.62,
+    "glow_intensity": 2.5,
+    "trail": {
+      "enabled": true,
+      "duration_seconds": 0.012,
+      "width_pixels": 4.0,
+      "color": [1.0, 0.22, 0.06, 0.95]
+    }
+  }
+}

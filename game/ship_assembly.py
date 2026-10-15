@@ -9,7 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from game.asset_loader import load_asset_definition
+from game.asset_loader import load_asset_definition, load_weapon_effect_definition
+from game.asset_loader import (
+    load_asset_definition,
+    load_engine_effect_definition,
+    load_weapon_effect_definition,
+)
 
 
 Vector3 = tuple[float, float, float]
@@ -52,6 +57,8 @@ class MountedModule:
     module_up: Vector3
     module_type: str
     weapon_config: Mapping[str, Any] | None
+    engine_effect: Mapping[str, Any] | None
+    sounds: Mapping[str, Path]
 
 
 @dataclass(frozen=True)
@@ -141,6 +148,21 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
             )
         _validate_compatibility(anchor, module, anchor_id, metadata_path)
 
+        weapon_config: Mapping[str, Any] | None = None
+        engine_effect: Mapping[str, Any] | None = None
+        if module_asset.module_type in {"weapon_forward", "weapon_launcher", "weapon_turret"}:
+            effect = load_weapon_effect_definition(root, module_asset.configs["effect_id"])
+            resolved_config = dict(module_asset.configs)
+            resolved_config["effect"] = {
+                "id": effect.id,
+                "type": effect.effect_type,
+                "visual": effect.visual,
+            }
+            weapon_config = resolved_config
+        elif module_asset.module_type == "engine":
+            effect = load_engine_effect_definition(root, module_asset.configs["effect_id"])
+            engine_effect = effect.visual
+
         mounted.append(
             MountedModule(
                 anchor_id=anchor_id,
@@ -156,11 +178,9 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
                 module_forward=module["forward"],
                 module_up=module["up"],
                 module_type=module_asset.module_type or "",
-                weapon_config=(
-                    module_asset.configs
-                    if module_asset.module_type in {"weapon_forward", "weapon_launcher", "weapon_turret"}
-                    else None
-                ),
+                weapon_config=weapon_config,
+                engine_effect=engine_effect,
+                sounds=module_asset.sounds,
             )
         )
 

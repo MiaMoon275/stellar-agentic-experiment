@@ -3,14 +3,27 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from direct.particles.ParticleEffect import ParticleEffect
+from direct.particles.Particles import Particles
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
     AmbientLight,
+    AudioSound,
     CardMaker,
     ClockObject,
     DirectionalLight,
+    Filename,
+    Geom,
+    GeomNode,
+    GeomTriangles,
+    GeomVertexData,
+    GeomVertexFormat,
+    GeomVertexWriter,
     LineSegs,
     NodePath,
     PNMImage,
@@ -23,6 +36,7 @@ from panda3d.core import (
     WindowProperties,
     loadPrcFileData,
 )
+from panda3d.physics import BaseParticleEmitter, SphereVolumeEmitter
 
 from game.flight import (
     FlightConfig,
@@ -40,6 +54,7 @@ from game.flight import (
 from game.debug_overlay import FlightDebugOverlay
 from game.follow_camera import FollowCamera
 from game.damage import DamageSystem
+from game.engine_effects import engine_effect_output
 from game.geometry import Triangle, TriangleMesh, ray_aabb_distance
 from game.interaction import camera_world_ray, select_from_ray
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
@@ -48,7 +63,13 @@ from game.test_world import SCALE_CUBES, TEST_OBJECTS, WORLD_BOUNDS, build_test_
 from game.target_system import TargetManager, TargetObject
 from game.user_config import load_user_config
 from game.video_config import load_video_config
-from game.weapons import ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
+from game.weapons import (
+    ProjectileTarget,
+    ProjectileVisualConfig,
+    WeaponConfig,
+    WeaponMount,
+    WeaponSystem,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +77,16 @@ PLAYER_SHIP_POSITION = Vec3(0, 0, 8)
 INITIAL_CAMERA_POSITION = Vec3(26, -44, 32)
 INITIAL_CAMERA_TARGET = Vec3(0, 14, 1)
 PROJECTILE_VISUAL_POOL_CAPACITY = 128
+
+
+@dataclass(frozen=True)
+class EngineEffectNodes:
+    anchor_id: str
+    config: Mapping[str, Any]
+    effect: ParticleEffect
+    particles: Particles
+    renderer: Any
+    emitter: Any
 
 
 class GameRuntime(ShowBase):
@@ -70,6 +101,7 @@ class GameRuntime(ShowBase):
             "spacegame-video-settings",
             f"sync-video {'#t' if self.video_config.vsync else '#f'}",
         )
+        loadPrcFileData("spacegame-audio", "audio-library-name p3openal_audio")
         self.ship_assembly = resolve_interceptor_assembly(self.project_root)
         self.scene_root: NodePath | None = None
         self.player_ship: NodePath | None = None
@@ -86,8 +118,13 @@ class GameRuntime(ShowBase):
         self.damage_system = DamageSystem()
         self.weapon_system = WeaponSystem()
         self.projectile_visuals: dict[int, NodePath] = {}
-        self._projectile_visual_pool: list[NodePath] = []
-        self._projectile_sprite_texture: Texture | None = None
+        self._projectile_trails: dict[int, NodePath] = {}
+        self._projectile_visual_pool: dict[str, list[NodePath]] = {}
+        self._projectile_visual_keys: dict[int, str] = {}
+        self._projectile_sprite_textures: dict[str, Texture] = {}
+        self.engine_effects: dict[str, EngineEffectNodes] = {}
+        self.module_sounds: dict[str, AudioSound] = {}
+        self._engine_particle_texture: Texture | None = None
         self.target_marker: NodePath | None = None
         self.self_ship_triangles: tuple[Triangle, ...] = ()
         self.self_ship_bounds: tuple[Vec3, Vec3] | None = None
@@ -127,6 +164,7 @@ class GameRuntime(ShowBase):
             super().__init__(windowType="none")
         else:
             super().__init__()
+        self.enableParticles()
         self.disableMouse()
         if not headless:
             self._create_joystick_indicator()
@@ -154,6 +192,7 @@ class GameRuntime(ShowBase):
 
     def rebuild_scene(self) -> None:
         """Replace all owned scene nodes with one fresh, deterministic scene."""
+        self._clear_runtime_effects()
         if self.scene_root is not None and not self.scene_root.isEmpty():
             self.scene_root.removeNode()
         self.module_nodes.clear()
@@ -176,7 +215,9 @@ class GameRuntime(ShowBase):
         self.damage_system = DamageSystem()
         self.weapon_system = WeaponSystem()
         self.projectile_visuals.clear()
+        self._projectile_trails.clear()
         self._projectile_visual_pool.clear()
+        self._projectile_visual_keys.clear()
         self.player_destroyed = False
         for object_spec in TEST_OBJECTS:
             object_node = self.test_world_root.find(f"**/placeholder-{object_spec.id}")
@@ -432,6 +473,7 @@ class GameRuntime(ShowBase):
         self._update_joystick_indicator()
         self.player_ship.setQuat(self.flight_state.orientation)
         self.player_ship.setPos(self.flight_state.position)
+        self._update_engine_effects()
         self.target_manager.update_position("player_ship_01", tuple(self.flight_state.position))
         if self.follow_camera is not None:
             self.follow_camera.update(self.flight_state, dt)
@@ -493,13 +535,18 @@ class GameRuntime(ShowBase):
             else None
         )
         aim_direction = ray[1] if ray is not None else Vec3(0, 0, 0)
-        self.weapon_system.request_fire(
+        spawned = self.weapon_system.request_fire(
             self._fire_held and ray is not None and self._window_focused,
             aim_direction,
             self._mounted_weapons(),
             dt,
             self._own_ship_path_blocked,
         )
+        for projectile in spawned:
+            if projectile.mount_id is not None:
+                sound = self.module_sounds.get(projectile.mount_id)
+                if sound is not None:
+                    sound.play()
         targets = tuple(
             ProjectileTarget(
                 target.id,
@@ -578,31 +625,65 @@ class GameRuntime(ShowBase):
         self.target_marker.setScale(target.collision_radius * 1.2)
         self.target_marker.show()
 
-    def _create_projectile_visual(self) -> NodePath:
+    def _create_projectile_visual(
+        self,
+        visual_config: ProjectileVisualConfig,
+        speed: float,
+    ) -> NodePath:
         if self.scene_root is None:
             raise RuntimeError("Szenenwurzel fehlt für Projektilvisualisierung")
-        if self._projectile_sprite_texture is None:
-            image = PNMImage(16, 16, 4)
-            for y in range(16):
-                for x in range(16):
-                    distance = math.sqrt((x - 7.5) ** 2 + (y - 7.5) ** 2) / 7.5
+        shape = visual_config.shape
+        texture = self._projectile_sprite_textures.get(shape)
+        if texture is None:
+            image = PNMImage(32, 32, 4)
+            for y in range(32):
+                for x in range(32):
+                    normalized_x = abs((x - 15.5) / 15.5)
+                    normalized_y = abs((y - 15.5) / 15.5)
+                    distance = (
+                        math.sqrt(normalized_x ** 2 + normalized_y ** 2)
+                        if shape == "orb"
+                        else normalized_x + normalized_y
+                    )
                     alpha = max(0.0, 1.0 - distance) ** 2
-                    image.setXel(x, y, 0.32, 0.86, 1.0)
+                    image.setXel(x, y, 1.0, 1.0, 1.0)
                     image.setAlpha(x, y, alpha)
-            self._projectile_sprite_texture = Texture("energy-projectile-glow")
-            self._projectile_sprite_texture.load(image)
+            texture = Texture(f"projectile-{shape}")
+            texture.load(image)
+            self._projectile_sprite_textures[shape] = texture
 
         visual = self.scene_root.attachNewNode("projectile-visual")
-        trail = LineSegs("energy-projectile-trail")
-        trail.setThickness(3.0)
-        trail.setColor(0.28, 0.76, 1.0, 1.0)
-        trail.moveTo(0, -1.4, 0)
-        trail.drawTo(0, 0.1, 0)
-        visual.attachNewNode(trail.create())
-        card = CardMaker("energy-projectile-core")
-        card.setFrame(-0.22, 0.22, -0.22, 0.22)
+        if visual_config.trail_enabled:
+            trail = LineSegs("projectile-trail")
+            trail.setThickness(visual_config.trail_width_pixels)
+            trail_color = visual_config.trail_color
+            intensity = visual_config.glow_intensity
+            trail.setColor(
+                trail_color[0] * intensity,
+                trail_color[1] * intensity,
+                trail_color[2] * intensity,
+                trail_color[3],
+            )
+            trail.moveTo(0, 0, 0)
+            trail.drawTo(0, -speed * visual_config.trail_duration_seconds, 0)
+            trail_node = visual.attachNewNode(trail.create())
+            trail_node.setName("projectile-trail")
+            trail_node.setScale(1, 0, 1)
+            trail_node.setTransparency(TransparencyAttrib.M_alpha)
+            trail_node.setLightOff(1)
+
+        card = CardMaker("projectile-core")
+        card.setFrame(-0.5, 0.5, -0.5, 0.5)
         sprite = visual.attachNewNode(card.generate())
-        sprite.setTexture(self._projectile_sprite_texture, 1)
+        sprite.setTexture(texture, 1)
+        sprite.setScale(visual_config.size)
+        color = visual_config.color
+        sprite.setColorScale(
+            color[0] * visual_config.glow_intensity,
+            color[1] * visual_config.glow_intensity,
+            color[2] * visual_config.glow_intensity,
+            color[3],
+        )
         sprite.setTransparency(TransparencyAttrib.M_alpha)
         sprite.setDepthWrite(False)
         sprite.setBillboardPointEye()
@@ -615,22 +696,141 @@ class GameRuntime(ShowBase):
             active_ids.add(projectile.id)
             visual = self.projectile_visuals.get(projectile.id)
             if visual is None:
-                if self._projectile_visual_pool:
-                    visual = self._projectile_visual_pool.pop()
+                pool_key = f"{projectile.effect_id}:{projectile.speed}"
+                pool = self._projectile_visual_pool.setdefault(pool_key, [])
+                if pool:
+                    visual = pool.pop()
                 elif len(self.projectile_visuals) < PROJECTILE_VISUAL_POOL_CAPACITY:
-                    visual = self._create_projectile_visual()
+                    visual = self._create_projectile_visual(projectile.visual, projectile.speed)
                 else:
                     continue
                 self.projectile_visuals[projectile.id] = visual
+                self._projectile_visual_keys[projectile.id] = pool_key
+                trail_node = visual.find("**/projectile-trail")
+                if not trail_node.isEmpty():
+                    self._projectile_trails[projectile.id] = trail_node
             visual.show()
             visual.setPos(projectile.position)
             up = Vec3(0, 0, 1) if abs(projectile.direction.z) < 0.98 else Vec3(0, 1, 0)
             visual.lookAt(self.render, projectile.position + projectile.direction, up)
+            trail_node = self._projectile_trails.get(projectile.id)
+            if trail_node is not None:
+                trail_node.setScale(1, projectile.trail_progress, 1)
+                if projectile.trail_progress > 0.0:
+                    trail_node.show()
+                else:
+                    trail_node.hide()
         for projectile_id, visual in tuple(self.projectile_visuals.items()):
             if projectile_id not in active_ids:
                 self.projectile_visuals.pop(projectile_id)
+                self._projectile_trails.pop(projectile_id, None)
                 visual.hide()
-                self._projectile_visual_pool.append(visual)
+                pool_key = self._projectile_visual_keys.pop(projectile_id)
+                self._projectile_visual_pool.setdefault(pool_key, []).append(visual)
+
+    def _create_engine_effect(
+        self,
+        module_node: NodePath,
+        anchor_id: str,
+        config: Mapping[str, Any],
+    ) -> EngineEffectNodes:
+        particle_config = config["particles"]
+        particles = Particles(f"engine-exhaust-{module_node.getName()}")
+        particles.setFactory("PointParticleFactory")
+        factory = particles.getFactory()
+        factory.setLifespanBase(float(particle_config["lifetime_seconds"]))
+        factory.setLifespanSpread(float(particle_config["lifetime_spread_seconds"]))
+        particles.setEmitter("SphereVolumeEmitter")
+        emitter = particles.getEmitter()
+        emitter.setEmissionType(BaseParticleEmitter.ET_EXPLICIT)
+        emitter.setExplicitLaunchVector(Vec3(0, -1, 0))
+        emitter.setRadius(float(particle_config["emitter_radius_meters"]))
+        emitter.setAmplitude(float(particle_config["velocity_mps"]) * 0.35)
+        emitter.setAmplitudeSpread(float(particle_config["velocity_spread_mps"]))
+        particles.setRenderer("SpriteParticleRenderer")
+        renderer = particles.getRenderer()
+        renderer.setTexture(self._get_engine_particle_texture(), 1.0)
+        renderer.setSize(
+            float(particle_config["size_meters"]),
+            float(particle_config["size_meters"]),
+        )
+        renderer.setAlphaMode(renderer.PRALPHAOUT)
+        particles.setLocalVelocityFlag(True)
+        particles.setPoolSize(int(particle_config["birth_rate_maximum"] * particle_config["lifetime_seconds"] * 2))
+        particles.setBirthRate(1.0 / float(particle_config["birth_rate_idle"]))
+
+        effect = ParticleEffect()
+        effect.addParticles(particles)
+        effect.start(module_node, renderParent=self.render)
+        effect.setName(f"engine-effect-{module_node.getName()}")
+        effect.setPos(module_node, Vec3(*config["emitter_offset"]))
+        effect.setLightOff(1)
+        return EngineEffectNodes(anchor_id, config, effect, particles, renderer, emitter)
+
+    def _get_engine_particle_texture(self) -> Texture:
+        if self._engine_particle_texture is not None:
+            return self._engine_particle_texture
+        image = PNMImage(32, 32, 4)
+        for y in range(32):
+            for x in range(32):
+                radius = math.sqrt(((x - 15.5) / 15.5) ** 2 + ((y - 15.5) / 15.5) ** 2)
+                alpha = max(0.0, 1.0 - radius) ** 2
+                image.setXelA(x, y, 1.0, 1.0, 1.0, alpha)
+        texture = Texture("engine-exhaust-soft-sprite")
+        texture.load(image)
+        self._engine_particle_texture = texture
+        return texture
+
+    def _update_engine_effects(self) -> None:
+        target_throttle = self.flight_state.speed_input_percent
+        for effect in self.engine_effects.values():
+            config = effect.config
+            output = engine_effect_output(config, target_throttle)
+            particle_config = config["particles"]
+            birth_rate = (
+                float(particle_config["birth_rate_idle"])
+                + (float(particle_config["birth_rate_maximum"])
+                   - float(particle_config["birth_rate_idle"]))
+                * output.throttle_fraction
+            )
+            effect.particles.setBirthRate(1.0 / birth_rate)
+            effect.emitter.setAmplitude(
+                float(particle_config["velocity_mps"])
+                * (0.35 + 0.65 * output.throttle_fraction)
+            )
+            color = config["color"]
+            intensity = output.intensity * float(config["glow_intensity"])
+            effect.renderer.setColor(
+                Vec4(
+                    color[0] * intensity,
+                    color[1] * intensity,
+                    color[2] * intensity,
+                    color[3] * output.intensity,
+                )
+            )
+            sound = self.module_sounds.get(effect.anchor_id)
+            if sound is not None:
+                sound.setVolume(output.intensity)
+
+    def _load_module_sound(self, module: MountedModule) -> None:
+        for sound_name, sound_path in module.sounds.items():
+            panda_path = Filename.fromOsSpecific(str(sound_path)).getFullpath()
+            sound = self.loader.loadSfx(panda_path)
+            if sound is None:
+                raise RuntimeError(f"OpenAL konnte Modul-Sound nicht laden: {sound_path}")
+            sound.setVolume(1.0)
+            if sound_name == "engine_loop":
+                sound.setLoop(True)
+                sound.play()
+            self.module_sounds[module.anchor_id] = sound
+
+    def _clear_runtime_effects(self) -> None:
+        for sound in self.module_sounds.values():
+            sound.stop()
+        self.module_sounds.clear()
+        for effect in self.engine_effects.values():
+            effect.effect.cleanup()
+        self.engine_effects.clear()
 
     def _build_self_collision_mesh(self, assembly: ShipAssembly, hull_center: Vec3) -> None:
         hull_vertices, hull_faces, _ = parse_obj_data(
@@ -692,6 +892,13 @@ class GameRuntime(ShowBase):
         module_node.setPos(local_position - rotation.xform(Vec3(*module.pivot)))
         self.module_nodes[module.anchor_id] = module_node
         self.model_texture_paths[module.anchor_id] = texture_path
+        self._load_module_sound(module)
+        if module.engine_effect is not None:
+            self.engine_effects[module.anchor_id] = self._create_engine_effect(
+                module_node,
+                module.anchor_id,
+                module.engine_effect,
+            )
 
     def _install_lighting(self, root: NodePath) -> None:
         ambient = AmbientLight("test-world-ambient")
@@ -803,6 +1010,7 @@ class GameRuntime(ShowBase):
 
     def close_runtime(self) -> None:
         """Remove the owned scene before releasing Panda3D resources."""
+        self._clear_runtime_effects()
         if self.scene_root is not None and not self.scene_root.isEmpty():
             self.scene_root.removeNode()
         self.scene_root = None

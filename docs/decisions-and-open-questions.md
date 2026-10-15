@@ -18,8 +18,11 @@ This document separates verified facts, normative project decisions and unresolv
 - The current runtime adapts the viewer's verified OBJ technique. A native Panda3D OBJ-loader comparison has not yet been executed; retain the custom path unless a native-loader probe proves equivalent asset and texture fidelity.
 
 ## Normative decisions
-- Static world and faction asset requirements are documented in [Static World and Faction Asset System](asset-system.md). The repository currently contains no assets or loader support for factions, maps, fields, stargates, stations or highways; this documentation does not claim those systems are implemented.
+- Static world/faction requirements and weapon shot-effect assets are documented in [Asset Systems](asset-system.md). The repository currently contains no assets or loader support for factions, maps, fields, stargates, stations or highways; those systems are not implemented.
 - Static definitions use stable IDs and typed references. Mutable player reputation, alignment, discovery and access permissions are runtime state. `faction_id: null` means neutral/unowned where faction assignment applies. New asset definitions follow the existing `asset_type` discriminator convention.
+- Weapon modules reference standalone `weapon_effect` assets with `configs.effect_id`; visual configuration is immutable and separate from projectile gameplay tuning.
+- Engine modules reference standalone `engine_effect` assets rendered as continuous Panda3D sprite particles. Emission rate, particle speed and intensity follow target throttle percentage, retaining a low idle effect at zero.
+- Module audio uses project-relative `sounds/` paths and Panda3D's `p3openal_audio` backend exclusively; no other audio backend is allowed for loading or playback.
 - Build the game runtime on Panda3D and implement its GUI with Panda3D DirectGUI. Keep Tkinter limited to the preview tool.
 - Use Z-up and ship forward `+Y`, matching the existing anchor data. Anchor units are meters.
 - Flight-control acceptance update (2026-10-14): throttle is persistent forward thrust; A/D strafe along local X and W/S strafe along local Z. All rotations use normalized quaternions and current ship-local axes. Rightward mouse movement turns the ship right; releasing left mouse smoothly restores ecliptic pitch/roll while preserving the ship's actual horizontal world heading. Q/E roll eases angular velocity on release, and camera up follows ship-local up to avoid a vertical-flight singularity.
