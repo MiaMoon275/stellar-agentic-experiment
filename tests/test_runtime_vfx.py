@@ -37,14 +37,25 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
         try:
             effect = next(iter(runtime.engine_effects.values()))
             self.assertEqual(set(effect.layers), {"core", "shell"})
+            self.assertEqual(set(effect.plume_layers), {"core", "shell"})
+            for node in effect.plume_layers.values():
+                self.assertEqual(node.getPos(), Vec3(*effect.config["emitter_offset"]))
 
             runtime.flight_state.speed_input_percent = 0.0
             runtime._update_engine_effects()
             for layer in effect.layers.values():
                 self.assertEqual(layer.particles.getBirthRate(), 1e9)
 
+            runtime.flight_state.speed_input_percent = 50.0
+            for _ in range(8):
+                runtime._update_engine_effects(0.1)
+            half_scale = effect.plume_layers["shell"].getScale().x
+            self.assertGreater(half_scale, 0.0)
+
             runtime.flight_state.speed_input_percent = 100.0
-            runtime._update_engine_effects()
+            for _ in range(8):
+                runtime._update_engine_effects(0.1)
+            self.assertGreater(effect.plume_layers["shell"].getScale().x, half_scale)
             for _ in range(8):
                 runtime.particleMgr.doParticles(0.1)
                 runtime.physicsMgr.doPhysics(0.1)
@@ -57,6 +68,11 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
 
             runtime.flight_state.speed_input_percent = 0.0
             runtime._update_engine_effects()
+            for layer in effect.layers.values():
+                self.assertEqual(layer.particles.getBirthRate(), 1e9)
+            for _ in range(12):
+                runtime._update_engine_effects(0.1)
+            self.assertTrue(all(node.isHidden() for node in effect.plume_layers.values()))
             self.assertTrue(
                 all(layer.particles.getLivingParticles() > 0 for layer in effect.layers.values())
             )

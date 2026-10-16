@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -37,6 +38,10 @@ def engine_plume_mesh(
     longitudinal_segments: int = 8,
 ) -> tuple[tuple[tuple[float, float, float], ...], tuple[tuple[int, int, int], ...]]:
     """Build a tapered 3D exhaust shell pointing along local negative Y."""
+    if width <= 0.0 or length <= 0.0 or radial_segments < 3 or longitudinal_segments < 2:
+        raise ValueError("Plume dimensions and mesh segment counts must be positive")
+    if shape not in {"plume", "orb"}:
+        raise ValueError(f"Unsupported engine plume shape: {shape!r}")
     vertices: list[tuple[float, float, float]] = []
     triangles: list[tuple[int, int, int]] = []
     for length_index in range(longitudinal_segments + 1):
@@ -44,7 +49,7 @@ def engine_plume_mesh(
         if shape == "orb":
             profile = max(0.05, math.sqrt(max(0.0, 1.0 - (2.0 * fraction - 1.0) ** 2)))
         else:
-            profile = 0.22 + 0.78 * math.sin(math.pi * fraction) ** 0.65
+            profile = (0.14 + 0.86 * math.sin(math.pi * fraction) ** 0.65) * (1.0 - 0.5 * fraction)
         radius = width * 0.5 * profile
         for radial_index in range(radial_segments):
             angle = 2.0 * math.pi * radial_index / radial_segments

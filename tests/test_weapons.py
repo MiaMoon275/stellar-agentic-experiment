@@ -85,6 +85,29 @@ class WeaponSystemTests(unittest.TestCase):
 
         self.assertEqual(shots, ())
 
+    def test_mounts_converge_on_the_same_aim_point(self) -> None:
+        config = make_config(firing_cone_angle=180.0)
+        mounts = (
+            WeaponMount("left", Vec3(-2, 0, 0), Vec3(0, 1, 0), config),
+            WeaponMount("right", Vec3(2, 0, 0), Vec3(0, 1, 0), config),
+        )
+        target = Vec3(0, 100, 0)
+
+        shots = WeaponSystem().request_fire(
+            True,
+            Vec3(0, 1, 0),
+            mounts,
+            0,
+            lambda *_: False,
+            aim_target=target,
+        )
+
+        self.assertEqual(len(shots), 2)
+        for shot in shots:
+            distance_to_target_plane = (target.y - shot.position.y) / shot.direction.y
+            impact_x = shot.position.x + shot.direction.x * distance_to_target_plane
+            self.assertAlmostEqual(impact_x, target.x, places=5)
+
     def test_fire_rate_is_time_based_and_independent_of_frame_rate(self) -> None:
         counts = []
         for frame_rate in (30, 60):

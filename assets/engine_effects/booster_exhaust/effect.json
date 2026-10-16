@@ -8,6 +8,14 @@
     "idle_intensity": 0.08,
     "maximum_intensity": 1.0,
     "glow_intensity": 2.1,
+    "plume": {
+      "enabled": true,
+      "shape": "plume",
+      "length_meters": 4.6,
+      "width_meters": 1.35,
+      "core_width_scale": 0.28,
+      "fade_power": 1.7
+    },
     "particles": {
       "birth_rate_idle": 0.0,
       "birth_rate_maximum": 120.0,

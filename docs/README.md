@@ -3,7 +3,7 @@
 ## Purpose and scope
 This documentation is the authoritative technical foundation for a playable 3D arcade space-flight prototype built with Panda3D. It defines intended behavior and records which systems are implemented; proposed behavior is not evidence that code exists.
 
-As of 2026-10-15, the repository contains a Panda3D runtime entry point, versioned JSON assets for `Interceptor-Mk1`, its three module types, two layered weapon shot profiles and a two-layer Booster exhaust effect, a central asset-ID loader, a five-module assembly, a deterministic test world, arcade flight controls and a follow camera, plus independent P6 target selection, cursor-aimed weapons, projectiles and prototype shield/hull damage. Weapon muzzle, confirmed impact and destruction visuals use a shared bounded sprite VFX pool; all supported visuals are data-driven and module audio uses OpenAL exclusively. Kinetic, beam, rocket and explosive-weapon gameplay remain unsupported. Panda3D 1.10.16 is pinned in `requirements.txt`. HUD, object-list and window-management systems are not implemented.
+As of 2026-10-15, the repository contains a Panda3D runtime entry point, versioned JSON assets for `Interceptor-Mk1`, its three module types, two layered weapon shot profiles and a Booster exhaust profile, a central asset-ID loader, a five-module assembly, a deterministic test world, arcade flight controls and a follow camera, plus P6 target selection, a screen-space weapon reticle, per-muzzle convergent aiming, projectiles and prototype shield/hull damage. Weapon muzzle, confirmed impact and destruction visuals use a shared bounded sprite VFX pool; the Booster combines profiled particle layers with an optional throttle-scaled plume mesh. All supported visuals are data-driven and module audio uses OpenAL exclusively. Kinetic, beam, rocket and explosive-weapon gameplay remain unsupported. Panda3D 1.10.16 is pinned in `requirements.txt`. The broader HUD, object-list and window-management systems are not implemented.
 
 ## Authority and precedence
 1. [Quality and Acceptance](quality-and-acceptance.md) defines measurable completion criteria.
@@ -46,8 +46,8 @@ flowchart TD
 ```
 
 ## Current status
-- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the fully mounted and target-registered `Interceptor-Mk1`; fixed test objects with swept-sphere ship collisions and world bounds; independent camera-ray targeting, cursor-aimed weapons, projectiles and shield/hull damage; a background, reference grid, XYZ axes and noninteractive scale cubes; arcade flight controls; and a normal/travel/idle follow camera.
-- **Not present:** HUD, object list, window management and game settings.
+- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the fully mounted and target-registered `Interceptor-Mk1`; fixed test objects with swept-sphere ship collisions and world bounds; independent camera-ray targeting, a reticle-driven aim point, per-muzzle convergent projectiles and shield/hull damage; a background, reference grid, XYZ axes and noninteractive scale cubes; arcade flight controls; and a normal/travel/idle follow camera.
+- **Not present:** the broader HUD/status panels, object list, window management and game settings. A minimal weapon reticle is present; the separate joystick cross remains flight-control feedback.
 - **Not yet decided:** weapon/shield balance values and later gameplay systems.
 
 The viewer uses Panda3D together with Tkinter, but Tkinter is only part of that tool. The game HUD will be newly implemented with Panda3D DirectGUI.

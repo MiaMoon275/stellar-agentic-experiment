@@ -1,9 +1,10 @@
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
 from game.asset_loader import load_engine_effect_definition
-from game.engine_effects import engine_effect_output
+from game.engine_effects import engine_effect_output, engine_plume_mesh
 from game.flight import FlightConfig, FlightState, emergency_stop
 
 
@@ -50,6 +51,31 @@ class EngineEffectTests(unittest.TestCase):
         metadata = Path(__file__).resolve().parents[1] / "models/ships/modules/Booster-Mk1/Booster-Mk1.module.json"
         envelope = json.loads(metadata.read_text(encoding="utf-8"))["envelope"]
         self.assertEqual(self.visual["emitter_offset"][1], envelope["min"][1])
+
+    def test_engine_plume_mesh_is_tapered_and_points_behind_the_nozzle(self) -> None:
+        vertices, triangles = engine_plume_mesh(2.0, 4.0)
+
+        self.assertEqual(len(vertices), 9 * 16)
+        self.assertEqual(len(triangles), 8 * 16 * 2)
+        self.assertTrue(all(vertex[1] <= 0.0 for vertex in vertices))
+        nozzle_width = max(abs(vertex[0]) for vertex in vertices[:16])
+        plume_width = max(abs(vertex[0]) for vertex in vertices[4 * 16:5 * 16])
+        self.assertGreater(plume_width, nozzle_width)
+
+    def test_legacy_engine_profile_without_plume_remains_valid(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "assets/engine_effects/booster_exhaust/effect.json"
+        definition = json.loads(source.read_text(encoding="utf-8"))
+        definition["id"] = "legacy_engine"
+        definition["visual"].pop("plume")
+
+        with tempfile.TemporaryDirectory() as temporary_root:
+            profile = Path(temporary_root) / "assets/engine_effects/legacy_engine/effect.json"
+            profile.parent.mkdir(parents=True)
+            profile.write_text(json.dumps(definition), encoding="utf-8")
+
+            loaded = load_engine_effect_definition(temporary_root, "legacy_engine")
+
+        self.assertNotIn("plume", loaded.visual)
 
 
 if __name__ == "__main__":

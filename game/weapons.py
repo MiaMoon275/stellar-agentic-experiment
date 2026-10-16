@@ -233,8 +233,9 @@ class WeaponSystem:
         mounts: Iterable[WeaponMount],
         dt: float,
         path_blocked: Callable[[Vec3, Vec3, float], bool],
+        aim_target: Vec3 | None = None,
     ) -> tuple[Projectile, ...]:
-        """Attempt each mounted weapon independently against the cursor direction."""
+        """Attempt each mount independently toward a shared point or cursor direction."""
         dt = max(0.0, dt)
         mount_list = tuple(mounts)
         for mount in mount_list:
@@ -248,6 +249,12 @@ class WeaponSystem:
         for mount in mount_list:
             if not mount.active or self._cooldowns[mount.id] > 1e-9:
                 continue
+            direction = Vec3(aim_direction)
+            if aim_target is not None:
+                direction = Vec3(aim_target) - mount.position
+            if direction.lengthSquared() < 1e-12:
+                continue
+            direction.normalize()
             axis = Vec3(mount.forward)
             if axis.lengthSquared() < 1e-12:
                 continue
@@ -260,7 +267,7 @@ class WeaponSystem:
             projectile = Projectile(
                 id=self._next_projectile_id,
                 position=Vec3(mount.position),
-                direction=Vec3(direction),
+                direction=direction,
                 speed=mount.config.projectile_speed,
                 damage=mount.config.damage,
                 damage_type=mount.config.damage_type,

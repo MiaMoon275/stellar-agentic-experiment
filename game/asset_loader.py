@@ -408,7 +408,11 @@ def load_engine_effect_definition(
         "emitter_offset", "idle_intensity", "maximum_intensity",
         "glow_intensity", "particles", "layers",
     }
-    if not isinstance(visual, dict) or set(visual) != visual_fields:
+    if (
+        not isinstance(visual, dict)
+        or not visual_fields <= set(visual)
+        or set(visual) - visual_fields - {"plume"}
+    ):
         raise AssetLoadError(f"Ungültige visual-Definition in {definition_path}")
     _validate_vector3(visual["emitter_offset"], f"{definition_path}: visual.emitter_offset")
     for field, minimum, maximum in (
@@ -464,6 +468,25 @@ def load_engine_effect_definition(
         ):
             if not _is_finite_number(layer[field]) or not minimum <= layer[field] <= maximum:
                 raise AssetLoadError(f"Ungültiger Wert in {context}.{field}")
+
+    plume = visual.get("plume")
+    if plume is not None:
+        if not isinstance(plume, dict) or set(plume) != {
+            "enabled", "shape", "length_meters", "width_meters", "core_width_scale", "fade_power"
+        }:
+            raise AssetLoadError(f"Ungültige visual.plume-Definition in {definition_path}")
+        if not isinstance(plume["enabled"], bool):
+            raise AssetLoadError(f"Ungültiger visual.plume.enabled in {definition_path}")
+        if not isinstance(plume["shape"], str) or plume["shape"] not in {"plume", "orb"}:
+            raise AssetLoadError(f"Ungültiges visual.plume.shape in {definition_path}")
+        for field, minimum, maximum in (
+            ("length_meters", 0.1, 20.0),
+            ("width_meters", 0.05, 10.0),
+            ("core_width_scale", 0.1, 0.8),
+            ("fade_power", 0.2, 4.0),
+        ):
+            if not _is_finite_number(plume[field]) or not minimum <= plume[field] <= maximum:
+                raise AssetLoadError(f"Ungültiger visual.plume.{field} in {definition_path}")
 
     return EngineEffectDefinition(
         id=effect_id,

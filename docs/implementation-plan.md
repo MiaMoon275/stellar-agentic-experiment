@@ -53,7 +53,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** All three states and transitions tested in the world; camera does not alter flight values.
 
 ## P6 - Weapons and world target selection
-- **Status:** Implemented `TargetManager` with unique instance IDs separate from reusable asset IDs, camera-lens click rays, right-button cursor-ray firing, per-anchor cooldown/cone checks, actual own-ship triangle occlusion, range/lifetime-limited projectiles and shield/hull damage. HUD and object-list presentation remain later work.
+- **Status:** Implemented `TargetManager` with unique instance IDs separate from reusable asset IDs, camera-lens click rays, a reticle driven by the firing screen coordinate, per-muzzle convergence on one camera-ray world point, per-anchor cooldown/cone checks, actual own-ship triangle occlusion, range/lifetime-limited projectiles and shield/hull damage. HUD and object-list presentation remain later work.
 - **Goal:** Add right-button continuous fire and one target ID.
 - **Prerequisites:** P3 and P4.
 - **Systems:** Weapon cooldown, projectile/test effect, object registry, raycast and target marker.
@@ -97,3 +97,14 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Acceptance:** Execute all criteria in [Quality and Acceptance](quality-and-acceptance.md); no critical runtime errors.
 - **Dependencies:** P1-P9.
 - **Definition of done:** No package exceeds three review/fix rounds; criteria status and known limitations are recorded.
+
+## P11 - Reticle aiming and throttle-shaped exhaust
+- **Status:** Implementation, all 78 automated tests and headless project validation pass; visible desktop review remains pending. Formal review rounds: 0.
+- **Goal:** Make the visible weapon reticle define a shared world aim point for every mounted weapon, and add a profile-driven, throttle-responsive exhaust volume without changing authoritative flight or hit rules.
+- **Owner:** Current task owner; one implementation owner for the runtime and effect assets.
+- **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [Asset Systems](asset-system.md), [Quality and Acceptance](quality-and-acceptance.md), [Architecture](architecture.md).
+- **Affected systems/files:** `game/runtime.py`, `game/weapons.py`, `game/engine_effects.py`, `game/asset_loader.py`, `game/vfx.py`, the affected weapon/engine tests and their JSON/documentation profiles.
+- **Dependencies:** P4 flight/camera, P6 weapon/projectile simulation, existing module anchors and the current JSON asset loader.
+- **Acceptance criteria:** The reticle uses the same screen coordinate as the firing ray; each muzzle aims at the common ray hit point or stable 1000 m fallback; projectile collision, range, cooldown, cone and confirmed damage remain authoritative; the optional engine plume is aligned to its module, varies smoothly with commanded throttle, stops births at zero and preserves old profiles without the optional field.
+- **Planned tests:** Focused weapon, engine-effect, runtime-VFX and loader tests; `python -B -m unittest discover -s tests -v`; `python -B main.py --validate`; visible desktop checks of reticle alignment, plume scaling, rotation and module cleanup.
+- **Definition of done:** Automated checks and headless validation pass, visible behavior is reviewed, docs state any remaining unsupported effect families, and the package is closed by review round 3 at the latest. This package does not claim beam, kinetic, rocket, shield-surface or explosion gameplay absent authoritative events and corresponding schemas.

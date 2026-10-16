@@ -52,8 +52,8 @@ from game.flight import (
 from game.debug_overlay import FlightDebugOverlay
 from game.follow_camera import FollowCamera
 from game.damage import DamageResult, DamageSystem
-from game.engine_effects import engine_effect_output
-from game.geometry import Triangle, TriangleMesh, ray_aabb_distance
+from game.engine_effects import engine_effect_output, engine_plume_mesh
+from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
 from game.interaction import camera_world_ray, select_from_ray
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
@@ -87,12 +87,14 @@ class EngineParticleLayer:
     emitter: Any
 
 
-@dataclass(frozen=True)
+@dataclass
 class EngineEffectNodes:
     anchor_id: str
     config: Mapping[str, Any]
     effect: ParticleEffect
     layers: Mapping[str, EngineParticleLayer]
+    plume_layers: Mapping[str, NodePath]
+    throttle_fraction: float = 0.0
 
 
 @dataclass
@@ -142,6 +144,7 @@ class GameRuntime(ShowBase):
         self.vfx: VisualEffectManager | None = None
         self._vfx_demo_projectiles: list[VfxDemoProjectile] = []
         self.target_marker: NodePath | None = None
+        self._aim_reticle: NodePath | None = None
         self.self_ship_triangles: tuple[Triangle, ...] = ()
         self.self_ship_bounds: tuple[Vec3, Vec3] | None = None
         self.self_ship_mesh: TriangleMesh | None = None
@@ -184,6 +187,7 @@ class GameRuntime(ShowBase):
         self.disableMouse()
         if not headless:
             self._create_joystick_indicator()
+            self._create_aim_reticle()
             self.debug_overlay = FlightDebugOverlay(self.aspect2d)
         self.follow_camera = (
             FollowCamera(self.camera, self.camLens)
@@ -350,6 +354,34 @@ class GameRuntime(ShowBase):
         if self._joystick_marker is not None:
             self._joystick_marker.setPos(self._virtual_joystick.x, 0, self._virtual_joystick.y)
 
+    def _create_aim_reticle(self) -> None:
+        reticle = LineSegs("weapon-aim-reticle")
+        reticle.setThickness(1.5)
+        reticle.setColor(0.82, 0.96, 1.0, 0.95)
+        gap = 0.008
+        reach = 0.022
+        reticle.moveTo(-reach, 0, 0)
+        reticle.drawTo(-gap, 0, 0)
+        reticle.moveTo(gap, 0, 0)
+        reticle.drawTo(reach, 0, 0)
+        reticle.moveTo(0, 0, -reach)
+        reticle.drawTo(0, 0, -gap)
+        reticle.moveTo(0, 0, gap)
+        reticle.drawTo(0, 0, reach)
+        self._aim_reticle = self.aspect2d.attachNewNode(reticle.create())
+        self._aim_reticle.setTransparency(TransparencyAttrib.M_alpha)
+
+    def _update_aim_reticle(self) -> None:
+        if self._aim_reticle is None:
+            return
+        screen_point = self._current_screen_point()
+        if screen_point is None:
+            self._aim_reticle.hide()
+            return
+        aspect_ratio = self.win.getXSize() / self.win.getYSize()
+        self._aim_reticle.setPos(screen_point.x * aspect_ratio, 0, screen_point.y)
+        self._aim_reticle.show()
+
     def _adjust_speed_input(self, direction: int) -> None:
         adjust_speed_input(self.flight_state, direction, self.flight_config)
 
@@ -489,9 +521,10 @@ class GameRuntime(ShowBase):
             if self._virtual_joystick.lengthSquared() == 0.0:
                 self._joystick_return_active = False
         self._update_joystick_indicator()
+        self._update_aim_reticle()
         self.player_ship.setQuat(self.flight_state.orientation)
         self.player_ship.setPos(self.flight_state.position)
-        self._update_engine_effects()
+        self._update_engine_effects(dt)
         self.target_manager.update_position("player_ship_01", tuple(self.flight_state.position))
         if self.follow_camera is not None:
             self.follow_camera.update(self.flight_state, dt)
@@ -555,12 +588,34 @@ class GameRuntime(ShowBase):
             else None
         )
         aim_direction = ray[1] if ray is not None else Vec3(0, 0, 0)
+        aim_target = None
+        if ray is not None:
+            nearest_distance = 1000.0
+            for target in self.target_manager.objects():
+                if (
+                    target.id == "player_ship_01"
+                    or not target.interactive
+                    or not target.active
+                    or target.destroyed
+                ):
+                    continue
+                hit_distance = ray_sphere_distance(
+                    ray[0],
+                    aim_direction,
+                    Vec3(*target.position),
+                    target.collision_radius,
+                    nearest_distance,
+                )
+                if hit_distance is not None:
+                    nearest_distance = hit_distance
+            aim_target = ray[0] + aim_direction * nearest_distance
         spawned = self.weapon_system.request_fire(
             self._fire_held and ray is not None and self._window_focused,
             aim_direction,
             self._mounted_weapons(),
             dt,
             self._own_ship_path_blocked,
+            aim_target,
         )
         for projectile in spawned:
             muzzle = projectile.visual.muzzle_flash
@@ -890,6 +945,7 @@ class GameRuntime(ShowBase):
             raise RuntimeError("VFX-Verwaltung fehlt für Engine-Partikel")
         effect = ParticleEffect()
         layers: dict[str, EngineParticleLayer] = {}
+        plume_layers: dict[str, NodePath] = {}
         for layer_name, layer_config in config["layers"].items():
             particles = Particles(f"engine-{layer_name}-{module_node.getName()}")
             particles.setFactory("PointParticleFactory")
@@ -936,32 +992,92 @@ class GameRuntime(ShowBase):
             effect.addParticles(particles)
             layers[layer_name] = EngineParticleLayer(particles, renderer, emitter)
 
+        plume_config = config.get("plume")
+        if plume_config is not None and plume_config["enabled"]:
+            for layer_name, layer_config in config["layers"].items():
+                width_scale = (
+                    float(plume_config["core_width_scale"])
+                    if layer_name == "core"
+                    else 1.0
+                )
+                vertices, triangles = engine_plume_mesh(
+                    float(plume_config["width_meters"]) * width_scale,
+                    float(plume_config["length_meters"]),
+                    plume_config["shape"],
+                )
+                vertex_data = GeomVertexData(
+                    f"engine-plume-{layer_name}-{module_node.getName()}",
+                    GeomVertexFormat.getV3c4(),
+                    Geom.UHStatic,
+                )
+                vertex_data.setNumRows(len(vertices))
+                vertex_writer = GeomVertexWriter(vertex_data, "vertex")
+                color_writer = GeomVertexWriter(vertex_data, "color")
+                color = layer_config["color"]
+                opacity = float(layer_config["opacity"])
+                fade_power = float(plume_config["fade_power"])
+                radial_segments = 16
+                longitudinal_segments = 8
+                for vertex_index, vertex in enumerate(vertices):
+                    longitudinal_index = vertex_index // radial_segments
+                    fraction = longitudinal_index / longitudinal_segments
+                    alpha = (1.0 - fraction) ** fade_power * opacity
+                    vertex_writer.addData3f(*vertex)
+                    color_writer.addData4f(color[0], color[1], color[2], alpha)
+                primitive = GeomTriangles(Geom.UHStatic)
+                for triangle in triangles:
+                    primitive.addVertices(*triangle)
+                    primitive.closePrimitive()
+                geometry = Geom(vertex_data)
+                geometry.addPrimitive(primitive)
+                geometry_node = GeomNode(f"engine-plume-{layer_name}")
+                geometry_node.addGeom(geometry)
+                plume_node = module_node.attachNewNode(geometry_node)
+                plume_node.setPos(Vec3(*config["emitter_offset"]))
+                plume_node.setTransparency(TransparencyAttrib.M_alpha)
+                plume_node.setDepthWrite(False)
+                plume_node.setLightOff(1)
+                plume_node.setTwoSided(True)
+                plume_node.setColorScale(1, 1, 1, 0)
+                plume_node.hide()
+                plume_layers[layer_name] = plume_node
+
         effect.start(module_node, renderParent=self.render)
         effect.setName(f"engine-effect-{module_node.getName()}")
         effect.setPos(module_node, Vec3(*config["emitter_offset"]))
         effect.setLightOff(1)
-        return EngineEffectNodes(anchor_id, config, effect, layers)
+        return EngineEffectNodes(anchor_id, config, effect, layers, plume_layers)
 
-    def _update_engine_effects(self) -> None:
+    def _update_engine_effects(self, dt: float = 0.1) -> None:
         target_throttle = self.flight_state.speed_input_percent
         for effect in self.engine_effects.values():
             config = effect.config
             output = engine_effect_output(config, target_throttle)
+            response = 1.0 - math.exp(-max(0.0, dt) / 0.16) if dt > 0.0 else 0.0
+            effect.throttle_fraction += (
+                output.throttle_fraction - effect.throttle_fraction
+            ) * response
+            throttle_fraction = effect.throttle_fraction
             particle_config = config["particles"]
-            birth_rate = (
+            birth_rate = 0.0 if output.throttle_fraction == 0.0 else (
                 float(particle_config["birth_rate_idle"])
                 + (float(particle_config["birth_rate_maximum"])
                    - float(particle_config["birth_rate_idle"]))
-                * output.throttle_fraction
+                * throttle_fraction
             )
-            intensity = output.intensity * float(config["glow_intensity"])
+            intensity_value = (
+                float(config["idle_intensity"])
+                + (float(config["maximum_intensity"]) - float(config["idle_intensity"]))
+                * throttle_fraction
+            )
+            intensity = intensity_value * float(config["glow_intensity"])
             for layer_name, layer in effect.layers.items():
                 layer_config = config["layers"][layer_name]
                 layer_rate = birth_rate * float(layer_config["birth_rate_scale"])
                 layer.particles.setBirthRate(1.0 / layer_rate if layer_rate > 0.0 else 1e9)
                 layer.emitter.setAmplitude(
                     float(particle_config["velocity_mps"])
-                    * (0.35 + 0.65 * output.throttle_fraction)
+                    * (0.35 + 0.65 * throttle_fraction)
                     * float(layer_config["velocity_scale"])
                 )
                 color = layer_config["color"]
@@ -970,12 +1086,24 @@ class GameRuntime(ShowBase):
                         color[0] * intensity,
                         color[1] * intensity,
                         color[2] * intensity,
-                        color[3] * float(layer_config["opacity"]) * output.intensity,
+                        color[3] * float(layer_config["opacity"]) * intensity_value,
                     )
                 )
+            for plume in effect.plume_layers.values():
+                if throttle_fraction <= 0.005:
+                    plume.hide()
+                    continue
+                plume.setScale(throttle_fraction ** 0.65)
+                plume.setColorScale(
+                    1.0,
+                    1.0,
+                    1.0,
+                    min(1.0, throttle_fraction * intensity_value),
+                )
+                plume.show()
             sound = self.module_sounds.get(effect.anchor_id)
             if sound is not None:
-                sound.setVolume(output.intensity)
+                sound.setVolume(intensity_value)
 
     def _load_module_sound(self, module: MountedModule) -> None:
         for sound_name, sound_path in module.sounds.items():
