@@ -1,7 +1,7 @@
 # Architecture
 
 ## Current state and principles
-Panda3D is the runtime and 3D engine. `main.py` starts the game runtime; `model-viewer.py` remains a standalone preview tool using Panda3D `ShowBase`, Tkinter windows and a Panda task loop stepped by Tkinter `after`. The game runtime has basic flight simulation and a follow camera; target management, game GUI and game settings remain unimplemented.
+Panda3D is the runtime and 3D engine. `main.py` starts the game runtime; `model-viewer.py` remains a standalone preview tool using Panda3D `ShowBase`, Tkinter windows and a Panda task loop stepped by Tkinter `after`. The game runtime has basic flight simulation and a follow camera, authoritative target management, and a compact DirectGUI status-HUD prototype. The full six-region HUD, object list, in-game settings and movable windows remain unimplemented.
 
 The active Python environment reports Panda3D 1.10.16. Without a project manifest this is not a reproducible project requirement. Pin and document the chosen dependency version before the first runtime milestone.
 

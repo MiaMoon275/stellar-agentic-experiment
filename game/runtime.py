@@ -50,6 +50,7 @@ from game.flight import (
     update_flight,
 )
 from game.debug_overlay import FlightDebugOverlay
+from game.hud import StatusHud
 from game.follow_camera import FollowCamera
 from game.damage import DamageResult, DamageSystem
 from game.engine_effects import engine_effect_output, engine_plume_mesh
@@ -120,9 +121,16 @@ class GameRuntime(ShowBase):
             raise RuntimeError(f"Map '{self.map_definition.id}' muss für den aktuellen Runtime-Start leer sein")
         self.user_config = load_user_config(self.project_root / "userconfig.json")
         self.video_config = load_video_config(self.project_root / "video_settings.json")
+        fullscreen = self.user_config.window_mode == "fullscreen"
+        undecorated = self.user_config.window_mode == "borderless"
         loadPrcFileData(
-            "spacegame-video-settings",
-            f"sync-video {'#t' if self.video_config.vsync else '#f'}",
+            "spacegame-startup-settings",
+            "\n".join((
+                f"sync-video {'#t' if self.video_config.vsync else '#f'}",
+                f"win-size {self.user_config.resolution_width} {self.user_config.resolution_height}",
+                f"fullscreen {'#t' if fullscreen else '#f'}",
+                f"undecorated {'#t' if undecorated else '#f'}",
+            )),
         )
         loadPrcFileData("spacegame-audio", "audio-library-name p3openal_audio")
         self.ship_assembly = resolve_interceptor_assembly(self.project_root)
@@ -183,6 +191,7 @@ class GameRuntime(ShowBase):
         self._joystick_marker: NodePath | None = None
         self._actual_acceleration = Vec3(0, 0, 0)
         self.debug_overlay: FlightDebugOverlay | None = None
+        self.hud: StatusHud | None = None
         if headless:
             super().__init__(windowType="none")
         else:
@@ -193,6 +202,7 @@ class GameRuntime(ShowBase):
             self._create_joystick_indicator()
             self._create_aim_reticle()
             self.debug_overlay = FlightDebugOverlay(self.aspect2d)
+            self._initialize_hud()
         self.follow_camera = (
             FollowCamera(self.camera, self.camLens)
             if not headless and self.camera is not None
@@ -200,8 +210,6 @@ class GameRuntime(ShowBase):
         )
         if not headless and self.win is not None:
             properties = WindowProperties()
-            properties.setTitle("SpaceGamePrototype | Runtime Test World")
-            properties.setSize(1280, 800)
             properties.setTitle(f"SpaceGamePrototype | {self.map_definition.name}")
             self.win.requestProperties(properties)
         self.setBackgroundColor(0.008, 0.016, 0.03, 1.0)
@@ -211,6 +219,27 @@ class GameRuntime(ShowBase):
             self._bind_flight_input()
             if not headless:
                 self.taskMgr.add(self._update_flight, "flight-and-camera-update")
+        except Exception:
+            self.close_runtime()
+            raise
+
+    def _initialize_hud(self) -> None:
+        try:
+            viewport_height = self.win.getYSize() if self.win is not None else self.user_config.resolution_height
+            self.hud = StatusHud(
+                self.aspect2d,
+                self.loader,
+                self.project_root,
+                ui_scale=self.user_config.ui_scale,
+                text_scale=self.user_config.text_scale,
+                viewport_height=viewport_height,
+                panel_opacity=self.user_config.panel_opacity,
+            )
+            if self.win is not None and self.win.getYSize() > 0:
+                self.hud.layout(
+                    self.win.getXSize() / self.win.getYSize(),
+                    self.win.getYSize(),
+                )
         except Exception:
             self.close_runtime()
             raise
@@ -482,9 +511,12 @@ class GameRuntime(ShowBase):
             return
         if not self.win.isActive():
             self._clear_flight_input()
-        if self.debug_overlay is not None and self.win.getYSize() > 0:
+        if self.win.getYSize() > 0:
             aspect_ratio = self.win.getXSize() / self.win.getYSize()
-            self.debug_overlay.layout(aspect_ratio)
+            if self.debug_overlay is not None:
+                self.debug_overlay.layout(aspect_ratio)
+            if self.hud is not None:
+                self.hud.layout(aspect_ratio, self.win.getYSize())
 
     def _clear_flight_input(self) -> None:
         self.held_flight_keys.clear()
@@ -578,7 +610,19 @@ class GameRuntime(ShowBase):
         self._update_weapons(dt)
         self._update_target_marker()
         self._update_debug_overlay(frame_dt)
+        self._update_hud()
         return task.cont
+
+    def _update_hud(self) -> None:
+        if self.hud is None:
+            return
+        player_status = self.damage_system.get("player_ship_01")
+        self.hud.update(
+            ship_name=self.ship_assembly.ship_name,
+            player_status=player_status,
+            target=self.target_manager.current_target(),
+            speed=self.flight_state.velocity.length(),
+        )
 
     def _current_screen_point(self) -> Point2 | None:
         if self.win is None or self.win.getXSize() <= 0 or self.win.getYSize() <= 0:
@@ -1346,6 +1390,9 @@ class GameRuntime(ShowBase):
 
     def close_runtime(self) -> None:
         """Remove the owned scene before releasing Panda3D resources."""
+        if self.hud is not None:
+            self.hud.destroy()
+            self.hud = None
         self._clear_vfx_showcase()
         self._clear_runtime_effects()
         if self.scene_root is not None and not self.scene_root.isEmpty():

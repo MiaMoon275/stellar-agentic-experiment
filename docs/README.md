@@ -46,11 +46,11 @@ flowchart TD
 ```
 
 ## Current status
-- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the loaded, empty `sol` map at galaxy position `(0, 0)` with a rendered `purple-glow.png` skybox; the fully mounted and target-registered `Interceptor-Mk1`; unbounded startup flight with no map-content collisions; independent camera-ray targeting, a reticle-driven aim point, per-muzzle convergent projectiles and shield/hull damage; a separate deterministic test-world builder; arcade flight controls; and a normal/travel/idle follow camera.
-- **Not present:** the broader HUD/status panels, object list, window management and game settings. A minimal weapon reticle is present; the separate joystick cross remains flight-control feedback.
+- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the loaded, empty `sol` map at galaxy position `(0, 0)` with a rendered `purple-glow.png` skybox; the fully mounted and target-registered `Interceptor-Mk1`; unbounded startup flight with no map-content collisions; independent camera-ray targeting, a reticle-driven aim point, per-muzzle convergent projectiles and shield/hull damage; a separate deterministic test-world builder; arcade flight controls; a normal/travel/idle follow camera; and a compact DirectGUI prototype for player and selected-target status.
+- **Not present:** the complete six-region HUD, object list, window management and game settings. The status prototype is not full P7; a minimal weapon reticle is also present, while the separate joystick cross remains flight-control feedback.
 - **Not yet decided:** weapon/shield balance values and later gameplay systems.
 
-The viewer uses Panda3D together with Tkinter, but Tkinter is only part of that tool. The game HUD will be newly implemented with Panda3D DirectGUI.
+The viewer uses Panda3D together with Tkinter, but Tkinter is only part of that tool. The game HUD uses Panda3D DirectGUI.
 
 ## Recommended development order
 1. Verify asset paths, OBJ/texture rendering, axes and anchor integration.

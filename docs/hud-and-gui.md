@@ -5,22 +5,24 @@ Build the HUD with Panda3D DirectGUI. Tkinter is used by the model viewer only a
 
 ## Screen layout
 
+### P14 status-group redesign
+The current player status group is anchored at bottom center and occupies approximately one-sixth of the viewport width. It contains only two stacked bars, shield above hull, with no player name, status label or numeric status text. The P15 bars use separate blue/red `bar_square_small_square.png` tiles, 12 by 8 physical pixels, with 2-pixel tile gaps and 2-pixel panel insets. They are 2 pixels apart, and the panel sits 2 pixels above the viewport bottom. Tile count follows available viewport pixels and the proportional status-panel width. A rounded integer prefix is visible: 0 has no colored tiles, 100% has all tiles, damage hides tiles from the right, and regeneration restores the prefix from the right. An unavailable row is hidden; known zero keeps its empty track visible. A plain integer speed readout sits in its own same-height panel 2 pixels to the right, sized for at least three digits, and displays actual flight velocity magnitude without a unit or label. The existing `ui_scale` configuration does not change the status width proportion; speed and status remain presentation-only.
+
+The selected-target panel is compact and anchored at the upper right. It contains the target name and the existing shield/hull display. Hide the entire panel when there is no selected active target; do not replace it with a “No target” placeholder. The player status colors remain blue for shield and red for hull. General HUD text uses twice the prior baseline size, independent of `text_scale`; text may still be narrowed only to fit under the existing viewport constraints. Keep `text_scale` in configuration for future independently adjustable UI. For the text-free player bars, an unavailable status hides its track while a known zero value leaves the empty track visible.
+
 | Region | Content and behavior |
 |---|---|
-| Upper left | Player portrait placeholder and player name. If no portrait exists, show a fixed neutral silhouette/initials; do not imply a failed asset is valid. |
-| Upper center | Current target name, shield and hull status. With no target, show “No target” and empty bars. Mark unavailable values as `--`/“Unavailable”, never as a measured zero. |
-| Upper right | Settings and debug-tool access. |
-| Lower center | Separate own-ship shield and hull bars, including value/percentage. Both read authoritative ship status. |
-| Lower right | Interactive object list in a table layout with `All`, `Enemies` and `Stationary` filters. Row selection uses the world target ID. |
-| Lower left | Placeholder area for a future GUI window; its specific purpose remains open. Do not invent a game feature. |
+| Upper right | Current P14 target display: compact target name and shield/hull status, shown only while an active target is selected. |
+| Bottom center | Current P14 player display: shield above hull, no labels or values; an integer actual-speed readout is visually connected on the right. |
+| Other regions | The portrait, settings/debug access, object list and other full-HUD regions are not part of the P14 prototype. Add them only as separately scoped work without moving or obscuring the current status group. |
 
 ## Layout and scaling
 Anchor coordinates relative to Panda3D `aspect2d`; keep text and usable control sizes legible at 16:9, 16:10, 4:3 and narrow window sizes. Use 24 px reference margins. HUD regions have bounded maximum widths and minimum gaps. The upper-center target area remains centered; long names are truncated with a tooltip or wrapped rather than overlapping neighbors.
 
-The lower-right list has a bounded viewport and internal scrolling. Status bars are at least 180 px wide at reference resolution and shrink to a documented minimum. Below a minimum window size, noncritical regions may collapse; they must not overlap. Recompute layout on resize. UI scaling follows available window size and pixel density, not simulation values.
+The status panels fit the aspect2d viewport and reflow on resize. The P14 player block maintains approximately one-sixth of the viewport width; the target panel is anchored upper right. `ui_scale` changes panel/control size independently from `text_scale`, except for the P14 player block width, which maintains its approximate one-sixth viewport proportion. Target status bars retain their segmented treatment. Status panels use the screwless `panel_square.png` texture; `panel_opacity` controls every panel background from 0.0 to 1.0.
 
 ## Visual hierarchy
-Use restrained dark translucent surfaces, clear light text, fine rules and a small number of status accents. Do not rely on color alone; pair it with text/icons. Target state is the first signal at upper center, own shield/hull status is secondary at lower center, and the list is supporting information. UI should not permanently obscure the ship or target.
+Use restrained dark translucent surfaces, clear light text, fine rules and a small number of status accents. Do not rely on color alone; pair it with text/icons where labels exist. The P14 target panel is at the upper right; the bottom-center player bars and connected speed numeral are secondary. UI should not permanently obscure the ship or target.
 
 ## Data and updates
 HUD consumes a read-only snapshot or bounded values from game state. Normalize bars against valid maxima and update when values change. Distinguish unknown, missing and zero values. Target status and player status update from simulation events or the UI update loop; widgets must not query arbitrary game objects independently every frame.

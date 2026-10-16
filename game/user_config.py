@@ -16,7 +16,13 @@ class UserConfig:
     travel_toggle_key: str = "t"
     emergency_stop_key: str = "c"
     joystick_opacity: float = 1.0
+    panel_opacity: float = 0.8
     joystick_visual_scale: float = 1.0
+    resolution_width: int = 1280
+    resolution_height: int = 800
+    window_mode: str = "windowed"
+    ui_scale: float = 1.0
+    text_scale: float = 1.0
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -56,9 +62,21 @@ def load_user_config(path: Path) -> UserConfig:
         joystick_opacity=_bounded_number(
             raw.get("joystick_opacity"), defaults.joystick_opacity, 0.0, 1.0
         ),
+        panel_opacity=_bounded_number(
+            raw.get("panel_opacity"), defaults.panel_opacity, 0.0, 1.0
+        ),
         joystick_visual_scale=_bounded_number(
             raw.get("joystick_visual_scale"), defaults.joystick_visual_scale, 0.5, 2.0
         ),
+        resolution_width=_bounded_integer(
+            raw.get("resolution_width"), defaults.resolution_width, 640, 7680
+        ),
+        resolution_height=_bounded_integer(
+            raw.get("resolution_height"), defaults.resolution_height, 360, 4320
+        ),
+        window_mode=_window_mode(raw.get("window_mode"), defaults.window_mode),
+        ui_scale=_bounded_number(raw.get("ui_scale"), defaults.ui_scale, 0.5, 2.0),
+        text_scale=_bounded_number(raw.get("text_scale"), defaults.text_scale, 0.5, 2.0),
     )
 
 
@@ -78,3 +96,16 @@ def _bounded_number(value: Any, default: float, minimum: float, maximum: float) 
     if not math.isfinite(number):
         return default
     return min(max(number, minimum), maximum)
+
+
+def _bounded_integer(value: Any, default: int, minimum: int, maximum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return min(max(value, minimum), maximum)
+
+
+def _window_mode(value: Any, default: str) -> str:
+    if not isinstance(value, str):
+        return default
+    mode = value.strip().lower()
+    return mode if mode in {"fullscreen", "windowed", "borderless"} else default

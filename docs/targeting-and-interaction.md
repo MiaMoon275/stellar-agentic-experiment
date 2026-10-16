@@ -15,10 +15,10 @@ Ein Klick auf Leerraum löscht die Auswahl. Entfernen eines Ziels löscht die Au
 ## Objektliste (spätere GUI-Phase)
 Eine künftige Listenzeile enthält eine Ziel-ID, keinen unabhängigen Zielzustand. Die Auswahl einer Zeile muss dieselbe `select_target(id)`-Aktion wie ein 3D-Treffer auslösen. Veraltete Zeilen dürfen nicht auswählbar sein; ein Doppelklick ist nicht erforderlich. Eine Objektliste ist derzeit nicht implementiert.
 
-Filter ändern nur die angezeigten Zeilen, nicht die aktuelle Auswahl. Bleibt das ausgewählte Ziel durch einen Filter verborgen, bleibt seine ID ausgewählt. HUD und Objektliste sind spätere Arbeitspakete.
+Filter ändern nur die angezeigten Zeilen, nicht die aktuelle Auswahl. Bleibt das ausgewählte Ziel durch einen Filter verborgen, bleibt seine ID ausgewählt. Die Objektliste ist noch nicht implementiert; der kompakte HUD-Prototyp liest dagegen bereits dieselbe aktuelle Zielauswahl.
 
 ## Rückmeldung
-Die Runtime zeigt einen größenabhängigen Marker am ausgewählten Ziel. Er wird aus der aktuellen Ziel-ID abgeleitet, nicht als dauerhaftes Objektflag gespeichert. Ein HUD mit Zielname und Schild-/Hüllenwerten ist noch nicht implementiert.
+Die Runtime zeigt einen größenabhängigen Marker am ausgewählten Ziel. Er wird aus der aktuellen Ziel-ID abgeleitet, nicht als dauerhaftes Objektflag gespeichert. Das kompakte HUD zeigt Name sowie Schild-/Hüllenwerte rechts oben, solange ein aktives Ziel ausgewählt ist. Die vollständige HUD- und Objektlisten-Integration bleibt offen.
 
 Wird ein ausgewähltes Objekt entfernt, löscht der `TargetManager` die Auswahl; der Marker wird beim nächsten Runtime-Update verborgen. Eine spätere GUI muss HUD und Liste aus demselben Zustand aktualisieren.
 
@@ -49,4 +49,4 @@ Die rendererunabhängigen Komponenten liegen in `game/target_system.py`, `game/i
 - Spielerposition, Scene-Node und Damage-State stimmen mit dem registrierten Laufzeitobjekt überein; Maßwürfel sind nicht registriert.
 - Zerstörung entfernt Ziel und Schadensstatus; ein zerstörtes Spielerschiff stoppt Eingaben und wird aus der Szene ausgeblendet.
 - Automatisierte Checks: `python -B -m unittest discover -s tests -v` und `python -B main.py --validate`. Sichtbare Maus-, Fokus- und Projektilkontrollen erfordern einen Desktop-Lauf.
-- Listen-, Filter- und HUD-Abnahmekriterien gelten erst nach Implementierung der jeweiligen GUI-Arbeitspakete.
+- Objektlisten- und Filter-Abnahmekriterien gelten erst nach Implementierung der entsprechenden GUI-Arbeitspakete. Der aktuelle kompakte HUD-Prototyp zeigt den ausgewählten Zielstatus; die Abnahmekriterien für das vollständige HUD gelten weiterhin erst nach Abschluss dieses GUI-Arbeitspakets.

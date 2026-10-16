@@ -4,5 +4,11 @@
   "travel_toggle_key": "t",
   "emergency_stop_key": "c",
   "joystick_opacity": 0.25,
-  "joystick_visual_scale": 1.5
+  "panel_opacity": 0.8,
+  "joystick_visual_scale": 1.5,
+  "resolution_width": 1280,
+  "resolution_height": 800,
+  "window_mode": "windowed",
+  "ui_scale": 0.5,
+  "text_scale": 1.0
 }
