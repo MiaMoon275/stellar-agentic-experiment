@@ -1,7 +1,7 @@
 # Test World and Rendering
 
 ## Purpose
-The test world is a small, reproducible visual scene for checking asset integration, scale, flight and camera behavior. Selection and GUI checks remain future work.
+The test world is a small, reproducible visual scene for isolated checks of asset integration, scale, flight and camera behavior. It is not the startup map; startup loads the empty, unbounded `sol` map. Selection and GUI checks remain future work.
 
 ## Scene contents
 - A dark, spatially readable space background; use a restrained skybox or equivalent environment.
@@ -11,10 +11,10 @@ The test world is a small, reproducible visual scene for checking asset integrat
 - At least one `enemy` and `stationary` object; the stationary category includes a station and a gate. Neutral test objects are included for later selection/hit testing. Simple, visibly marked geometry is acceptable when no real object model exists; label it as a placeholder.
 - Stable IDs, appropriate collision radii and explicit categories for every test object.
 
-The runtime implements the background, XY grid, axes, scale cubes, assembled ship and deterministic placeholder station/gate/enemy/neutral objects. Ship-to-object collisions use swept spherical tests; crossing the fixed 500 m XY / 300 m Z volume is clamped and stops translation. The objects do not yet have a registry, raycast selection or target feedback; those remain later work.
+`game/test_world.py` builds the background, XY grid, axes, scale cubes and deterministic placeholder station/gate/enemy/neutral objects for explicit test-scene use. Its swept-sphere contacts and fixed 500 m XY / 300 m Z bounds are not applied to the active map runtime, whose flight is unbounded and has no test-world content. Existing flight constraint tests remain available independently.
 
 ## Scale and space
-Anchor files declare meters, forward `+Y` and use the same coordinates as the ship OBJ. The game uses Z-up. The initial scene uses a 500 m square reference grid and fixed scale-object positions. The test boundary is X/Y `[-250,250] m`, Z `[-100,200] m`. Do not treat the viewer camera zoom as world scale.
+Anchor files declare meters, forward `+Y` and use the same coordinates as the ship OBJ. The game uses Z-up. The test scene uses a 500 m square reference grid and fixed scale-object positions. Its test boundary is X/Y `[-250,250] m`, Z `[-100,200] m`; it does not define map bounds. Do not treat the viewer camera zoom as world scale.
 
 ## Rendering reference
 `model-viewer.py` demonstrates concrete techniques:
@@ -36,10 +36,10 @@ Panda3D collision solids and a simple ray are sufficient for initial tests. Defi
 The first runtime milestone must define a documented launch command and stable asset-root resolution. Use fixed IDs, positions and categories, not random placement. Restarting restores the same ship, test objects and initial camera.
 
 ## Acceptance criteria
-- A clean launch loads the hull, all five modules and textures, reports no missing required asset and shows no duplicate module instance.
+- A clean launch loads `sol` and its configured skybox, plus the hull, all five modules and textures; it reports no missing required asset, shows no duplicate module instance, and starts without test objects or flight bounds.
 - Grid spacing and scale cubes are visible and can be toggled in debug mode.
 - Station, gate and enemy are correctly categorized in the object list and selectable by raycast.
-- Swept collision and the test-area boundary can be triggered repeatably; both stop translation without tunneling.
+- The separately built test scene's swept collision and test-area boundary can be triggered repeatably; both stop translation without tunneling. The startup map remains unbounded.
 - Two launches with unchanged configuration produce the same positions, IDs and initial loadout.
 
 From PowerShell, replace `<repository-root>` with the absolute checkout path; these commands work from any current directory:
@@ -50,4 +50,4 @@ python "<repository-root>\main.py" --validate
 python "<repository-root>\main.py"
 ```
 
-The headless validation loads the scene, checks all five module anchors and orientations, verifies all six diffuse textures, reconstructs the scene, and checks that reconstruction is deterministic. The final command opens the visible window; Escape closes it.
+The headless validation loads the map scene, checks all five module anchors and orientations, verifies all six diffuse textures and the map skybox, reconstructs the scene, and checks that reconstruction is deterministic. The final command opens the visible window; Escape closes it.

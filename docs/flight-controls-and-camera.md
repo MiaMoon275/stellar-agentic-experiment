@@ -43,7 +43,7 @@ T toggles one mode request. Travel drive may activate only when propulsion is ab
 Travel drive changes only speed limit/acceleration profile and camera effects. Weapon cooldowns and targeting continue unchanged. If later balancing disables weapons in travel mode, that must be a separate visible rule.
 
 ## Idle and boundaries
-At speed input 0, no new forward drive is added; existing translation decelerates according to the ship profile. After stopping, the ship remains still without RCS input; explicit RCS input can move it again. The camera still follows ship orientation. For the prototype, collisions use a simple documented response: stop at contact or remove velocity normal to the surface. The test area is bounded; leaving its volume stops the ship or returns it to a marked start point. Realistic multi-body or impulse physics is optional and out of scope.
+At speed input 0, no new forward drive is added; existing translation decelerates according to the ship profile. After stopping, the ship remains still without RCS input; explicit RCS input can move it again. The camera still follows ship orientation. The active `sol` map has no flight bounds or test-world obstacle collisions. Standalone test-world constraint checks retain their documented stop-at-contact and boundary-clamp behavior. Realistic multi-body or impulse physics is optional and out of scope.
 
 ## Camera states
 

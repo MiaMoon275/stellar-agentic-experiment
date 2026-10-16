@@ -28,6 +28,7 @@ from panda3d.core import (
     NodePath,
     Point2,
     TransparencyAttrib,
+    Texture,
     Vec2,
     Vec3,
     Vec4,
@@ -41,7 +42,6 @@ from game.flight import (
     FlightInput,
     FlightState,
     adjust_speed_input,
-    constrain_flight_motion,
     emergency_stop,
     ease_joystick_to_center,
     move_virtual_joystick,
@@ -53,11 +53,11 @@ from game.debug_overlay import FlightDebugOverlay
 from game.follow_camera import FollowCamera
 from game.damage import DamageResult, DamageSystem
 from game.engine_effects import engine_effect_output, engine_plume_mesh
+from game.asset_loader import MapDefinition, load_map_definition
 from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
 from game.interaction import camera_world_ray, select_from_ray
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
-from game.test_world import SCALE_CUBES, TEST_OBJECTS, WORLD_BOUNDS, build_test_world
 from game.target_system import TargetManager, TargetObject
 from game.user_config import load_user_config
 from game.video_config import load_video_config
@@ -73,6 +73,7 @@ from game.weapons import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+START_MAP_ID = "sol"
 PLAYER_SHIP_POSITION = Vec3(0, 0, 8)
 INITIAL_CAMERA_POSITION = Vec3(26, -44, 32)
 INITIAL_CAMERA_TARGET = Vec3(0, 14, 1)
@@ -113,6 +114,10 @@ class GameRuntime(ShowBase):
     def __init__(self, headless: bool = False, project_root: Path = PROJECT_ROOT) -> None:
         self.project_root = project_root.resolve()
         self.headless = headless
+        self.map_definition: MapDefinition = load_map_definition(self.project_root, START_MAP_ID)
+        if any((self.map_definition.fields, self.map_definition.stargates,
+            self.map_definition.stations, self.map_definition.highways)):
+            raise RuntimeError(f"Map '{self.map_definition.id}' muss für den aktuellen Runtime-Start leer sein")
         self.user_config = load_user_config(self.project_root / "userconfig.json")
         self.video_config = load_video_config(self.project_root / "video_settings.json")
         loadPrcFileData(
@@ -122,16 +127,15 @@ class GameRuntime(ShowBase):
         loadPrcFileData("spacegame-audio", "audio-library-name p3openal_audio")
         self.ship_assembly = resolve_interceptor_assembly(self.project_root)
         self.scene_root: NodePath | None = None
+        self.skybox: NodePath | None = None
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
         self.test_world_root: NodePath | None = None
         self.ship_collision_radius = 0.0
-        self.collision_obstacles = tuple(
-            (item.id, Vec3(*item.position), item.collision_radius) for item in TEST_OBJECTS
-        )
-        self.world_bounds = (Vec3(*WORLD_BOUNDS[0]), Vec3(*WORLD_BOUNDS[1]))
+        self.collision_obstacles: tuple[tuple[str, Vec3, float], ...] = ()
+        self.world_bounds: None = None
         self.target_manager = TargetManager()
         self.damage_system = DamageSystem()
         self.weapon_system = WeaponSystem()
@@ -198,6 +202,7 @@ class GameRuntime(ShowBase):
             properties = WindowProperties()
             properties.setTitle("SpaceGamePrototype | Runtime Test World")
             properties.setSize(1280, 800)
+            properties.setTitle(f"SpaceGamePrototype | {self.map_definition.name}")
             self.win.requestProperties(properties)
         self.setBackgroundColor(0.008, 0.016, 0.03, 1.0)
         try:
@@ -220,6 +225,8 @@ class GameRuntime(ShowBase):
         self.model_texture_paths.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
         self.vfx = VisualEffectManager(self.scene_root)
+        self.test_world_root = None
+        self.cube_ids = ()
         self.flight_state = FlightState(
             position=Vec3(PLAYER_SHIP_POSITION),
             speed_limit=self.flight_config.maximum_normal_speed,
@@ -232,7 +239,7 @@ class GameRuntime(ShowBase):
         self._actual_acceleration = Vec3(0, 0, 0)
         self._release_mouse_capture()
         self._install_lighting(self.scene_root)
-        self.test_world_root, self.cube_ids = build_test_world(self.scene_root)
+        self.skybox = self._create_map_skybox(self.scene_root)
         self.target_manager = TargetManager()
         self.damage_system = DamageSystem()
         self.weapon_system = WeaponSystem()
@@ -241,20 +248,6 @@ class GameRuntime(ShowBase):
         self._projectile_visual_pool.clear()
         self._projectile_visual_keys.clear()
         self.player_destroyed = False
-        for object_spec in TEST_OBJECTS:
-            object_node = self.test_world_root.find(f"**/placeholder-{object_spec.id}")
-            target = TargetObject(
-                id=object_spec.id,
-                name=object_spec.name,
-                category=object_spec.category,
-                position=object_spec.position,
-                collision_radius=object_spec.collision_radius,
-                scene_node=object_node,
-                faction="hostile" if object_spec.category == "enemy" else "neutral",
-            )
-            self.target_manager.register(target)
-            self.damage_system.register(object_spec.id, object_spec.shield, object_spec.hull)
-            target.damage_state = self.damage_system.get(object_spec.id)
         self.target_marker = self._create_target_marker(self.scene_root)
 
         assembly = self.ship_assembly
@@ -293,6 +286,67 @@ class GameRuntime(ShowBase):
         player_target.damage_state = self.damage_system.get("player_ship_01")
         if self.follow_camera is not None:
             self.follow_camera.reset(self.flight_state)
+        self._sync_skybox_to_camera()
+
+    def _create_map_skybox(self, parent: NodePath) -> NodePath | None:
+        texture_path = self.map_definition.skybox_path
+        if texture_path is None:
+            return None
+        texture = self.loader.loadTexture(Filename.fromOsSpecific(str(texture_path)))
+        if texture is None:
+            raise ModelLoadError(f"Skybox-Textur konnte nicht geladen werden: {texture_path}")
+        texture.setWrapU(Texture.WMRepeat)
+        texture.setWrapV(Texture.WMClamp)
+        texture.setMinfilter(Texture.FTLinearMipmapLinear)
+        texture.setMagfilter(Texture.FTLinear)
+
+        rings = 32
+        segments = 64
+        vertex_data = GeomVertexData(
+            "map-skybox", GeomVertexFormat.getV3t2(), Geom.UHStatic
+        )
+        vertex_writer = GeomVertexWriter(vertex_data, "vertex")
+        texcoord_writer = GeomVertexWriter(vertex_data, "texcoord")
+        for ring in range(rings + 1):
+            latitude = -math.pi * 0.5 + math.pi * ring / rings
+            ring_radius = math.cos(latitude)
+            for segment in range(segments + 1):
+                longitude = 2.0 * math.pi * segment / segments
+                vertex_writer.addData3(
+                    ring_radius * math.sin(longitude),
+                    ring_radius * math.cos(longitude),
+                    math.sin(latitude),
+                )
+                texcoord_writer.addData2(segment / segments, ring / rings)
+
+        triangles = GeomTriangles(Geom.UHStatic)
+        for ring in range(rings):
+            for segment in range(segments):
+                lower_left = ring * (segments + 1) + segment
+                lower_right = lower_left + 1
+                upper_left = lower_left + segments + 1
+                upper_right = upper_left + 1
+                triangles.addVertices(lower_left, upper_left, lower_right)
+                triangles.addVertices(lower_right, upper_left, upper_right)
+        triangles.closePrimitive()
+        geometry = Geom(vertex_data)
+        geometry.addPrimitive(triangles)
+        geometry_node = GeomNode("map-skybox")
+        geometry_node.addGeom(geometry)
+        skybox = parent.attachNewNode(geometry_node)
+        skybox.setName("map-skybox")
+        skybox.setScale(10000.0)
+        skybox.setTexture(texture, 1)
+        skybox.setTwoSided(True)
+        skybox.setLightOff(1)
+        skybox.setDepthTest(False)
+        skybox.setDepthWrite(False)
+        skybox.setBin("background", 0)
+        return skybox
+
+    def _sync_skybox_to_camera(self) -> None:
+        if self.skybox is not None and self.camera is not None:
+            self.skybox.setPos(self.camera.getPos(self.render))
 
     def _bind_flight_input(self) -> None:
         for key in ("w", "a", "s", "d", "q", "e"):
@@ -499,15 +553,7 @@ class GameRuntime(ShowBase):
             joystick_y=self._virtual_joystick.y if self._left_mouse_held else 0.0,
         )
         previous_velocity = Vec3(self.flight_state.velocity)
-        previous_position = Vec3(self.flight_state.position)
         update_flight(self.flight_state, controls, dt, self.flight_config)
-        constrain_flight_motion(
-            self.flight_state,
-            previous_position,
-            self.ship_collision_radius,
-            self.collision_obstacles,
-            self.world_bounds,
-        )
         if dt > 0.0:
             self._actual_acceleration = (self.flight_state.velocity - previous_velocity) / dt
         else:
@@ -528,6 +574,7 @@ class GameRuntime(ShowBase):
         self.target_manager.update_position("player_ship_01", tuple(self.flight_state.position))
         if self.follow_camera is not None:
             self.follow_camera.update(self.flight_state, dt)
+        self._sync_skybox_to_camera()
         self._update_weapons(dt)
         self._update_target_marker()
         self._update_debug_overlay(frame_dt)
@@ -1230,6 +1277,21 @@ class GameRuntime(ShowBase):
     def _assert_scene(self) -> None:
         assembly: ShipAssembly = resolve_interceptor_assembly(self.project_root)
         expected_ids = tuple(module.anchor_id for module in assembly.modules)
+        if self.map_definition.id != START_MAP_ID or self.map_definition.galaxy_position != (0, 0):
+            raise AssertionError("Start-Map-ID oder Galaxy-Position weicht von der geladenen Map ab")
+        if any((self.map_definition.fields, self.map_definition.stargates,
+                self.map_definition.stations, self.map_definition.highways)):
+            raise AssertionError("Start-Map enthält unerwartete Inhalte")
+        if self.test_world_root is not None or self.cube_ids:
+            raise AssertionError("Die Start-Map enthält unerwartet Testweltgeometrie")
+        if self.collision_obstacles or self.world_bounds is not None:
+            raise AssertionError("Die Start-Map besitzt unerwartete Flug-Constraints")
+        if self.skybox is None or self.skybox.isEmpty() or self.skybox.getName() != "map-skybox":
+            raise AssertionError("Die konfigurierte Map-Skybox wurde nicht gerendert")
+        if self.skybox.getTexture() is None or self.map_definition.skybox_path is None:
+            raise AssertionError("Die Map-Skybox besitzt keine geladene Textur")
+        if tuple(target.id for target in self.target_manager.objects()) != ("player_ship_01",):
+            raise AssertionError("Die leere Start-Map darf außer dem Spielerschiff keine Ziele enthalten")
         if len(self.module_nodes) != 5 or tuple(self.module_nodes) != expected_ids:
             raise AssertionError(f"Falsche Modul-IDs: {tuple(self.module_nodes)}")
         if len(set(self.module_nodes)) != 5:
@@ -1250,28 +1312,6 @@ class GameRuntime(ShowBase):
             or player_damage.maximum_hull != assembly.damage_profile.maximum_hull
         ):
             raise AssertionError("Spielerschadenwerte weichen vom Assetprofil ab")
-        for object_spec in TEST_OBJECTS:
-            target = self.target_manager.get(object_spec.id)
-            if (
-                target is None
-                or target.scene_node != self.test_world_root.find(f"**/placeholder-{object_spec.id}")
-                or target.category != object_spec.category
-                or target.damage_state is not self.damage_system.get(object_spec.id)
-            ):
-                raise AssertionError(f"Testweltobjekt ist nicht konsistent registriert: {object_spec.id}")
-        for cube_id, *_ in SCALE_CUBES:
-            if self.target_manager.get(cube_id) is not None:
-                raise AssertionError(f"Nicht interaktiver Skalenwürfel wurde als Ziel registriert: {cube_id}")
-        if tuple(spec[0] for spec in SCALE_CUBES) != self.cube_ids:
-            raise AssertionError("Skalenwürfel-IDs stimmen nicht mit den festen Testdaten überein")
-        if self.test_world_root is None:
-            raise AssertionError("Testweltwurzel fehlt")
-        for object_spec in TEST_OBJECTS:
-            object_node = self.test_world_root.find(f"**/placeholder-{object_spec.id}")
-            if object_node.isEmpty():
-                raise AssertionError(f"Testweltobjekt fehlt: {object_spec.id}")
-            if (object_node.getPos(self.scene_root) - Vec3(*object_spec.position)).length() > 1e-5:
-                raise AssertionError(f"Position von Testweltobjekt {object_spec.id} ist nicht deterministisch")
         if len(self.model_texture_paths) != 6:
             raise AssertionError(f"Erwartet sechs Hull-/Modultexturen, gefunden: {len(self.model_texture_paths)}")
         for texture_path in self.model_texture_paths.values():
@@ -1311,6 +1351,7 @@ class GameRuntime(ShowBase):
         if self.scene_root is not None and not self.scene_root.isEmpty():
             self.scene_root.removeNode()
         self.scene_root = None
+        self.skybox = None
         self.destroy()
 
 

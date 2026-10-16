@@ -6,6 +6,7 @@ from pathlib import Path
 from game.asset_loader import (
     AssetLoadError,
     load_asset_definition,
+    load_map_definition,
     load_weapon_effect_definition,
 )
 
@@ -16,11 +17,11 @@ class AssetLoaderTests(unittest.TestCase):
         definition_path = root / "assets/ships/modules/test_weapon/module.json"
         definition_path.parent.mkdir(parents=True)
         resources = {
-            "models/test.obj": "",
-            "textures/test.png": "",
-            "materials/test.mtl": "",
-            "models/test.module.json": "{}",
-            "sounds/test.ogg": "test sound",
+            "content/models/test.obj": "",
+            "content/textures/test.png": "",
+            "content/materials/test.mtl": "",
+            "content/models/test.module.json": "{}",
+            "content/sounds/test.ogg": "test sound",
         }
         for resource, contents in resources.items():
             resource_path = root / resource
@@ -59,17 +60,61 @@ class AssetLoaderTests(unittest.TestCase):
                     "name": "Test Weapon",
                     "asset_type": "module",
                     "schema_version": 1,
-                    "model": "models/test.obj",
-                    "textures": {"diffuse": "textures/test.png"},
-                    "materials": {"mtl": "materials/test.mtl"},
+                    "model": "content/models/test.obj",
+                    "textures": {"diffuse": "content/textures/test.png"},
+                    "materials": {"mtl": "content/materials/test.mtl"},
                     "module_type": "weapon_forward",
-                    "mount_metadata": "models/test.module.json",
-                    "sounds": {"fire": "sounds/test.ogg"},
+                    "mount_metadata": "content/models/test.module.json",
+                    "sounds": {"fire": "content/sounds/test.ogg"},
                     "configs": configs,
                 }
             ),
             encoding="utf-8",
         )
+
+    def test_start_map_loads_empty_contents_and_skybox(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+
+        map_definition = load_map_definition(project_root, "sol")
+
+        self.assertEqual(map_definition.galaxy_position, (0, 0))
+        self.assertIsNone(map_definition.faction_id)
+        self.assertEqual(
+            (map_definition.fields, map_definition.stargates, map_definition.stations, map_definition.highways),
+            ((), (), (), ()),
+        )
+        self.assertEqual(
+            map_definition.skybox_path,
+            project_root / "content/textures/skyboxes/purple-glow.png",
+        )
+
+    def test_map_rejects_missing_skybox_resource(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            map_path = root / "assets/sols/test_map/map.json"
+            map_path.parent.mkdir(parents=True)
+            map_path.write_text(
+                json.dumps(
+                    {
+                        "id": "test_map",
+                        "name": "Test Map",
+                        "asset_type": "map",
+                        "schema_version": 1,
+                        "faction_id": None,
+                        "visible_by_default": True,
+                        "galaxy_position": {"x": 0, "y": 0},
+                        "fields": [],
+                        "stargates": [],
+                        "stations": [],
+                        "highways": [],
+                        "skybox": "content/textures/missing.png",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(AssetLoadError, "Skybox fehlt"):
+                load_map_definition(root, "test_map")
 
     def test_existing_ship_and_module_definitions_load_by_id(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
@@ -187,8 +232,8 @@ class AssetLoaderTests(unittest.TestCase):
                         "name": "Example Ship",
                         "asset_type": "ship",
                         "schema_version": 1,
-                        "model": "models/example.obj",
-                        "anchors": "models/example.anchors.json",
+                        "model": "content/models/example.obj",
+                        "anchors": "content/models/example.anchors.json",
                         "modules": [{"anchor_id": "slot_01", "module_id": "example_module"}],
                         "configs": {},
                     }
@@ -211,10 +256,10 @@ class AssetLoaderTests(unittest.TestCase):
                         "name": "Example Ship",
                         "asset_type": "ship",
                         "schema_version": 1,
-                        "model": "models/missing.obj",
-                        "textures": {"diffuse": "textures/missing.png"},
-                        "materials": {"mtl": "materials/missing.mtl"},
-                        "anchors": "models/example.anchors.json",
+                        "model": "content/models/missing.obj",
+                        "textures": {"diffuse": "content/textures/missing.png"},
+                        "materials": {"mtl": "content/materials/missing.mtl"},
+                        "anchors": "content/models/example.anchors.json",
                         "modules": [{"anchor_id": "slot_01", "module_id": "example_module"}],
                         "configs": {},
                     }

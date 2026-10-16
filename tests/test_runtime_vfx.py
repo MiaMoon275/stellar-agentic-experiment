@@ -9,6 +9,27 @@ from game.weapons import ProjectileTarget, WeaponConfig, WeaponMount, WeaponSyst
 
 
 class RuntimeVfxIntegrationTests(unittest.TestCase):
+    def test_runtime_starts_in_empty_unbounded_map_with_loaded_skybox(self) -> None:
+        runtime = GameRuntime(headless=True)
+        try:
+            self.assertEqual(runtime.map_definition.id, "sol")
+            self.assertEqual(runtime.map_definition.galaxy_position, (0, 0))
+            self.assertEqual(runtime.test_world_root, None)
+            self.assertEqual(runtime.cube_ids, ())
+            self.assertEqual(runtime.collision_obstacles, ())
+            self.assertIsNone(runtime.world_bounds)
+            self.assertEqual(tuple(target.id for target in runtime.target_manager.objects()), ("player_ship_01",))
+            self.assertIsNotNone(runtime.skybox)
+            self.assertEqual(runtime.skybox.getName(), "map-skybox")
+            self.assertIsNotNone(runtime.skybox.getTexture())
+            self.assertEqual(
+                runtime.map_definition.skybox_path,
+                runtime.project_root / "content/textures/skyboxes/purple-glow.png",
+            )
+            runtime._assert_scene()
+        finally:
+            runtime.close_runtime()
+
     def test_profile_showcase_does_not_create_gameplay_projectiles(self) -> None:
         runtime = GameRuntime(headless=True)
         try:

@@ -48,7 +48,7 @@ class EngineEffectTests(unittest.TestCase):
         self.assertEqual(set(self.visual["layers"]), {"core", "shell"})
 
     def test_emitter_is_at_the_booster_rear_envelope(self) -> None:
-        metadata = Path(__file__).resolve().parents[1] / "models/ships/modules/Booster-Mk1/Booster-Mk1.module.json"
+        metadata = Path(__file__).resolve().parents[1] / "content/models/ships/modules/Booster-Mk1/Booster-Mk1.module.json"
         envelope = json.loads(metadata.read_text(encoding="utf-8"))["envelope"]
         self.assertEqual(self.visual["emitter_offset"][1], envelope["min"][1])
 

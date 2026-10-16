@@ -3,17 +3,17 @@
   "name": "Blaster-Mk1",
   "asset_type": "module",
   "schema_version": 1,
-  "model": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj",
+  "model": "content/models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj",
   "textures": {
-    "diffuse": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.png"
+    "diffuse": "content/models/ships/modules/Blaster-Mk1/Blaster-Mk1.png"
   },
   "materials": {
-    "mtl": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.mtl"
+    "mtl": "content/models/ships/modules/Blaster-Mk1/Blaster-Mk1.mtl"
   },
   "module_type": "weapon_forward",
-  "mount_metadata": "models/ships/modules/Blaster-Mk1/Blaster-Mk1.module.json",
+  "mount_metadata": "content/models/ships/modules/Blaster-Mk1/Blaster-Mk1.module.json",
   "sounds": {
-    "fire": "sounds/laserSmall_000.ogg"
+    "fire": "content/sounds/laserSmall_000.ogg"
   },
   "configs": {
     "effect_id": "blaster_pulse",

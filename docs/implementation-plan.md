@@ -23,7 +23,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** All five anchors checked visually/automatically, textures visible and resource mapping documented.
 
 ## P3 - Test world and collisions
-- **Status:** Implemented deterministic station/gate/enemy/neutral placeholders with stable IDs, categories and sphere radii; swept ship-sphere contacts stop translation, and the fixed world bounds clamp the ship. Registry, raycast selection and target feedback remain unimplemented (later interaction work); the scale cubes remain visual references only.
+- **Status:** The deterministic test-world builder and independent flight-constraint tests remain available for isolated checks. Startup loads the empty `sol` map and does not add test objects, test-world bounds or test-world collisions.
 - **Goal:** Build a fixed spatial test environment.
 - **Prerequisites:** P2.
 - **Systems:** World setup, test objects, collision, bounds, debug axes.
@@ -108,3 +108,11 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Acceptance criteria:** The reticle uses the same screen coordinate as the firing ray; each muzzle aims at the common ray hit point or stable 1000 m fallback; projectile collision, range, cooldown, cone and confirmed damage remain authoritative; the optional engine plume is aligned to its module, varies smoothly with commanded throttle, stops births at zero and preserves old profiles without the optional field.
 - **Planned tests:** Focused weapon, engine-effect, runtime-VFX and loader tests; `python -B -m unittest discover -s tests -v`; `python -B main.py --validate`; visible desktop checks of reticle alignment, plume scaling, rotation and module cleanup.
 - **Definition of done:** Automated checks and headless validation pass, visible behavior is reviewed, docs state any remaining unsupported effect families, and the package is closed by review round 3 at the latest. This package does not claim beam, kinetic, rocket, shield-surface or explosion gameplay absent authoritative events and corresponding schemas.
+
+## P12 - Content root and empty starting map
+- **Status:** Implemented. Project models, sounds and textures are under `content/`; startup loads `assets/sols/sol/map.json` and renders its `content/textures/skyboxes/purple-glow.png` skybox.
+- **Goal:** Start the player in an empty, unbounded map at galaxy position `(0, 0)`.
+- **Systems:** Map asset loading, startup scene construction, resource paths and skybox rendering.
+- **Acceptance:** All map content lists are empty; the map is unowned; the player ship and gameplay systems remain; startup adds no test-world collisions or bounds; map and skybox paths are validated.
+- **Verification:** Focused asset-loader and runtime integration checks, full unittest discovery and `python -B main.py --validate`.
+- **Definition of done:** The map asset is loaded rather than duplicated in runtime constants, skybox rendering follows the JSON resource, project-owned resource references use `content/`, and test-world construction remains separate.

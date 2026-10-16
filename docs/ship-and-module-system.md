@@ -5,7 +5,7 @@ Versioned game asset definitions are stored separately from models and technical
 
 | Asset ID | Definition | Existing resources |
 |---|---|---|
-| `interceptor_mk1` | `assets/ships/interceptor_mk1/ship.json` | Hull OBJ/PNG and `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` |
+| `interceptor_mk1` | `assets/ships/interceptor_mk1/ship.json` | Hull OBJ/PNG and `content/models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` |
 | `blaster_mk1` | `assets/ships/modules/blaster_mk1/module.json` | OBJ/PNG and `Blaster-Mk1.module.json` |
 | `sentinel_mk1` | `assets/ships/modules/sentinel_mk1/module.json` | OBJ/PNG and `Sentinel-Mk1.module.json` |
 | `booster_mk1` | `assets/ships/modules/booster_mk1/module.json` | OBJ/PNG and `Booster-Mk1.module.json` |
@@ -23,15 +23,15 @@ The repository contains one ship and three module types. Read measurements and o
 
 | Asset | Format and verified metadata |
 |---|---|
-| `models/ships/Interceptor-Mk1/Interceptor-Mk1.obj` | OBJ hull with matching MTL and PNG files |
-| `models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` | `modelweaver.anchors.v1`, meters, forward `+Y`, five anchors |
+| `content/models/ships/Interceptor-Mk1/Interceptor-Mk1.obj` | OBJ hull with matching MTL and PNG files |
+| `content/models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` | `modelweaver.anchors.v1`, meters, forward `+Y`, five anchors |
 | `assets/ships/interceptor_mk1/ship.json` | Project-relative hull, texture and anchor references, loadout and flight tuning (asset schema v1) |
 | `assets/weapon_effects/blaster_pulse/effect.json` | `weapon_effect` visual referenced by `blaster_mk1` |
 | `assets/weapon_effects/sentinel_burst/effect.json` | `weapon_effect` visual referenced by `sentinel_mk1` |
 | `assets/engine_effects/booster_exhaust/effect.json` | `engine_effect` visual referenced by `booster_mk1` |
-| `models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj` and `.module.json` | `weapon_forward`, class S, `modelweaver.module.v1` |
-| `models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.obj` and `.module.json` | `weapon_turret`, class S |
-| `models/ships/modules/Booster-Mk1/Booster-Mk1.obj` and `.module.json` | `engine`, class M |
+| `content/models/ships/modules/Blaster-Mk1/Blaster-Mk1.obj` and `.module.json` | `weapon_forward`, class S, `modelweaver.module.v1` |
+| `content/models/ships/modules/Sentinel-Mk1/Sentinel-Mk1.obj` and `.module.json` | `weapon_turret`, class S |
+| `content/models/ships/modules/Booster-Mk1/Booster-Mk1.obj` and `.module.json` | `engine`, class M |
 
 Each model group also has an MTL reference to its PNG texture. JSON metadata includes pivot, forward, up, mount face and envelope; the Sentinel additionally specifies `swept_radius`.
 

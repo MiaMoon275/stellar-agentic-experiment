@@ -129,7 +129,7 @@ class ModelViewer(ShowBase):
         self.azimuth = 0.7
         self.elevation = 0.35
         self.previous_mouse = None
-        self.models_root = Path(__file__).resolve().parent / "models"
+        self.models_root = Path(__file__).resolve().parent / "content" / "models"
         self.model_paths: list[Path] = []
         self.model_center = Vec3(0, 0, 0)
         self.anchors: list[dict] = []
@@ -270,7 +270,7 @@ class ModelViewer(ShowBase):
         self.module_list.bind("<<ListboxSelect>>", self._on_module_selected)
         tk.Label(
             editor,
-            text="Objekte aus models/",
+            text="Objekte aus content/models/",
             anchor="w",
             background="#172024",
             foreground="#aab9b8",
@@ -442,7 +442,7 @@ class ModelViewer(ShowBase):
             )
         else:
             self.status.configure(
-                text="Keine OBJ-Modelle in models/ gefunden",
+                text="Keine OBJ-Modelle in content/models/ gefunden",
                 foreground="#aab9b8",
             )
 

@@ -13,7 +13,7 @@ Principles:
 - Panda3D `NodePath` objects belong to the scene/presentation layer; game rules and resource metadata do not depend on widgets.
 
 ## Runtime and data flow
-The runtime entry point is `main.py`; `game/runtime.py` owns the `ShowBase` window, one replaceable scene root, input adaptation and the flight/camera task. `game/flight.py` owns authoritative ship state and movement integration; `game/follow_camera.py` reads that state for presentation. `game/obj_pipeline.py` owns model NodePaths and asset loading, while `game/test_world.py` owns deterministic visual reference geometry.
+The runtime entry point is `main.py`; `game/runtime.py` loads the starting map and owns the `ShowBase` window, one replaceable scene root, input adaptation and the flight/camera task. `game/flight.py` owns authoritative ship state and movement integration; `game/follow_camera.py` reads that state for presentation. `game/obj_pipeline.py` owns model NodePaths and asset loading, while `game/test_world.py` remains a separately callable deterministic test-scene builder.
 
 ```mermaid
 flowchart LR
@@ -39,7 +39,7 @@ Each flight task update translates device state to a neutral input snapshot, upd
 | World/object registry | Registered objects, IDs, categories, lifecycle and selected target | Widget state or flight input |
 | Input adapter | Key/mouse state, UI focus priority, actions | Persistent widget or ship-NodePath mutations |
 | Flight controller | User speed input and rotation/maneuver inputs | Camera or UI layout |
-| Movement simulation | Actual velocity, position, ship-profile acceleration/braking, simple collisions/bounds, time step | Rendering and widget queries |
+| Movement simulation | Actual velocity, position, ship-profile acceleration/braking, time step; optional scene-specific constraints | Rendering and widget queries |
 | Ship/module adapter | JSON asset definitions, model resources, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
 | Weapon logic | Fire request, cooldown, optional energy/ammo and projectile events | Device polling |
 | Camera controller | Normal/travel/idle pose and smoothing | Ship movement or propulsion values |
@@ -53,9 +53,9 @@ At minimum, keep simple data models for `ShipState`, `WorldObject`/`Targetable` 
 A target needs a stable ID, category, display name, world reference and only the status values available for its type. An unmeasured shield value is `unavailable`, not an invented reading. HUD and object list consume the same target state.
 
 ## Scene and object lifecycle
-At startup, `game/asset_loader.py` loads versioned ship/module definitions by ID and validates project-relative resources. `game/ship_assembly.py` resolves the selected ship's declared modules against its anchor metadata before the runtime creates the scene root, test world and mounted ship. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding a test scene must not leave duplicate objects or modules. Asset definitions are immutable; per-instance flight values live in `FlightState`. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; headless validation constructs the same deterministic scene without a visible camera task.
+At startup, `game/asset_loader.py` loads the versioned `sol` map and ship/module definitions by ID and validates project-relative resources. The runtime renders the map's optional equirectangular skybox and assembles the ship without adding test-world content, flight bounds or test-object collisions. `game/ship_assembly.py` resolves the selected ship's declared modules against its anchor metadata. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding must not leave duplicate objects or modules. Asset definitions are immutable; per-instance flight values live in `FlightState`. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; headless validation constructs the same deterministic map scene without a visible camera task.
 
-Static faction/world requirements and weapon/engine effect assets are specified in [Asset Systems](asset-system.md). Faction, map, field, stargate, station and highway types are not currently supported by the loader. Effect definitions are resolved from module `effect_id` references and supply immutable projectile or exhaust visuals; engine effects read the target throttle while mutable per-session state remains separate.
+Static map assets and weapon/engine effect assets are specified in [Asset Systems](asset-system.md). The loader supports versioned map definitions and validates optional project-relative skybox resources; only empty map content lists are currently supported by startup. Factions, fields, stargates, stations and highways remain future systems. Effect definitions are resolved from module `effect_id` references and supply immutable projectile or exhaust visuals; engine effects read the target throttle while mutable per-session state remains separate.
 
 `game/vfx.py` owns shared transient sprite rendering, radial/ring textures, fade timing and pooling. Weapon logic emits projectile/hit data; the runtime applies confirmed damage before requesting impact presentation. VFX nodes never participate in aiming, collision or damage. Effect assets configure the currently supported energy-projectile and engine-particle layers; unsupported weapon families remain outside gameplay until authoritative simulation events exist. Engine particles use two configured systems per module, with the global Panda particle manager owning frame updates and cleanup bounded by the scene lifecycle.
 
@@ -73,7 +73,7 @@ The world registry is authoritative for target ID. Raycast hits and list selecti
 ## HUD and resources
 Use Panda3D DirectGUI for the new HUD and windows. Tkinter in the viewer is not a game runtime dependency. The viewer provides verified references for OBJ triangle construction, textures, lighting, camera orbit and anchor orientation. See [Test World and Rendering](test-world-and-rendering.md).
 
-Resolve asset definitions by stable ID and their resources relative to the project root derived from the runtime source path, not the current working directory. `game/asset_loader.py` validates JSON structure, schema version, required fields and referenced files; a load error identifies the resource and cause. A visual placeholder must not masquerade as the original asset. `requirements.txt` pins Panda3D 1.10.16, matching the verified active environment for the initial runtime.
+Resolve asset definitions by stable ID and their resources relative to the project root derived from the runtime source path, not the current working directory. Project models, sounds and textures are stored beneath `content/`. `game/asset_loader.py` validates JSON structure, schema version, required fields and referenced files; a load error identifies the resource and cause. A visual placeholder must not masquerade as the original asset. `requirements.txt` pins Panda3D 1.10.16, matching the verified active environment for the initial runtime.
 
 ## Configuration and debugging
 Keep validated gameplay defaults centralized. Debug readouts use actual runtime values. Test changes are bounded, visible and resettable, and use a distinct debug path. See [Debugging and Settings](debugging-and-settings.md).

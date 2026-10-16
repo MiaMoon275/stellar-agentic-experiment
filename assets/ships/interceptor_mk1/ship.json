@@ -3,14 +3,14 @@
   "name": "Interceptor-Mk1",
   "asset_type": "ship",
   "schema_version": 1,
-  "model": "models/ships/Interceptor-Mk1/Interceptor-Mk1.obj",
+  "model": "content/models/ships/Interceptor-Mk1/Interceptor-Mk1.obj",
   "textures": {
-    "diffuse": "models/ships/Interceptor-Mk1/Interceptor-Mk1.png"
+    "diffuse": "content/models/ships/Interceptor-Mk1/Interceptor-Mk1.png"
   },
   "materials": {
-    "mtl": "models/ships/Interceptor-Mk1/Interceptor-Mk1.mtl"
+    "mtl": "content/models/ships/Interceptor-Mk1/Interceptor-Mk1.mtl"
   },
-  "anchors": "models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json",
+  "anchors": "content/models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json",
   "modules": [
     { "anchor_id": "weapon_forward_01_S", "module_id": "blaster_mk1" },
     { "anchor_id": "weapon_forward_02_S", "module_id": "blaster_mk1" },

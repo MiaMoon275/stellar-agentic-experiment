@@ -1,0 +1,17 @@
+{
+  "id": "sol",
+  "name": "Sol",
+  "asset_type": "map",
+  "schema_version": 1,
+  "faction_id": null,
+  "visible_by_default": true,
+  "galaxy_position": {
+    "x": 0,
+    "y": 0
+  },
+  "fields": [],
+  "stargates": [],
+  "stations": [],
+  "highways": [],
+  "skybox": "content/textures/skyboxes/purple-glow.png"
+}

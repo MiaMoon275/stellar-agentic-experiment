@@ -13,7 +13,7 @@ class ShipAssemblyTests(unittest.TestCase):
         self.assertEqual(assembly.ship_texture_path.name, "Interceptor-Mk1.png")
         self.assertEqual(
             assembly.ship_texture_path.parent,
-            project_root / "models/ships/Interceptor-Mk1",
+            project_root / "content/models/ships/Interceptor-Mk1",
         )
         self.assertEqual(assembly.ship_id, "interceptor_mk1")
         self.assertEqual(assembly.ship_name, "Interceptor-Mk1")

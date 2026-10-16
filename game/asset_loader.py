@@ -56,6 +56,21 @@ class EngineEffectDefinition:
     definition_path: Path
     visual: Mapping[str, Any]
 
+
+@dataclass(frozen=True)
+class MapDefinition:
+    id: str
+    name: str
+    faction_id: str | None
+    visible_by_default: bool
+    galaxy_position: tuple[float, float]
+    fields: tuple[str, ...]
+    stargates: tuple[str, ...]
+    stations: tuple[str, ...]
+    highways: tuple[str, ...]
+    definition_path: Path
+    skybox_path: Path | None
+
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 _COMMON_FIELDS = {
     "id", "name", "asset_type", "schema_version", "model", "textures", "materials", "configs"
@@ -221,6 +236,77 @@ def load_asset_definition(
         sounds=MappingProxyType(sounds),
         module_type=module_type,
         mount_metadata_path=mount_metadata_path,
+    )
+
+
+def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
+    """Load a versioned map asset and validate its project-relative skybox resource."""
+    root = Path(project_root).expanduser().resolve()
+    if not isinstance(map_id, str) or not _ID_PATTERN.fullmatch(map_id):
+        raise AssetLoadError(f"Ungültige Map-ID: {map_id!r}")
+
+    definition_path = root / "assets" / "sols" / map_id / "map.json"
+    if not definition_path.is_file():
+        raise AssetLoadError(f"Map '{map_id}' nicht gefunden: {definition_path}")
+    data = _read_json(definition_path)
+    required_fields = {
+        "id", "name", "asset_type", "schema_version", "faction_id",
+        "visible_by_default", "galaxy_position", "fields", "stargates",
+        "stations", "highways",
+    }
+    if not isinstance(data, dict) or not required_fields <= set(data) or set(data) - required_fields - {"skybox"}:
+        raise AssetLoadError(f"Ungültige Map-Definition in {definition_path}: unerwartete oder fehlende Felder")
+    if data["id"] != map_id:
+        raise AssetLoadError(f"Map-ID in {definition_path} ist {data['id']!r}, erwartet {map_id!r}")
+    if data["asset_type"] != "map":
+        raise AssetLoadError(f"Ungültiger asset_type in {definition_path}: 'map' erwartet")
+    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+        raise AssetLoadError(f"Nicht unterstützte schema_version in {definition_path}: {data['schema_version']!r}")
+    if not isinstance(data["name"], str) or not data["name"].strip():
+        raise AssetLoadError(f"Ungültiger Anzeigename in {definition_path}")
+    faction_id = data["faction_id"]
+    if faction_id is not None and (
+        not isinstance(faction_id, str) or not _ID_PATTERN.fullmatch(faction_id)
+    ):
+        raise AssetLoadError(f"Ungültige faction_id in {definition_path}")
+    if not isinstance(data["visible_by_default"], bool):
+        raise AssetLoadError(f"Ungültiges visible_by_default in {definition_path}: Boolean erwartet")
+
+    galaxy_position = data["galaxy_position"]
+    if (
+        not isinstance(galaxy_position, dict)
+        or set(galaxy_position) != {"x", "y"}
+        or any(not _is_finite_number(galaxy_position[axis]) for axis in ("x", "y"))
+    ):
+        raise AssetLoadError(f"Ungültige galaxy_position in {definition_path}: endliche x/y-Werte erwartet")
+
+    contents: dict[str, tuple[str, ...]] = {}
+    for content_field in ("fields", "stargates", "stations", "highways"):
+        values = data[content_field]
+        if not isinstance(values, list) or any(
+            not isinstance(value, str) or not _ID_PATTERN.fullmatch(value)
+            for value in values
+        ):
+            raise AssetLoadError(f"Ungültige {content_field} in {definition_path}: Liste von Asset-IDs erwartet")
+        contents[content_field] = tuple(values)
+
+    skybox_path = (
+        _resource_path(root, data["skybox"], "Skybox", definition_path)
+        if "skybox" in data
+        else None
+    )
+    return MapDefinition(
+        id=map_id,
+        name=data["name"],
+        faction_id=faction_id,
+        visible_by_default=data["visible_by_default"],
+        galaxy_position=(galaxy_position["x"], galaxy_position["y"]),
+        fields=contents["fields"],
+        stargates=contents["stargates"],
+        stations=contents["stations"],
+        highways=contents["highways"],
+        definition_path=definition_path,
+        skybox_path=skybox_path,
     )
 
 

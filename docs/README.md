@@ -3,7 +3,7 @@
 ## Purpose and scope
 This documentation is the authoritative technical foundation for a playable 3D arcade space-flight prototype built with Panda3D. It defines intended behavior and records which systems are implemented; proposed behavior is not evidence that code exists.
 
-As of 2026-10-15, the repository contains a Panda3D runtime entry point, versioned JSON assets for `Interceptor-Mk1`, its three module types, two layered weapon shot profiles and a Booster exhaust profile, a central asset-ID loader, a five-module assembly, a deterministic test world, arcade flight controls and a follow camera, plus P6 target selection, a screen-space weapon reticle, per-muzzle convergent aiming, projectiles and prototype shield/hull damage. Weapon muzzle, confirmed impact and destruction visuals use a shared bounded sprite VFX pool; the Booster combines profiled particle layers with an optional throttle-scaled plume mesh. All supported visuals are data-driven and module audio uses OpenAL exclusively. Kinetic, beam, rocket and explosive-weapon gameplay remain unsupported. Panda3D 1.10.16 is pinned in `requirements.txt`. The broader HUD, object-list and window-management systems are not implemented.
+As of 2026-10-16, the repository contains a Panda3D runtime entry point, a loaded empty starting map (`sol`) with a JSON-configured skybox, versioned JSON assets for `Interceptor-Mk1` and its three module types, weapon/engine effects, a central asset loader, a five-module assembly, arcade flight controls and a follow camera, plus target selection, a screen-space weapon reticle, per-muzzle convergent aiming, projectiles and prototype shield/hull damage. Project models, sounds and textures live under `content/`. The deterministic test-world builder remains available for isolated checks but is not part of startup. Weapon muzzle, confirmed impact and destruction visuals use a shared bounded sprite VFX pool; the Booster combines profiled particle layers with an optional throttle-scaled plume mesh. Module audio uses OpenAL exclusively. Kinetic, beam, rocket and explosive-weapon gameplay remain unsupported. Panda3D 1.10.16 is pinned in `requirements.txt`. The broader HUD, object-list and window-management systems are not implemented.
 
 ## Authority and precedence
 1. [Quality and Acceptance](quality-and-acceptance.md) defines measurable completion criteria.
@@ -30,7 +30,7 @@ If documents conflict, record and resolve the discrepancy in `decisions-and-open
 - [Decisions and Open Questions](decisions-and-open-questions.md)
 
 ## Topic dependencies
-Resource integration and coordinate conventions underpin ship assembly, static world assets and the test world. The static world/faction asset system is documented as a future requirement; only ship and module definitions are currently loaded as assets. The test world enables repeatable flight and camera checks. The interaction system and object registry provide one target state to both the HUD and object list. Window management extends the GUI without owning flight or game logic. Debug tools read system state and must not modify it implicitly.
+Resource integration and coordinate conventions underpin ship assembly, static world assets and the test world. Map definitions, including empty-content maps and optional skybox resources, are loaded as assets. Fields, factions and map-content behavior beyond empty maps remain future work. The test-world builder enables repeatable flight and camera checks independently from startup. The interaction system and object registry provide one target state to both the HUD and object list. Window management extends the GUI without owning flight or game logic. Debug tools read system state and must not modify it implicitly.
 
 ```mermaid
 flowchart TD
@@ -46,7 +46,7 @@ flowchart TD
 ```
 
 ## Current status
-- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the fully mounted and target-registered `Interceptor-Mk1`; fixed test objects with swept-sphere ship collisions and world bounds; independent camera-ray targeting, a reticle-driven aim point, per-muzzle convergent projectiles and shield/hull damage; a background, reference grid, XYZ axes and noninteractive scale cubes; arcade flight controls; and a normal/travel/idle follow camera.
+- **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the loaded, empty `sol` map at galaxy position `(0, 0)` with a rendered `purple-glow.png` skybox; the fully mounted and target-registered `Interceptor-Mk1`; unbounded startup flight with no map-content collisions; independent camera-ray targeting, a reticle-driven aim point, per-muzzle convergent projectiles and shield/hull damage; a separate deterministic test-world builder; arcade flight controls; and a normal/travel/idle follow camera.
 - **Not present:** the broader HUD/status panels, object list, window management and game settings. A minimal weapon reticle is present; the separate joystick cross remains flight-control feedback.
 - **Not yet decided:** weapon/shield balance values and later gameplay systems.
 

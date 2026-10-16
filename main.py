@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from game.asset_loader import AssetLoadError
 from game.obj_pipeline import ModelLoadError
 from game.runtime import GameRuntime
 from game.ship_assembly import AssemblyError
@@ -37,7 +38,7 @@ def main() -> int:
         print("Runtime gestartet. Escape beendet das Fenster.")
         runtime.run()
         return 0
-    except (AssemblyError, ModelLoadError, OSError, RuntimeError, AssertionError) as error:
+    except (AssetLoadError, AssemblyError, ModelLoadError, OSError, RuntimeError, AssertionError) as error:
         print(f"Runtime-Fehler: {error}", file=sys.stderr)
         return 1
     finally:
