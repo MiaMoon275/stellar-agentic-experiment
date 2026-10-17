@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,6 +150,11 @@ class GameRuntime(ShowBase):
         )
         loadPrcFileData("spacegame-audio", "audio-library-name p3openal_audio")
         self.ship_assembly = resolve_interceptor_assembly(self.project_root)
+        self._weapon_mount_active = {
+            module.anchor_id: True
+            for module in self.ship_assembly.modules
+            if module.weapon_config is not None
+        }
         self.scene_root: NodePath | None = None
         self.skybox: NodePath | None = None
         self.player_ship: NodePath | None = None
@@ -198,6 +204,8 @@ class GameRuntime(ShowBase):
         self._left_mouse_held = False
         self._left_mouse_dragged = False
         self._left_press_pixels: tuple[float, float] | None = None
+        self._hud_pointer_left_captured = False
+        self._hud_pointer_fire_captured = False
         self._fire_held = False
         self._window_focused = True
         self._actual_acceleration = Vec3(0, 0, 0)
@@ -477,10 +485,16 @@ class GameRuntime(ShowBase):
         if pressed:
             if not self._window_focused:
                 return
+            self._hud_pointer_left_captured = self._hud_owns_pointer()
+            if self._hud_pointer_left_captured:
+                return
             self._left_mouse_held = True
             self._left_mouse_dragged = False
             self._left_press_pixels = self._current_pointer_pixels()
         else:
+            if self._hud_pointer_left_captured:
+                self._hud_pointer_left_captured = False
+                return
             if not self._left_mouse_held:
                 return
             end_pixels = self._current_pointer_pixels()
@@ -500,7 +514,24 @@ class GameRuntime(ShowBase):
             self._left_press_pixels = None
 
     def _set_fire_held(self, pressed: bool) -> None:
+        if pressed:
+            self._hud_pointer_fire_captured = self._hud_owns_pointer()
+        if self._hud_pointer_fire_captured:
+            if not pressed:
+                self._hud_pointer_fire_captured = False
+            self._fire_held = False
+            return
         self._fire_held = pressed and self._window_focused
+
+    def _hud_owns_pointer(self) -> bool:
+        if self.hud is None:
+            return False
+        point = self._current_screen_point()
+        return point is not None and self.hud.pointer_over_weapon_panel((point.x, point.y))
+
+    def _set_weapon_mount_active(self, mount_id: str, active: bool) -> None:
+        if mount_id in self._weapon_mount_active:
+            self._weapon_mount_active[mount_id] = bool(active)
 
     def _adjust_speed_input(self, direction: int) -> None:
         adjust_speed_input(self.flight_state, direction, self.flight_config)
@@ -538,6 +569,8 @@ class GameRuntime(ShowBase):
         self._left_mouse_held = False
         self._left_mouse_dragged = False
         self._left_press_pixels = None
+        self._hud_pointer_left_captured = False
+        self._hud_pointer_fire_captured = False
         self._fire_held = False
         self.flight_state.mouse_was_held = False
         self.flight_state.horizon_recovery_active = False
@@ -615,6 +648,21 @@ class GameRuntime(ShowBase):
             target=self.target_manager.current_target(),
             speed=self.flight_state.velocity.length(),
         )
+        self.hud.update_weapon_mounts(
+            self._weapon_hud_entries(), self._set_weapon_mount_active
+        )
+
+    def _weapon_hud_entries(self) -> tuple[tuple[str, str, bool], ...]:
+        return tuple(
+            (
+                module.anchor_id,
+                f"{module.module_id.replace('_', ' ').title()} | "
+                f"{module.anchor_id.removeprefix('weapon_').replace('_', ' ').title()}",
+                self._weapon_mount_active[module.anchor_id],
+            )
+            for module in self.ship_assembly.modules
+            if module.weapon_config is not None
+        )
 
     def _update_targeting_display(self) -> None:
         if self.targeting_display is None:
@@ -639,13 +687,11 @@ class GameRuntime(ShowBase):
         target_motion = TargetMotionSnapshot(target.id, target.position, (0.0, 0.0, 0.0))
         launch = ShooterLaunchState(tuple(self.flight_state.velocity))
         player_status = self.damage_system.get("player_ship_01")
-        remaining_energy = (
-            player_status.energy if player_status is not None and player_status.energy is not None
-            else None
-        )
+        del player_status
         candidates: list[MountInterceptInput] = []
         for mount in self._mounted_weapons():
-            ready = self.weapon_system.mount_available(mount, remaining_energy)
+            if not mount.active:
+                continue
             candidate = MountInterceptInput(
                 mount_id=mount.id,
                 muzzle_position=tuple(mount.position),
@@ -654,8 +700,8 @@ class GameRuntime(ShowBase):
                 maximum_range=mount.config.range,
                 projectile_lifetime=mount.config.projectile_lifetime,
                 firing_cone_angle=mount.config.firing_cone_angle,
-                active=mount.active,
-                ready=ready,
+                active=True,
+                ready=True,
             )
             solution = calculate_mount_intercept(target_motion, candidate, launch)
             if solution is None:
@@ -665,12 +711,10 @@ class GameRuntime(ShowBase):
                 mount,
                 direction,
                 self._own_ship_path_blocked,
-                remaining_energy,
+                check_readiness=False,
             ):
                 continue
             candidates.append(candidate)
-            if remaining_energy is not None:
-                remaining_energy -= mount.config.energy_per_shot
         shared_lead = calculate_shared_lead(target_motion, candidates, launch)
         return Vec3(*shared_lead.position) if shared_lead is not None else None
 
@@ -726,6 +770,7 @@ class GameRuntime(ShowBase):
                     muzzle,
                     forward,
                     config,
+                    active=self._weapon_mount_active[module.anchor_id],
                     owner_id="player_ship_01",
                 )
             )

@@ -172,7 +172,7 @@ class RuntimeMouseAimTests(unittest.TestCase):
         self.assertEqual(first_direction, cursor_direction)
         self.assertEqual(self.runtime.weapon_system.projectiles[-1].direction, cursor_direction)
 
-    def test_lead_requires_stationary_known_target_and_ready_mount_without_auto_turn(self) -> None:
+    def test_lead_ignores_cooldown_and_energy_but_checks_mount_geometry(self) -> None:
         target = next(
             item for item in self.runtime.target_manager.objects()
             if item.category == "asteroid"
@@ -199,11 +199,8 @@ class RuntimeMouseAimTests(unittest.TestCase):
         self.assertIsNotNone(lead)
         self.assertEqual(self.runtime.flight_state.orientation, orientation)
         self.runtime.damage_system.get("player_ship_01").energy = 0.0
-        self.assertIsNone(self.runtime._current_shared_lead())
+        self.assertIsNotNone(self.runtime._current_shared_lead())
         self.runtime.damage_system.get("player_ship_01").energy = 1.0
-        self.runtime._own_ship_path_blocked = lambda *_args: True
-        self.assertIsNone(self.runtime._current_shared_lead())
-        self.runtime._own_ship_path_blocked = lambda *_args: False
         self.runtime.weapon_system.request_fire(
             True,
             Vec3(0, 1, 0),
@@ -212,11 +209,55 @@ class RuntimeMouseAimTests(unittest.TestCase):
             self.runtime._own_ship_path_blocked,
             available_energy=1.0,
         )
+        self.assertIsNotNone(self.runtime._current_shared_lead())
+        self.runtime._own_ship_path_blocked = lambda *_args: True
+        self.assertIsNone(self.runtime._current_shared_lead())
+        self.runtime._own_ship_path_blocked = lambda *_args: False
+        out_of_range = replace(config, range=20.0)
+        self.runtime._mounted_weapons = lambda: (
+            WeaponMount("lead-test", Vec3(0, 0, 8), Vec3(0, 1, 0), out_of_range),
+        )
+        self.assertIsNone(self.runtime._current_shared_lead())
+        self.runtime._mounted_weapons = lambda: (replace(mount, active=False),)
         self.assertIsNone(self.runtime._current_shared_lead())
 
         target.category = "enemy"
         self.assertIsNone(self.runtime._current_shared_lead())
         self.assertEqual(self.runtime.flight_state.orientation, orientation)
+
+    def test_hud_weapon_toggle_changes_runtime_mount_activity(self) -> None:
+        mount = self.runtime._mounted_weapons()[0]
+
+        self.runtime._set_weapon_mount_active(mount.id, False)
+
+        updated_mount = next(
+            item for item in self.runtime._mounted_weapons() if item.id == mount.id
+        )
+        self.assertFalse(updated_mount.active)
+        entry = next(item for item in self.runtime._weapon_hud_entries() if item[0] == mount.id)
+        self.assertFalse(entry[2])
+
+    def test_weapon_panel_mouse_input_does_not_select_or_fire(self) -> None:
+        class HudPointerCapture:
+            @staticmethod
+            def pointer_over_weapon_panel(_point: tuple[float, float]) -> bool:
+                return True
+
+            @staticmethod
+            def destroy() -> None:
+                pass
+
+        self.runtime.hud = HudPointerCapture()
+        selected_points = []
+        self.runtime._select_target_at = selected_points.append
+
+        self.runtime._set_left_mouse(True)
+        self.runtime._set_left_mouse(False)
+        self.runtime._set_fire_held(True)
+
+        self.assertFalse(self.runtime._left_mouse_held)
+        self.assertFalse(self.runtime._fire_held)
+        self.assertEqual(selected_points, [])
 
 
 if __name__ == "__main__":

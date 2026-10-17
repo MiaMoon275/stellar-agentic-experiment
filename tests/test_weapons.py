@@ -72,6 +72,37 @@ class WeaponSystemTests(unittest.TestCase):
         self.assertEqual(len(shots), 1)
         self.assertFalse(weapons.can_mount_fire(mount, Vec3(0, 1, 0), clear_path, 2.0))
 
+    def test_geometry_check_can_ignore_cooldown_and_energy(self) -> None:
+        mount = WeaponMount(
+            "geometry-only",
+            Vec3(0, 0, 0),
+            Vec3(0, 1, 0),
+            make_config(firing_cone_angle=20.0, energy_per_shot=2.0),
+        )
+        weapons = WeaponSystem()
+        clear_path = lambda *_: False
+        blocked_path = lambda *_: True
+        weapons.request_fire(
+            True, Vec3(0, 1, 0), (mount,), 0.0, clear_path, available_energy=2.0
+        )
+
+        self.assertFalse(weapons.can_mount_fire(mount, Vec3(0, 1, 0), clear_path, 2.0))
+        self.assertTrue(
+            weapons.can_mount_fire(
+                mount, Vec3(0, 1, 0), clear_path, 0.0, check_readiness=False
+            )
+        )
+        self.assertFalse(
+            weapons.can_mount_fire(
+                mount, Vec3(1, 0, 0), clear_path, check_readiness=False
+            )
+        )
+        self.assertFalse(
+            weapons.can_mount_fire(
+                mount, Vec3(0, 1, 0), blocked_path, check_readiness=False
+            )
+        )
+
     def test_fire_is_independent_from_target_selection(self) -> None:
         targets = TargetManager()
         targets.register(TargetObject("enemy", "Enemy", "enemy", (0, 20, 0), 2))

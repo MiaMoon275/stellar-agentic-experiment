@@ -169,6 +169,14 @@ class TargetingDisplay:
             return False, Point2(), Vec3()
         camera_position = self._camera.getRelativePoint(self.world_root, Point3(world_position))
         screen_position = Point2()
+        if camera_position.y <= 0.0:
+            front_facing_direction = Point3(
+                camera_position.x, -camera_position.y, camera_position.z
+            )
+            self._lens.project(front_facing_direction, screen_position)
+            if abs(camera_position.x) + abs(camera_position.z) < 1e-8:
+                screen_position.set(1.0, 0.0)
+            return False, screen_position, Vec3(camera_position)
         visible = self._lens.project(camera_position, screen_position)
         return bool(visible), screen_position, Vec3(camera_position)
 
@@ -183,25 +191,40 @@ class TargetingDisplay:
         ):
             self._hide_target_frame()
             self.elements["offscreen"].hide()
+            self.target_dimensions_pixels = (0.0, 0.0)
             return
 
+        self.target_dimensions_pixels = (0.0, 0.0)
         world_position = Vec3(*target.position)
         projected, point, camera_position = self._project(world_position)
-        inside = projected and -1.0 <= point.x <= 1.0 and -1.0 <= point.y <= 1.0
-        if not inside:
+        if camera_position.y <= 0.0:
             self._hide_target_frame()
-            self._place_offscreen_indicator(point, camera_position)
+            self._place_offscreen_indicator(point)
+            return
+
+        radius = max(0.0, float(target.collision_radius))
+        _, horizontal_point = self._project_from_camera(camera_position + Vec3(radius, 0, 0))
+        _, vertical_point = self._project_from_camera(camera_position + Vec3(0, 0, radius))
+        projected_width = abs(horizontal_point.x - point.x) * self.viewport_width * 0.5
+        projected_height = abs(vertical_point.y - point.y) * self.viewport_height * 0.5
+        width_pixels = max(projected_width * 2, self.minimum_target_size_pixels)
+        height_pixels = max(projected_height * 2, self.minimum_target_size_pixels)
+        self.target_dimensions_pixels = (width_pixels, height_pixels)
+
+        half_width = width_pixels / self.viewport_width
+        half_height = height_pixels / self.viewport_height
+        intersects_viewport = (
+            point.x + half_width >= -1.0
+            and point.x - half_width <= 1.0
+            and point.y + half_height >= -1.0
+            and point.y - half_height <= 1.0
+        )
+        if not intersects_viewport:
+            self._hide_target_frame()
+            self._place_offscreen_indicator(point)
             return
 
         self.elements["offscreen"].hide()
-        radius = max(0.0, float(target.collision_radius))
-        horizontal_ok, horizontal_point = self._project_from_camera(camera_position + Vec3(radius, 0, 0))
-        vertical_ok, vertical_point = self._project_from_camera(camera_position + Vec3(0, 0, radius))
-        projected_width = abs(horizontal_point.x - point.x) * self.viewport_width * 0.5 if horizontal_ok else 0.0
-        projected_height = abs(vertical_point.y - point.y) * self.viewport_height * 0.5 if vertical_ok else 0.0
-        width_pixels = min(max(projected_width * 2, self.minimum_target_size_pixels), self.viewport_width * 0.9)
-        height_pixels = min(max(projected_height * 2, self.minimum_target_size_pixels), self.viewport_height * 0.9)
-        self.target_dimensions_pixels = (width_pixels, height_pixels)
         self._place_target_corners(point, width_pixels, height_pixels)
 
     def _project_from_camera(self, camera_position: Vec3) -> tuple[bool, Point2]:
@@ -230,12 +253,9 @@ class TargetingDisplay:
             sprite.setScale(corner_units)
             sprite.show()
 
-    def _place_offscreen_indicator(self, point: Point2, camera_position: Vec3) -> None:
-        direction_x = float(point.x)
+    def _place_offscreen_indicator(self, point: Point2) -> None:
+        direction_x = float(point.x) * self.aspect_ratio
         direction_z = float(point.y)
-        if camera_position.y <= 0.0:
-            direction_x = -camera_position.x
-            direction_z = -camera_position.z
         if abs(direction_x) + abs(direction_z) < 1e-8:
             direction_x, direction_z = 0.0, 1.0
         direction_length = (direction_x * direction_x + direction_z * direction_z) ** 0.5

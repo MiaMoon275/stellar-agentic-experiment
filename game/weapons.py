@@ -253,9 +253,13 @@ class WeaponSystem:
         direction: Vec3,
         path_blocked: Callable[[Vec3, Vec3, float], bool],
         available_energy: float | None | object = _ENERGY_RESERVE_UNSET,
+        *,
+        check_readiness: bool = True,
     ) -> bool:
-        """Apply the authoritative mount firing checks without spawning a projectile."""
-        if not self.mount_available(mount, available_energy):
+        """Check firing geometry, optionally including cooldown and energy readiness."""
+        if not mount.active:
+            return False
+        if check_readiness and not self.mount_available(mount, available_energy):
             return False
         aim_direction = Vec3(direction)
         if aim_direction.lengthSquared() < 1e-12:

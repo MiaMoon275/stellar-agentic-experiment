@@ -28,7 +28,7 @@ class StatusHudTests(unittest.TestCase):
             )
             self.assertTrue(hud._font_path.is_file())
             self.assertIsNotNone(hud._font)
-            self.assertEqual(len(hud._panel_slice_regions), 3)
+            self.assertEqual(len(hud._panel_slice_regions), 4)
             self.assertTrue(all(len(regions) == 9 for regions in hud._panel_slice_regions))
             self.assertTrue(all(node.getNumGeoms() == 9 for node in hud._panel_slice_geometry))
             regions = hud.nine_slice_grid(hud.PANEL_WIDTH, hud.PANEL_HEIGHT)
@@ -139,6 +139,12 @@ class StatusHudTests(unittest.TestCase):
                         max_width + 1e-6,
                         msg=f"{label['text']!r} exceeds its panel interior at aspect {aspect}",
                     )
+                    if aspect >= 0.55:
+                        self.assertGreaterEqual(
+                            label["text_scale"][0] * label.getParent().getSx(),
+                            hud.MIN_TEXT_SCALE - 1e-6,
+                            msg=f"{label['text']!r} falls below the shared minimum at aspect {aspect}",
+                        )
 
             hud.layout(16 / 9)
             title = hud._text_labels[0][0]
@@ -626,6 +632,9 @@ class StatusHudTests(unittest.TestCase):
                 row["count"]
                 for row in (hud._player_energy, hud._player_shield, hud._player_hull)
             )
+            speed_position = hud._player_speed.getPos()
+            speed_scale = hud._player_speed["text_scale"]
+            speed_panel_size = hud._speed_panel["frameSize"]
 
             for speed in (0, 888, 888888):
                 hud.update(None, player, None, speed=speed)
@@ -639,6 +648,9 @@ class StatusHudTests(unittest.TestCase):
                 )
 
                 self.assertEqual(hud._player_speed["text"], str(speed))
+                self.assertEqual(hud._player_speed.getPos(), speed_position)
+                self.assertEqual(hud._player_speed["text_scale"], speed_scale)
+                self.assertEqual(hud._speed_panel["frameSize"], speed_panel_size)
                 self.assertAlmostEqual(
                     (glyph_min_z + glyph_max_z) / 2,
                     -panel_height / 2,
@@ -698,6 +710,40 @@ class StatusHudTests(unittest.TestCase):
             self.assertEqual(hud.update.call_args.kwargs["speed"], 5.0)
         finally:
             runtime.close_runtime()
+
+    def test_weapon_panel_toggles_mounts_and_stays_within_viewport(self) -> None:
+        base = ShowBase(windowType="none")
+        hud = None
+        try:
+            hud = StatusHud(base.aspect2d, base.loader, PROJECT_ROOT)
+            toggles = []
+            hud.update_weapon_mounts(
+                (("weapon_forward_01_S", "Blaster Mk1 | Forward 01 S", True),
+                 ("weapon_turret_01_S", "Sentinel Mk1 | Turret 01 S", True)),
+                lambda mount_id, active: toggles.append((mount_id, active)),
+            )
+
+            hud._weapon_controls["weapon_forward_01_S"].commandFunc(None)
+
+            self.assertEqual(toggles, [("weapon_forward_01_S", False)])
+            self.assertTrue(hud.pointer_over_weapon_panel((0.95, -0.7)))
+            for aspect in (16 / 9, 4 / 3, 0.55):
+                hud.layout(aspect, 720)
+                self.assertGreaterEqual(hud._weapon_panel.getX(), -aspect - 1e-6)
+                self.assertLessEqual(
+                    hud._weapon_panel.getX()
+                    + hud._weapon_panel.getSx() * hud._weapon_panel["frameSize"][1],
+                    aspect + 1e-6,
+                )
+                self.assertGreaterEqual(
+                    hud._weapon_panel.getZ()
+                    + hud._weapon_panel.getSz() * hud._weapon_panel["frameSize"][2],
+                    -1.0 - 1e-6,
+                )
+        finally:
+            if hud is not None:
+                hud.destroy()
+            base.destroy()
 
     def test_runtime_forwards_panel_opacity_to_hud(self) -> None:
         runtime = GameRuntime(headless=True)

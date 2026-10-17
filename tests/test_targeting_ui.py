@@ -118,6 +118,76 @@ class TargetingDisplayTests(unittest.TestCase):
         self.assertTrue(indicator.isHidden())
         self.assertTrue(all(not self.display.elements[name].isHidden() for name in self.display.CORNER_NAMES))
 
+    def test_marker_keeps_projected_size_until_its_full_bounds_leave_view(self):
+        self.lens.setFov(90)
+        target = self.target(position=(9.8, 10.0, 9.8), radius=1.0)
+
+        self.update(target)
+
+        self.assertGreater(self.display.target_dimensions_pixels[0], self.display.minimum_target_size_pixels)
+        self.assertGreater(self.display.target_dimensions_pixels[1], self.display.minimum_target_size_pixels)
+        self.assertTrue(self.display.elements["offscreen"].isHidden())
+        self.assertTrue(all(not self.display.elements[name].isHidden() for name in self.display.CORNER_NAMES))
+        top_left = self.display.elements["target_top_left"]
+        top_right = self.display.elements["target_top_right"]
+        bottom_left = self.display.elements["target_bottom_left"]
+        bottom_right = self.display.elements["target_bottom_right"]
+        self.assertLess(top_left.getX(), top_right.getX())
+        self.assertLess(bottom_left.getX(), bottom_right.getX())
+        self.assertLess(top_left.getZ(), bottom_left.getZ())
+        self.assertLess(top_right.getZ(), bottom_right.getZ())
+
+        for position in (
+            (9.8, 10.0, 0.0),
+            (-9.8, 10.0, 0.0),
+            (0.0, 10.0, 9.8),
+            (0.0, 10.0, -9.8),
+            (-9.8, 10.0, 9.8),
+            (9.8, 10.0, -9.8),
+            (-9.8, 10.0, -9.8),
+        ):
+            self.update(self.target(position=position, radius=1.0))
+            self.assertTrue(self.display.elements["offscreen"].isHidden())
+            self.assertTrue(all(not self.display.elements[name].isHidden() for name in self.display.CORNER_NAMES))
+
+        self.update(self.target(position=(10.8, 10.0, 0.0), radius=1.0))
+
+        self.assertTrue(self.display.elements["offscreen"].isHidden())
+        self.assertTrue(all(not self.display.elements[name].isHidden() for name in self.display.CORNER_NAMES))
+
+        self.update(self.target(position=(13.0, 10.0, 0.0), radius=1.0))
+
+        self.assertFalse(self.display.elements["offscreen"].isHidden())
+        self.assertTrue(all(self.display.elements[name].isHidden() for name in self.display.CORNER_NAMES))
+
+        self.update(self.target())
+
+        self.assertTrue(self.display.elements["offscreen"].isHidden())
+        self.assertTrue(all(not self.display.elements[name].isHidden() for name in self.display.CORNER_NAMES))
+
+    def test_target_behind_camera_uses_camera_relative_direction(self):
+        self.lens.setFov(90)
+        self.update(self.target(position=(5.0, -10.0, 0.0)))
+
+        indicator = self.display.elements["offscreen"]
+        self.assertFalse(indicator.isHidden())
+        self.assertTrue(all(self.display.elements[name].isHidden() for name in self.display.CORNER_NAMES))
+        self.assertGreater(indicator.getX(), 0.0)
+
+        self.update(self.target(position=(5.0, -10.0, 4.0)))
+        self.assertGreater(indicator.getX(), 0.0)
+        self.assertGreater(indicator.getZ(), 0.0)
+
+        self.update(self.target(position=(-5.0, -10.0, 0.0)))
+        self.assertLess(indicator.getX(), 0.0)
+
+        self.update(self.target(position=(0.0, -10.0, -4.0)))
+        self.assertLess(indicator.getZ(), 0.0)
+
+        self.update(self.target(position=(0.0, -10.0, 0.0)))
+        self.assertGreater(indicator.getX(), 0.0)
+        self.assertAlmostEqual(indicator.getZ(), 0.0, places=5)
+
     def test_reticle_lead_and_target_visibility_are_separate(self):
         self.update(self.target())
         self.assertFalse(self.display.elements["player_reticle"].isHidden())
