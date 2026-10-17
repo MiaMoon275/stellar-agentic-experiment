@@ -1,0 +1,64 @@
+# Multiplayer Architecture
+
+## Scope and status
+Multiplayer is a future pure-multiplayer direction; the current prototype target remains single-player. The long-term goal is to design for at least 1,000 simultaneously active players, while making no capacity guarantee before implementation, profiling and realistic load tests. The repository currently has a Panda3D client/runtime only: no Gameserver, Django project, network transport, account service, persistent game database or distributed simulation.
+
+This document defines desired boundaries and questions, not a selected library, protocol, hosting topology or final server design.
+
+## Responsibility boundaries
+
+| Component | Candidate responsibility | Boundary |
+|---|---|---|
+| Game client | Input, presentation, responsive local feedback and non-authoritative display calculations | Does not authoritatively decide hits, damage, inventory, NPC outcomes or persistent state |
+| Python Gameserver | Authoritative real-time simulation for connected players and relevant active NPCs; validates actions and state transitions | Owns low-latency combat/movement decisions; communicates with persistence/backend services through explicit contracts |
+| Django backend | Candidate owner for account-facing services, management/configuration and suitable non-tick-critical application workflows | Should not automatically process every movement/projectile tick; exact responsibilities require measurement and design |
+| Persistent data store | Durable records for identities, NPC/world state, economy, missions and resolved events | Storage technology and consistency guarantees remain unselected |
+
+Shared deterministic rules should be renderer-independent and reusable where appropriate, including effective attributes, targeting, weapons, damage, navigation and movement constraints. Client use can support display and responsiveness; the authoritative server validates consequential state. Avoid letting Panda `NodePath`, GUI widgets or process globals become domain interfaces.
+
+## World simulation and authority
+Use the active/background simulation distinction specified by [NPC and World Simulation](npc-and-world-simulation.md). Avoid global work over every ship each tick. Spatial indexes should support relevant queries for ships, targets, projectiles and collisions. Interest/visibility filtering should avoid sending every world update to every client.
+
+The authoritative simulation must validate plausible state transitions using elapsed time and applicable movement/acceleration/turn rules. Legitimate discontinuities such as gates and highways must be explicit authorized transitions, not generic teleport exceptions. Event processing and persistence must prevent duplicate damage, loss, trade or route-danger outcomes.
+
+The first networked deployment need not be distributed across hosts. Keep process and ownership boundaries explicit so later partitioning is possible, but introduce no distributed infrastructure until measured load and failure requirements justify it.
+
+## Scalability goals and measurement
+At least 1,000 simultaneous players is an architectural target to pursue, not a verified capacity claim. Hundreds may be achievable with a suitable design, but that too requires profiling and load evidence. Performance depends on concentration by system as well as total population.
+
+Plan staged load tests covering evenly distributed players and an extreme single-system hotspot. Measure:
+
+- Simulation time per tick, tick delay and response latency.
+- Concurrent players/NPCs, active fights and projectiles per system.
+- Network messages and bytes per player and per spatial region.
+- CPU and memory, including worst-case collision/query work.
+- Database/persistence load, write amplification and recovery behavior.
+- System/zone population skew and handoff overhead.
+
+Use measurements to decide when to partition systems across processes or hosts. No benchmark result or fixed maximum is currently available.
+
+## Django and Gameserver relationship
+Django is the planned constant backend and must be considered in future design. A candidate split is Django for accounts, durable application data, management and non-real-time workflows, with the Python Gameserver owning low-latency authoritative simulation. Batch/event persistence may be appropriate, but transaction boundaries, update intervals and recovery behavior require explicit design. Django need not own every real-time position update.
+
+Plausibility checks should consider position, velocity, elapsed time, acceleration/turn limits and authorized transitions. Validate transitions against server-owned simulation or signed/authorized events rather than trusting a syntactically valid client value. Include gates/highways and other legitimate changes to avoid false positives. This is an architectural requirement, not an anti-cheat guarantee.
+
+## Simulation and persistence handoff
+Persistent actor state and the detailed active simulation must have a clear owner and a single transition protocol. Durable state should include only the fields needed to reconstruct a consistent active actor; resolved events need stable identity/idempotency so retries cannot apply an outcome twice. Use a controlled handoff for system/zone migration and ensure an actor cannot be active authoritatively in two places at once.
+
+Which process owns a system, how ownership is transferred, how failures recover in-flight state, and what consistency is required for each domain value remain open. The prototype should define modular contracts without implementing a multi-host cluster prematurely.
+
+## PvP questions deferred
+PvP-specific rules are intentionally deferred until server design begins and PvP behavior is concrete. Do not decide neutral-player attackability, security levels, faction penalties, group rules, ship-loss/recovery, respawn or harassment protection here. Maintain shared player/NPC combat rules and server authority so later PvP policy can be added without a second damage or hit system. See [Decisions and Open Questions](decisions-and-open-questions.md) for the decision timing.
+
+## Open decisions
+- Network transport/protocol, replication format and update frequencies.
+- Authority and prediction model for movement, firing, hits, damage and interactions.
+- Django API/service responsibilities, Gameserver/backend communication and persistence batching.
+- Data store, transaction and consistency requirements by domain.
+- System/zone ownership, spatial index design, handoff/failover and multi-process partitioning.
+- NPC simulation ownership and safe catch-up after downtime.
+- Load-test hardware, latency budgets, workload profiles and release thresholds.
+- PvP rules, deferred until server/PvP planning.
+
+## Implementation boundary
+No multiplayer technology is selected and no multiplayer code is present. Start with explicit domain contracts and measurement hooks; select dependencies and infrastructure only after focused design and representative tests. Do not claim scalability based on architecture intent alone.

@@ -1,7 +1,7 @@
 # Test World and Rendering
 
 ## Purpose
-The test world is a small, reproducible visual scene for isolated checks of asset integration, scale, flight and camera behavior. It is not the startup map; startup loads the empty, unbounded `sol` map. Selection and GUI checks remain future work.
+The test world is a small, reproducible visual scene for isolated checks of asset integration, scale, flight and camera behavior. It is not the startup map; startup loads the empty, unbounded `sol` map. Target selection, weapons and a compact status HUD exist in the runtime; the full object-list/window GUI and the future predictive lead system remain incomplete.
 
 ## Scene contents
 - A dark, spatially readable space background; use a restrained skybox or equivalent environment.

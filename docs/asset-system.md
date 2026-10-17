@@ -1,7 +1,7 @@
 # Asset Systems
 
 ## Scope and status
-This document defines requirements for static world/faction assets plus weapon and engine effect assets. The loader supports versioned ship/module, map, weapon-effect and engine-effect definitions. The first map is empty; faction, field, stargate, station and highway content behavior remains future work. Add asset types deliberately, without changing the meaning of existing schemas.
+This document defines requirements for static world/faction assets plus weapon and engine effect assets. The loader supports versioned ship/module, map, weapon-effect and engine-effect definitions. The first map is empty; faction, field, stargate, station and highway content behavior remains future work. NPC, trade, mission and multi-system definitions are not implemented. Add asset types deliberately, without changing the meaning of existing schemas. Combat values and target-state damage semantics are specified in [Combat and Balancing](combat-and-balancing.md); navigation and NPC asset needs are described in [Navigation and Autopilot](navigation-and-autopilot.md) and [NPC and World Simulation](npc-and-world-simulation.md).
 
 Static content is stored in individual JSON asset files and referenced by stable, unique IDs. Names and descriptions may change; IDs should remain stable so references do not break. Keep shared definitions immutable at runtime. Mutable reputation, discovery, damage and other play-session state belongs to runtime state, not shared asset files.
 
@@ -221,7 +221,7 @@ The effect consists of separate core and shell Panda3D SpriteParticleRenderer st
 The current `booster_mk1` module references `booster_exhaust`. The same engine asset is used for both installed Booster-Mk1 instances; changing the asset reference allows a different engine module to use another effect.
 
 ## Supported weapon boundary
-The runtime currently implements energy projectiles and shield/hull damage. It does not implement kinetic projectiles, beam simulation, rockets, explosions, material-dependent impacts, shield surfaces or collision normals. The effect schema keeps projectile, muzzle and impact profiles separate from gameplay values; additional families should be added only with their corresponding authoritative simulation events. A visual effect never changes targeting, collision or damage.
+The runtime currently implements energy-projectile visuals and prototype shield/hull damage. `energy_projectile` is an effect/projectile family, not a third damage category. The approved future damage rule has separate shield- and hull-damage weapon values selected by shield state; it is not yet implemented. The runtime does not implement kinetic projectiles, beam simulation, guided or unguided rockets, explosions, material-dependent impacts, shield surfaces or collision normals. The effect schema keeps projectile, muzzle and impact profiles separate from gameplay values; additional families should be added only with their corresponding authoritative simulation events. A visual effect never changes targeting, collision or damage.
 
 ## Validation and implementation boundary
 Load and validate each definition by stable ID, schema version, asset type, required fields, finite numeric values, ranges and typed references. Resolve all references before using the content; report the source asset and invalid reference on failure. Keep per-session discovery, reputation, alignment, docking permission and other mutable state outside static asset definitions.

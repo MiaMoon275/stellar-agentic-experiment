@@ -25,7 +25,7 @@ Wird ein ausgewähltes Objekt entfernt, löscht der `TargetManager` die Auswahl;
 ## Erweiterbarkeit und Sicherheit
 Gegner, Stationen, Tore und andere Objekte verwenden dasselbe Zielprotokoll. Klassenverhalten gehört nicht in GUI-Widgets. Ziele sind nicht automatisch angreifbar; Feuer und Auswahl sind getrennte Aktionen.
 
-## Independent weapon and target systems
+## Current prototype: independent weapon and target systems
 `TargetManager` verwaltet eindeutige Weltinstanzen und genau eine explizite Ziel-ID. Der Interaktionsadapter projiziert den Klick durch die aktive Panda3D-Kameralinse und wählt die nächste interaktive Kollisionssphäre; Leerraum löscht die Auswahl. Das Waffensystem liest diesen Zustand nicht.
 
 Das sichtbare, schlichte Waffenfadenkreuz folgt der aktuellen Mausposition und verwendet dieselbe Bildschirmkoordinate wie der Kamerastrahl. Während linker Maus-Capture aktiv ist, wird der physische Zeiger zentriert; das bewegliche Joystick-Kreuz bleibt ausschließlich Steuerungsfeedback und ist nicht das Waffenziel. Die Runtime bestimmt entlang des Kamerastrahls den Eintrittspunkt des nächsten aktiven, interaktiven registrierten Kollisionssphärenziels. Trifft der Strahl kein Ziel, liegt der Zielpunkt stabil 1000 m entlang des Strahls.
@@ -39,6 +39,36 @@ Vor dem Erzeugen wird die individuelle Mündungs-Zielstrecke gegen die transform
 Projektile ignorieren ihre Besitzerinstanz bei der Trefferprüfung. Ihre einmal berechnete Richtung bleibt nach dem Abschuss unverändert. Die Runtime zeichnet einen leuchtenden Kern mit kurzem Trail; Visual-Knoten werden aus einem auf 128 Einträge begrenzten Pool wiederverwendet. Fadenkreuz und Zielpunkt bestimmen keine Treffer oder Schäden: Kollision, Reichweite, Lebensdauer und bestätigtes Schadensereignis bleiben maßgeblich.
 
 Die rendererunabhängigen Komponenten liegen in `game/target_system.py`, `game/interaction.py`, `game/weapons.py` und `game/damage.py`; `game/runtime.py` adaptiert Kamerastrahlen, Zielpunkt-Schnitt, Montage-NodePaths, Fadenkreuz und Projektilvisuals.
+
+## Approved target behavior: main weapons and rockets
+The rules below describe the approved target design, not current runtime behavior. The current implementation above remains documented as the prototype baseline until a separately implemented and validated flight/weapon package replaces it.
+
+### Main weapons
+Front weapons and turrets use one shared HUD lead point for the currently selected valid moving target. The renderer-independent intercept calculation is planned for `game/targeting.py`; it is not present yet. Player HUD and NPC fire decisions use the same calculation. NPC intent, target priority, reaction time and deliberate inaccuracy remain separate from the shared hit and projectile rules.
+
+Compute a candidate intercept position per installed mount using target position and velocity, muzzle position and orientation, projectile parameters, and the launch-time world velocity of the shooter. Projectiles inherit the ship's world velocity at launch and then keep their fixed trajectory. This is the approved future motion model; current projectiles use configured speed in a fixed world direction and do not inherit ship motion.
+
+Only enabled and actually fire-ready main weapons may contribute. Exclude a mount if its orientation/cone cannot reach the target, its energy/state prevents firing, its shot is blocked by the firing ship, or it has no valid intercept solution. Apply the mount-specific valid firing geometry and projectile parameters before combining candidates. The shared point is the arithmetic mean of the remaining **world-space intercept positions**, never a mean of projectile speeds. If no eligible mount remains, hide/mark the main-weapon lead as unavailable; do not display a stale valid point. If user-visible presentation must distinguish unavailable from hidden, that is HUD design, not a fabricated aim solution.
+
+The HUD exposes manual enable/disable controls for main weapon mounts. Right mouse requests firing from enabled, ready front weapons and turrets; cooldown, cone, own-ship obstruction, projectile collision, range/lifetime and confirmed damage remain authoritative. These controls do not exist in the current HUD prototype.
+
+The shared point is a lead aid, not auto-aim. The player manually moves the screen-wide mouse cursor onto the displayed point. Do not move the cursor, rotate the ship automatically toward the point, or silently redirect a shot to the selected target. A shot follows the actual cursor/fire ray and mount rules. Its hit remains dependent on movement, projectile parameters, weapon alignment and collision.
+
+An arithmetic mean is the approved initial combination. It may be a compromise point rather than an exact intercept for each weapon. If representative test cases show it is unusable for substantially different weapons, propose an alternative candidate-combination rule in a separate change proposal; do not silently replace the required shared visible point.
+
+### Unguided rockets
+Unguided rockets do not home after launch and do not change their direction to follow target motion. They use the shared target selection and a distinct rocket lead calculation/crosshair, shown only if at least one suitable enabled unguided-rocket mount is available. Their calculation uses the rocket's own launch and projectile parameters and the approved shooter-velocity model. Space is the default fire key; the binding is configurable.
+
+### Guided missiles
+Guided missiles use the same selected target ID but have separate lock-on/acquisition state and steering after launch. Their fire key defaults to `R` and is configurable. The detailed acquisition conditions, lock state/loss, range and post-launch guidance behavior remain open and must be agreed before implementation. The common targeting module may supply reusable target/intercept data where useful; it does not replace missile-specific guidance.
+
+The existing project configuration is `userconfig.json` with `game/user_config.py`; no independent `keyconfig` exists. The proposed key bindings should extend the established configuration unless a separate key-configuration boundary is explicitly approved.
+
+### Invalid and unsupported solutions
+Only a mathematically valid candidate may enter the main-weapon mean or be shown as a valid unguided-rocket lead. No ready/effective mount or no valid candidate means no valid point for that weapon group. Mathematical intercept does not guarantee a collision: projectile world motion, flight controls, finite collision shapes, occlusion, range, lifetime and timing remain decisive. Guided-missile lock/steering is separate from this unguided solution.
+
+## Future implementation boundary
+The future input/cursor design is specified in [Flight Controls and Camera](flight-controls-and-camera.md). Main-weapon and rocket lead are presentation of renderer-independent calculation results; they do not own target selection, ship rotation, cursor movement or damage. Weapon activation/readiness and the candidate set must be a single authoritative state shared by HUD and simulation, avoiding mismatched displayed and fired mounts.
 
 ## Abnahmekriterien
 - Ein Klick auf ein interaktives Testobjekt wählt dessen eindeutige Instanz-ID; Asset-ID und Instanz-ID bleiben getrennt.

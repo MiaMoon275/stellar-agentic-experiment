@@ -1,6 +1,6 @@
 # Flight Controls and Camera
 
-This document defines required behavior and records the implemented flight controls and camera behavior.
+This document records implemented flight controls and the approved future mouse-aiming direction. Where a current behavior conflicts with that target, it is explicitly labelled as the current prototype implementation until a later, separately tested flight-control change replaces it.
 
 ## Coordinates and axes
 The module data declares meters and forward `+Y`; the viewer uses Z-up. The game therefore uses Z-up: ship forward is local `+Y`, right is `+X`, up is `+Z`. Keep orientation as a normalized quaternion and apply yaw, pitch, and roll increments around the ship's current local axes. Positive yaw uses local `+Z`, positive pitch local `+X`, and positive roll local `+Y`. Do not derive ship roll from a projected world-up vector; that reference is singular when forward points along world Z.
@@ -9,7 +9,7 @@ The module data declares meters and forward `+Y`; the viewer uses Z-up. The game
 
 | Input | Effect |
 |---|---|
-| Hold left mouse and move | A virtual joystick with an invisible centered 0.3 aspect2d-radius boundary; moving right yaws right and moving up pitches up. Displacement is clamped; a softened response curve gives finer pitch/yaw control near center while retaining full rate at the boundary. On release, the marker glides to center in sync with ship leveling and camera follow. |
+| Hold left mouse and move (current prototype) | A virtual joystick with an invisible centered 0.3 aspect2d-radius boundary; moving right yaws right and moving up pitches up. Displacement is clamped; a softened response curve gives finer pitch/yaw control near center while retaining full rate at the boundary. On release, the marker glides to center in sync with ship leveling and camera follow. This is not the approved final mouse-aim design. |
 | W / S | Vertical strafe along local `+Z` / `-Z`. |
 | A / D | Left / right strafe along local `-X` / `+X`. |
 | Q / E | Roll left / right about local `-Y` / `+Y`; angular velocity eases out on release. |
@@ -28,12 +28,21 @@ The ship moves forward along local `+Y` toward its user-selected speed input. Th
 - Mouse pitch/yaw uses a 1.3-power virtual-stick response curve and caps at 120 degrees/s at the 0.3 aspect2d joystick boundary, which has no visible rim. Q/E roll is time-based, eases toward a maximum 90 degrees/s, and eases out when released. Releasing the left mouse button smoothly levels pitch and roll against the world ecliptic while preserving the ship's actual horizontal world heading; near a vertical pole, the last stable heading is retained. The recovery time constant is configurable. Mouse-induced bank is capped at 18 degrees and returns as a relative local-roll offset, without measuring against world-up.
 - With speed input above zero, the ship continues toward its persistent target even when WASD is released. Setting the input to 0 removes the target immediately but lets actual velocity decay according to ship handling. Once stopped, neutral controls hold position, while explicitly held RCS controls can translate the ship.
 
-These values are tuning parameters. They do not permit changing zero-propulsion behavior, bindings or synchronized UI state.
+These are current tuning parameters. The approved mouse-aim redesign may replace the virtual-stick mapping, but does not by itself authorize changes to zero-propulsion behavior, the compatible flight axes, ship-profile movement, or synchronized UI state.
 
-## Mouse capture and conflicts
+## Current mouse capture and click behavior
 Mouse motion steers only while the left button is held and no GUI window owns input. A joystick marker is drawn over `aspect2d` without a visible outer ring; its position is mathematically clamped to a 0.3-unit radius and pitch/yaw rates use a softened 1.3-power response curve. On Windows, the hidden physical cursor is confined and recentered each update; releasing the button smoothly returns the marker to the center using the same time constant as attitude recovery and camera follow.
 
 Because left mouse also selects world objects, evaluate a click on release: movement below a small click threshold (initially 4 screen pixels) performs a raycast; movement beyond it is a flight-rotation gesture only. A GUI hit takes focus and does not rotate or fire. On focus loss, clear held input so keys cannot stick. Travel drive is a toggled state; the wheel does not change its state.
+
+## Approved future mouse aiming
+The target feel is inspired by Microsoft Freelancer without using its protected artwork, audio, game content or program code. The player moves the mouse cursor over the full screen as the flight-direction reference and manually places it on the displayed weapon lead point. The cursor is never moved automatically to the lead point, and the lead aid does not steer the ship or correct a shot.
+
+Do not constrain this control to the current 0.3-unit virtual-joystick circle. Mouse location/deviation controls desired ship direction and turn response, while the existing maximum-turn-rate principle can remain. Preserve the ship's Z-up, local `+Y` forward orientation, time-based movement, quaternion rotations, zero-speed behavior, and current ship-profile propulsion unless separately reviewed. Aim calculation and flight steering remain distinct internally but must compose into a coherent cursor/crosshair presentation without multiple competing visible cursors.
+
+The precise cursor reference mapping, response curve, whether turn rate depends on cursor displacement or angular error, dead zone, and whether left-button hold remains necessary are not specified by the approved design. Determine them by examining the current input adapter and validating a focused control prototype; do not invent a new small joystick boundary. Left-click target selection must continue to work without accidental steering or firing. Any temporary development cursor/diagnostic is removable or disableable in the final presentation.
+
+The current capture/recenter behavior and 0.3-unit stick remain facts about the existing runtime only. They must not be presented as the target design. See [Targeting and Interaction](targeting-and-interaction.md) for main-weapon lead, rocket crosshairs and firing responsibilities.
 
 ## Movement and travel drive
 Compute forward velocity toward the user speed input along local `+Y`. Independently compute RCS velocity from the normalized local `+/-X` and `+/-Z` inputs; combined RCS input never exceeds its ship-configured speed. With neutral WASD, the ship continues toward its selected speed while the input is above 0. Setting the input to 0 does not erase actual velocity: ordinary reductions decelerate according to the ship profile, and C applies the profile's emergency-stop deceleration to current translation. Rotation remains available during braking.
@@ -71,4 +80,4 @@ Follow camera pose with time-based smoothing; use the shortest quaternion path f
 
 `game/follow_camera.py` reads the flight state only. It follows from a base distance of 20 m behind/6 m above in normal and idle flight, aims 5 m forward and 3 m above the ship origin, and blends to a 26 m base distance and 78-degree FOV in travel. Actual speed relative to the active speed limit adds up to 8 m of setback, eased with a 0.35-second time constant. A single shortest-path orientation interpolation with a 0.2-second time constant drives the camera position offset, look point and up direction in both normal and travel flight. The resulting offsets are applied to the ship's current world position each frame, so the speed-based setback is bounded and cannot accumulate into translation lag. Auto-level recovery does not alter camera follow timing. Camera up follows the smoothed ship orientation, avoiding a world-up look-at singularity when the ship points vertically; the ship remains below screen center.
 
-Automated state checks: `python -m unittest discover -s tests -v`. Visible checks: run `python main.py`, increase the speed input with the wheel and confirm actual speed builds toward the target, steer with the mouse inside the centered joystick boundary, strafe with A/D and W/S, roll with Q/E, toggle travel with T and press C at speed. Verify C zeros the target immediately but brakes smoothly to rest within the active ship profile's stop time, rotation remains available during braking, and alt-tabbing clears held inputs. Manual mouse/focus and camera-feel checks require a visible desktop session.
+Automated state checks: `python -m unittest discover -s tests -v`. Existing visible checks: run `python main.py`, increase speed with the wheel, use the current captured virtual stick, strafe with A/D and W/S, roll with Q/E, toggle travel with T and press C at speed. Verify C zeros the target immediately but brakes smoothly to rest within the active ship profile's stop time, rotation remains available during braking, and alt-tabbing clears held inputs. A future mouse-aim acceptance check must verify full-screen cursor reach, steering response, manual cursor placement on the computed lead point, weapon firing through the actual cursor ray and continued target selection without input conflict. The existing mouse/focus behavior is not evidence that this future requirement is implemented.

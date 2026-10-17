@@ -18,9 +18,14 @@ If documents conflict, record and resolve the discrepancy in `decisions-and-open
 - [Vision and Scope](vision-and-scope.md)
 - [Architecture](architecture.md)
 - [Asset Systems](asset-system.md)
+- [Combat and Balancing](combat-and-balancing.md)
 - [Flight Controls and Camera](flight-controls-and-camera.md)
 - [Ship and Module System](ship-and-module-system.md)
 - [Targeting and Interaction](targeting-and-interaction.md)
+- [Navigation and Autopilot](navigation-and-autopilot.md)
+- [NPC and World Simulation](npc-and-world-simulation.md)
+- [Economy and Quests](economy-and-quests.md)
+- [Multiplayer Architecture](multiplayer-architecture.md)
 - [HUD and GUI](hud-and-gui.md)
 - [Window Management](window-management.md)
 - [Test World and Rendering](test-world-and-rendering.md)
@@ -31,6 +36,7 @@ If documents conflict, record and resolve the discrepancy in `decisions-and-open
 
 ## Topic dependencies
 Resource integration and coordinate conventions underpin ship assembly, static world assets and the test world. Map definitions, including empty-content maps and optional skybox resources, are loaded as assets. Fields, factions and map-content behavior beyond empty maps remain future work. The test-world builder enables repeatable flight and camera checks independently from startup. The interaction system and object registry provide one target state to both the HUD and object list. Window management extends the GUI without owning flight or game logic. Debug tools read system state and must not modify it implicitly.
+Future combat rules, navigation, autopilot, NPC simulation, economy and multiplayer boundaries are defined by the linked domain documents; they are design requirements, not evidence those systems exist.
 
 ```mermaid
 flowchart TD
@@ -48,6 +54,7 @@ flowchart TD
 ## Current status
 - **Present:** an interactive Wavefront OBJ viewer; a startable Panda3D runtime; a resource-aware OBJ/MTL/PNG loader; the loaded, empty `sol` map at galaxy position `(0, 0)` with a rendered `purple-glow.png` skybox; the fully mounted and target-registered `Interceptor-Mk1`; unbounded startup flight with no map-content collisions; independent camera-ray targeting, a reticle-driven aim point, per-muzzle convergent projectiles and shield/hull damage; a separate deterministic test-world builder; arcade flight controls; a normal/travel/idle follow camera; and a compact DirectGUI prototype for player and selected-target status.
 - **Not present:** the complete six-region HUD, object list, window management and game settings. The status prototype is not full P7; a minimal weapon reticle is also present, while the separate joystick cross remains flight-control feedback.
+- **Planned, not present:** screen-wide Freelancer-inspired mouse aiming and predictive lead display, multi-system navigation and autopilot, NPC AI and persistent/background world simulation, economy and quests, Django/backend integration, and multiplayer server/networking. The current single-player runtime does not implement these systems.
 - **Not yet decided:** weapon/shield balance values and later gameplay systems.
 
 The viewer uses Panda3D together with Tkinter, but Tkinter is only part of that tool. The game HUD uses Panda3D DirectGUI.

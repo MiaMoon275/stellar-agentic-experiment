@@ -5,6 +5,8 @@ Panda3D is the runtime and 3D engine. `main.py` starts the game runtime; `model-
 
 The active Python environment reports Panda3D 1.10.16. Without a project manifest this is not a reproducible project requirement. Pin and document the chosen dependency version before the first runtime milestone.
 
+The planned prototype scope includes NPCs, a populated multi-system world, basic economy/orders and persistent/background NPC simulation. None is implemented. Multiplayer is a later pure-multiplayer direction; there is no Django project, Gameserver, network transport, persistent game database or distributed simulation in the current repository. See [NPC and World Simulation](npc-and-world-simulation.md), [Economy and Quests](economy-and-quests.md), and [Multiplayer Architecture](multiplayer-architecture.md).
+
 Principles:
 - One game state owns authoritative data; UI and camera only present or consume it.
 - Simulation is time-based and independent of render frequency.
@@ -42,6 +44,12 @@ Each flight task update translates device state to a neutral input snapshot, upd
 | Movement simulation | Actual velocity, position, ship-profile acceleration/braking, time step; optional scene-specific constraints | Rendering and widget queries |
 | Ship/module adapter | JSON asset definitions, model resources, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
 | Weapon logic | Fire request, cooldown, optional energy/ammo and projectile events | Device polling |
+| Targeting calculation (planned) | Intercept candidates for eligible mounts and the shared main-weapon lead point | HUD drawing, target selection policy or NPC intent |
+| Pathfinding (planned) | Route graph, distance cost, viable legs, intermediate stops and obstacle-aware route result | Ship steering or interaction execution |
+| Autopilot (planned) | Route following, course correction and arrival state | Route choice, NPC intent or interaction authorization |
+| NPC AI (planned) | Role, objective, combat/escape choice and use/resumption of shared systems | Separate movement, hit, navigation or damage rules |
+| Economy/orders (planned) | Trade/mining/order rules and persistent progress contracts | Scene presentation or ship steering |
+| Multiplayer authority (future) | Authoritative consequential state and explicit persistence/backend boundary | Client-authored hits or unvalidated durable state |
 | Camera controller | Normal/travel/idle pose and smoothing | Ship movement or propulsion values |
 | HUD/object list | Presentation of read-only state and UI actions | Authoritative target or ship values |
 | Window manager | Visibility, focus, Z-order, position and docking state | Game logic or ship input interpretation |
@@ -57,6 +65,8 @@ At startup, `game/asset_loader.py` loads the versioned `sol` map and ship/module
 
 Static map assets and weapon/engine effect assets are specified in [Asset Systems](asset-system.md). The loader supports versioned map definitions and validates optional project-relative skybox resources; only empty map content lists are currently supported by startup. Factions, fields, stargates, stations and highways remain future systems. Effect definitions are resolved from module `effect_id` references and supply immutable projectile or exhaust visuals; engine effects read the target throttle while mutable per-session state remains separate.
 
+Future pathfinding, autopilot, NPC intent/combat, economy/orders and persistent simulation must communicate through data/state interfaces rather than scene nodes. Proposed module boundaries are described in their domain documents; those modules and their APIs do not exist yet.
+
 `game/vfx.py` owns shared transient sprite rendering, radial/ring textures, fade timing and pooling. Weapon logic emits projectile/hit data; the runtime applies confirmed damage before requesting impact presentation. VFX nodes never participate in aiming, collision or damage. Effect assets configure the currently supported energy-projectile and engine-particle layers; unsupported weapon families remain outside gameplay until authoritative simulation events exist. Engine particles use two configured systems per module, with the global Panda particle manager owning frame updates and cleanup bounded by the scene lifecycle.
 
 Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
@@ -70,6 +80,8 @@ The camera reads ship pose, velocity and propulsion mode, smooths one shortest-p
 ## Targeting and interaction
 The world registry is authoritative for target ID. Raycast hits and list selections issue the same selection action. An invalid world click clears selection; clicks in GUI regions never reach the world raycaster. See [Targeting and Interaction](targeting-and-interaction.md).
 
+The current camera-ray firing and mouse-stick implementation are prototype behavior, not the final mouse-aiming requirement. The target design uses a screen-wide mouse reference, a manually positioned cursor and a computed main-weapon lead point; the lead display does not steer the cursor or guarantee a hit. See [Flight Controls and Camera](flight-controls-and-camera.md) and [Combat and Balancing](combat-and-balancing.md).
+
 ## HUD and resources
 Use Panda3D DirectGUI for the new HUD and windows. Tkinter in the viewer is not a game runtime dependency. The viewer provides verified references for OBJ triangle construction, textures, lighting, camera orbit and anchor orientation. See [Test World and Rendering](test-world-and-rendering.md).
 
@@ -80,3 +92,6 @@ Keep validated gameplay defaults centralized. Debug readouts use actual runtime 
 
 ## Dependencies
 Panda3D `ShowBase`, scene graph, windowing and DirectGUI provide the runtime. Do not introduce an external GUI framework. For simple raycasts/collision tests, evaluate Panda3D collision mechanisms before considering another physics dependency. A full physics simulation is outside prototype scope.
+
+## Future world and server boundaries
+Pathfinding plans a route; autopilot follows it; interaction logic validates and executes docking/gate/highway actions; NPC AI chooses goals and interrupts/resumes shared systems. Background NPC/economy state must transition consistently into detailed simulation without duplicate event resolution. A future Python Gameserver is the recommended owner for authoritative real-time state, with Django and durable storage behind explicit non-tick-critical service boundaries until detailed design and measurement. These systems are planned, not present; see [Navigation and Autopilot](navigation-and-autopilot.md), [NPC and World Simulation](npc-and-world-simulation.md), [Economy and Quests](economy-and-quests.md) and [Multiplayer Architecture](multiplayer-architecture.md).

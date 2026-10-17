@@ -100,7 +100,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** No package exceeds three review/fix rounds; criteria status and known limitations are recorded.
 
 ## P11 - Reticle aiming and throttle-shaped exhaust
-- **Status:** Implementation, all 78 automated tests and headless project validation pass; visible desktop review remains pending. Formal review rounds: 0.
+- **Status:** The camera-ray reticle/exhaust implementation and its historical automated checks are complete; visible desktop review remains pending. This is the current prototype aim behavior, not the subsequently approved predictive lead system in P17/P18. Formal review rounds: 0.
 - **Goal:** Make the visible weapon reticle define a shared world aim point for every mounted weapon, and add a profile-driven, throttle-responsive exhaust volume without changing authoritative flight or hit rules.
 - **Owner:** Current task owner; one implementation owner for the runtime and effect assets.
 - **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [Asset Systems](asset-system.md), [Quality and Acceptance](quality-and-acceptance.md), [Architecture](architecture.md).
@@ -149,3 +149,102 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Acceptance:** Player rows are text-free and use individually hideable 12x8 px blue/red tiles, with 2 px tile/panel/bottom gaps; visible count is viewport-proportional and correct at 0/partial/100%. Speed is in a separate adjacent same-height panel that fits at least three digits. Target rows are compact and remain upper-right. Validated `panel_opacity` in [0,1] controls every HUD panel background. Preserve state binding, P14 placement, 2x typography, responsive resize, headless operation and cleanup.
 - **Verification:** Focused HUD/config tests, `python -B -m unittest discover -s tests -v`, and `python -B main.py --validate`; pixel layout assertions cover 16:9, 16:10, 4:3 and narrow windows.
 - **Definition of done:** Report exact checks/results, limitations, and whether visible behavior was inspected; close within three formal review rounds.
+
+## P16 - Combat attributes and damage rules
+- **Status:** Planned; design rules documented, code and asset migration not started. Review counter: 0/3.
+- **Goal:** Add weapon level, separate shield/hull damage, ship energy/cargo capacities, effective attribute calculation and the approved shield-state hit rule.
+- **Owner:** Ship & Gameplay Systems Engineer.
+- **Relevant documents:** [Combat and Balancing](combat-and-balancing.md), [Ship and Module System](ship-and-module-system.md), [Asset Systems](asset-system.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected systems/files:** Existing `game/asset_loader.py`, `game/ship_assembly.py`, `game/weapons.py`, `game/damage.py`, ship/module JSON assets and focused tests; introduce a renderer-independent combat module only if implementation reveals meaningful shared calculation.
+- **Dependencies:** Decide asset schema version/migration, energy-demand basis and modifier stacking before those parts require deterministic runtime results; shield/hull hit semantics are approved.
+- **Acceptance criteria:** Base values stay immutable; modifiers are applied once; shield-at-hit-start selects the damage component; depletion hit does not damage hull; subsequent hit applies full hull damage; destruction remains instance-local and deterministic.
+- **Planned tests:** Asset validation/migration, modifier application/idempotence, shield nondepletion/depletion/zero-shield cases, hull destruction and existing projectile-to-damage integration.
+- **Definition of done:** Player and NPC-facing combat rules share one authoritative implementation; actual schema migration and limitations are documented; close by review round 3 at latest.
+
+## P17 - Shared target calculation
+- **Status:** Planned; target rules documented, implementation not started. Review counter: 0/3.
+- **Goal:** Implement reusable renderer-independent intercept calculations for enabled front weapons/turrets and unguided rockets using the approved launch-velocity model.
+- **Owner:** Ship & Gameplay Systems Engineer.
+- **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [Combat and Balancing](combat-and-balancing.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected systems/files:** Proposed `game/targeting.py`; existing `game/weapons.py`, `game/target_system.py` data contracts and focused tests. `game/targeting.py` does not yet exist; avoid presentation/input files in this package.
+- **Dependencies:** P16 weapon readiness/config contract; define a velocity-bearing target snapshot and launch state interface. Guided-missile lock/guidance is excluded.
+- **Acceptance criteria:** Only enabled, ready, unblocked and cone-compatible mounts with valid solutions contribute; combine valid world intercept positions, not speeds; no candidates means no valid lead; calculation matches fixed projectile motion including launch-time ship velocity; NPC consumers can reuse the same pure calculation.
+- **Planned tests:** Intercept solutions/no-solution, relative motion and inherited launch velocity; mount cone/occlusion/readiness filtering; multi-speed point mean and no valid candidate.
+- **Definition of done:** Pure targeting contract and deterministic tests pass; no HUD/cursor or flight-control behavior is changed; close by review round 3.
+
+## P18 - Full-screen mouse aim integration
+- **Status:** Planned; the current bounded captured stick remains in runtime. Review counter: 0/3.
+- **Goal:** Replace the small virtual-stick target with screen-wide manual cursor aim, integrating flight direction, lead display, selection and firing without automatic correction.
+- **Owner:** Flight & Camera Engineer.
+- **Relevant documents:** [Flight Controls and Camera](flight-controls-and-camera.md), [Targeting and Interaction](targeting-and-interaction.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected systems/files:** Existing `game/runtime.py`, `game/flight.py`, `game/hud.py`, `game/user_config.py`, root `userconfig.json`, and focused tests; consume the P17 calculation contract without redesigning it.
+- **Dependencies:** P17 stable target-result contract; confirm left-button activation/click-selection mapping and visible cursor behavior before implementation.
+- **Acceptance criteria:** Cursor travels across the full screen; the player manually places it on the lead aid; no automatic cursor move, ship turn or shot redirection; existing Z-up/+Y flight, time-based movement and zero-propulsion rules remain; selection and fire do not duplicate or block input.
+- **Planned tests:** Input-state/layout tests, cursor-to-ray mapping, focus loss, click-vs-steer selection, visible full-screen reach and lead placement checks.
+- **Definition of done:** Flight steering, cursor, HUD and P17 target results agree in automated and visible checks; report any desktop-only limitations; close by review round 3.
+
+## P19 - Multi-system assets and pathfinding
+- **Status:** Planned; existing `sol` is the only empty map. Review counter: 0/3.
+- **Goal:** Add versioned system content and distance-cost route planning across gates/highways with intermediate stops and obstacle-aware flyable routes.
+- **Owner:** Panda3D Architecture & Integration Engineer; agree the world-rule data contract with Ship & Gameplay before implementation.
+- **Relevant documents:** [Asset Systems](asset-system.md), [Navigation and Autopilot](navigation-and-autopilot.md), [Architecture](architecture.md), [Test World and Rendering](test-world-and-rendering.md).
+- **Affected systems/files:** Existing `game/asset_loader.py`, `assets/sols/sol/map.json`; proposed `game/navigation.py`, additional map/gate/highway/station definitions and focused asset/navigation tests. The proposed module and content do not exist.
+- **Dependencies:** Decide map graph identity, gate transition directionality, highway traversal, obstacle dimensions/clearance and deterministic tie-breaking. Initial route cost is approved as distance only.
+- **Acceptance criteria:** Route result distinguishes open-space distance, network route and flyable route; supports multiple systems/stops; avoids relevant stationary objects unless approaching the intended destination; deterministic result; active startup behavior remains unchanged until content/runtime integration is separately accepted.
+- **Planned tests:** Map/reference validation, graph reachability, route cost, equal-cost determinism, intermediate stops, obstacle avoidance and invalid/blocked paths.
+- **Definition of done:** Loader and pure route planning have documented contracts and reproducible tests; no change to flight physics; close by review round 3.
+
+## P20 - Shared autopilot and world interactions
+- **Status:** Planned; no autopilot or general navigation interaction system exists. Review counter: 0/3.
+- **Goal:** Follow pathfinding routes and request authorized docking, gate and highway interactions through shared systems.
+- **Owner:** Flight & Camera Engineer; agree the interaction request contract with Architecture & Integration before implementation.
+- **Relevant documents:** [Navigation and Autopilot](navigation-and-autopilot.md), [Flight Controls and Camera](flight-controls-and-camera.md), [Targeting and Interaction](targeting-and-interaction.md), [Architecture](architecture.md).
+- **Affected systems/files:** Proposed `game/autopilot.py`; existing `game/flight.py`, `game/runtime.py`, `game/interaction.py`, with dedicated tests. Existing `interaction.py` owns click-ray target selection only.
+- **Dependencies:** P19 route contract; authorized interaction preconditions and player manual override/pause-resume rules.
+- **Acceptance criteria:** Autopilot follows route legs, corrects course and detects stops; interactions require valid object/type/conditions; player and NPC can use the same controller boundary; pathfinding does not steer and interaction logic does not choose routes.
+- **Planned tests:** Route following, arrival/stop, blocked route response, manual interruption/resume and interaction authorization/rejection.
+- **Definition of done:** Shared route-execution and interaction contracts work in deterministic tests; visible flight checks and limitations are reported; close by review round 3.
+
+## P21 - Persistent NPC and background simulation
+- **Status:** Planned; no NPC state, persistence adapter or background event processor exists. Review counter: 0/3.
+- **Goal:** Persist actor identity/state and advance inactive NPC routes/economy time without simulating every NPC continuously; activate detailed simulation consistently.
+- **Owner:** Assign one domain/persistence owner before this package starts; implementation must not proceed with split state authority.
+- **Relevant documents:** [NPC and World Simulation](npc-and-world-simulation.md), [Multiplayer Architecture](multiplayer-architecture.md), [Navigation and Autopilot](navigation-and-autopilot.md), [Architecture](architecture.md).
+- **Affected systems/files:** Proposed `game/npc_state.py`, `game/npc_simulation.py`, persistence adapter and NPC simulation tests; current `state/` is empty. Proposed paths are not existing files.
+- **Dependencies:** P19 multi-system routes; select system of record, time semantics, stable event identity/idempotency and active/background transition ownership.
+- **Acceptance criteria:** Route/time-based reconstruction is reproducible; only relevant NPCs activate; identity, mission, damage, cargo, route and resolved events survive transitions; no duplicated actors or event outcomes; observed encounters cannot also resolve abstract losses.
+- **Planned tests:** Time advancement, route reconstruction, system entry, activation triggers, transition round-trip, retries/idempotency, downtime catch-up and no double-resolution.
+- **Definition of done:** Persistent state contract and one end-to-end inactive-to-active journey pass focused checks; no storage technology or multi-host topology assumed without approval; close by review round 3.
+
+## P22 - NPC roles, combat and orders
+- **Status:** Planned; no NPC AI or mission/order runtime exists. Review counter: 0/3.
+- **Goal:** Implement staged NPC roles using shared flight, targeting, weapons, navigation, autopilot and interaction rules.
+- **Owner:** Ship & Gameplay Systems Engineer.
+- **Relevant documents:** [NPC and World Simulation](npc-and-world-simulation.md), [Targeting and Interaction](targeting-and-interaction.md), [Navigation and Autopilot](navigation-and-autopilot.md), [Combat and Balancing](combat-and-balancing.md), [Economy and Quests](economy-and-quests.md).
+- **Affected systems/files:** Proposed NPC role/decision modules and order state; existing `game/flight.py`, `game/weapons.py`, `game/target_system.py`, `game/damage.py`, proposed `game/targeting.py` and `game/autopilot.py`; focused AI tests. New paths must be located/created only when package begins.
+- **Dependencies:** P16 shared combat; P17 target calculation; P20 autopilot/interactions; P21 persistent actor/order state. Define a minimal first role scenario before broadening activity.
+- **Acceptance criteria:** NPCs maneuver under shared movement/hit rules; can choose/interrupt/resume orders; combat/retreat decisions use role/context without changing common hit physics; no NPC-only navigation or interaction implementation.
+- **Planned tests:** Deterministic intent/state transitions, firing eligibility, combat interruption/resume, retreat, faction hostility and role-specific behavior with seeded/reproducible inputs.
+- **Definition of done:** One agreed vertical NPC scenario passes acceptance before adding more roles; actual behavior and limitations reported; close by review round 3.
+
+## P23 - Economy and mission foundations
+- **Status:** Planned; no goods, inventory, market, mining, missions or order runtime exists. Review counter: 0/3.
+- **Goal:** Provide a small functional trade/mining/refining and mission/order foundation that gives persistent NPC roles meaningful activity.
+- **Owner:** Ship & Gameplay Systems Engineer.
+- **Relevant documents:** [Economy and Quests](economy-and-quests.md), [NPC and World Simulation](npc-and-world-simulation.md), [Combat and Balancing](combat-and-balancing.md), [Asset Systems](asset-system.md).
+- **Affected systems/files:** Proposed economy/order models and rule modules; later ship/cargo and station/field assets; persistence adapters and focused tests. No corresponding implementation files currently exist.
+- **Dependencies:** P16 cargo capacity/data contract; P19 stations/fields/routes; P21 persistence/time advancement; P22 NPC order lifecycle. Prices, goods, yields and mission outcomes require scoped design.
+- **Acceptance criteria:** At least one traceable order loop completes and persists; cargo/market state remains consistent across background and active simulation; trade is motivated by explicit data, not random movement; no complete economy is implied.
+- **Planned tests:** Capacity constraints, stock/transaction consistency, route/order completion, time-based updates, interruption/resumption, persistence and deterministic mining/trade cases.
+- **Definition of done:** A minimal end-to-end economic/mission scenario passes, domain assumptions are recorded, and broader content remains staged; close by review round 3.
+
+## P24 - Multiplayer server foundation and scaling evidence
+- **Status:** Planned; no network/backend/server code exists. Review counter: 0/3.
+- **Goal:** Implement an authoritative Python Gameserver boundary with Django/backend and persistence integration, then measure staged scaling without claiming untested capacity.
+- **Owner:** Assign a server/backend owner before package start; current role set has no dedicated multiplayer specialist.
+- **Relevant documents:** [Multiplayer Architecture](multiplayer-architecture.md), [Architecture](architecture.md), [NPC and World Simulation](npc-and-world-simulation.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected systems/files:** Proposed new server and Django project boundaries, data contracts and load-test tooling; no concrete server path or dependency is selected or present.
+- **Dependencies:** Domain contracts and shared rules from P16-P23; choose authority, transport, persistence, consistency and zone ownership through a separately approved design. Defer PvP policy questions until this server/PvP planning begins.
+- **Acceptance criteria:** Authoritative server validation of consequential state; explicit persistence and transition ownership; measured workload for evenly distributed and single-system hotspot scenarios; metrics include tick time, latency, network, CPU/RAM and persistence; report observed capacity with environment and limitations only.
+- **Planned tests:** Protocol/service contract tests, state-transition plausibility including authorized gates/highways, idempotent events, reconnect/failure cases, staged load tests and concentrated hotspot tests.
+- **Definition of done:** No fixed player-count claim without measurements; architecture, workload, results and bottlenecks documented; PvP decisions remain open unless separately approved; close by review round 3.
