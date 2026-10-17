@@ -2,10 +2,36 @@
 
 from __future__ import annotations
 
+import math
+
 from panda3d.core import Lens, NodePath, Point2, Point3, Vec3
 
 from game.geometry import ray_sphere_distance
 from game.target_system import TargetManager
+
+
+def viewport_screen_point(
+    pointer_x: float,
+    pointer_y: float,
+    viewport_width: int,
+    viewport_height: int,
+) -> Point2 | None:
+    """Map viewport pixels to Panda lens coordinates, including its edges."""
+    if viewport_width <= 0 or viewport_height <= 0:
+        return None
+    return Point2(
+        2.0 * pointer_x / viewport_width - 1.0,
+        1.0 - 2.0 * pointer_y / viewport_height,
+    )
+
+
+def mouse_moved_beyond_click_threshold(
+    start: tuple[float, float],
+    end: tuple[float, float],
+    threshold_pixels: float = 4.0,
+) -> bool:
+    """Return whether pointer movement is a drag rather than a click."""
+    return math.hypot(end[0] - start[0], end[1] - start[1]) > threshold_pixels
 
 
 def camera_world_ray(

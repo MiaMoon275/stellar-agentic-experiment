@@ -19,8 +19,6 @@ from game.flight import (
     adjust_speed_input,
     emergency_stop,
     constrain_flight_motion,
-    ease_joystick_to_center,
-    move_virtual_joystick,
     toggle_horizon_recovery,
     toggle_travel_drive,
     update_flight,
@@ -52,7 +50,7 @@ class FlightStateTests(unittest.TestCase):
         self.assertEqual(self.state.velocity, Vec3(0, 0, 0))
 
         previous_orientation = self.state.orientation
-        update_flight(self.state, FlightInput(joystick_x=0.3), 1 / 60, self.config)
+        update_flight(self.state, FlightInput(mouse_aim_x=0.3), 1 / 60, self.config)
         self.assertNotEqual(self.state.orientation, previous_orientation)
 
     def test_strafing_diagonal_is_normalized_and_speed_limited(self) -> None:
@@ -145,8 +143,8 @@ class FlightStateTests(unittest.TestCase):
     def test_mouse_right_turns_right_and_mouse_up_pitches_up(self) -> None:
         yaw = FlightState()
         pitch = FlightState()
-        update_flight(yaw, FlightInput(joystick_x=0.3), 1 / 60, self.config)
-        update_flight(pitch, FlightInput(joystick_y=0.3), 1 / 60, self.config)
+        update_flight(yaw, FlightInput(mouse_aim_x=0.3), 1 / 60, self.config)
+        update_flight(pitch, FlightInput(mouse_aim_y=0.3), 1 / 60, self.config)
         self.assertGreater(yaw.orientation.xform(Vec3(0, 1, 0)).x, 0.0)
         self.assertGreater(pitch.orientation.xform(Vec3(0, 1, 0)).z, 0.0)
 
@@ -157,13 +155,13 @@ class FlightStateTests(unittest.TestCase):
         dt = 0.1
         update_flight(
             center_input,
-            FlightInput(mouse_held=True, joystick_x=0.15),
+            FlightInput(mouse_held=True, mouse_aim_x=0.5),
             dt,
             config,
         )
         update_flight(
             edge_input,
-            FlightInput(mouse_held=True, joystick_x=0.3),
+            FlightInput(mouse_held=True, mouse_aim_x=1.0),
             dt,
             config,
         )
@@ -251,7 +249,7 @@ class FlightStateTests(unittest.TestCase):
         state = FlightState()
         previous_forward = Vec3(0, 1, 0)
         for _ in range(55):
-            update_flight(state, FlightInput(joystick_x=0.3), 1 / 60, self.config)
+            update_flight(state, FlightInput(mouse_aim_x=1.0), 1 / 60, self.config)
             forward = state.orientation.xform(Vec3(0, 1, 0))
             self.assertGreater(previous_forward.dot(forward), 0.99)
             self.assertAlmostEqual(forward.length(), 1.0, places=5)
@@ -276,7 +274,7 @@ class FlightStateTests(unittest.TestCase):
         state.orientation.setFromAxisAngle(90.0, Vec3.right())
         previous_forward = state.orientation.xform(Vec3(0, 1, 0))
         for _ in range(120):
-            update_flight(state, FlightInput(joystick_x=0.3), 1 / 60, self.config)
+            update_flight(state, FlightInput(mouse_aim_x=1.0), 1 / 60, self.config)
             forward = state.orientation.xform(Vec3(0, 1, 0))
             self.assertGreater(previous_forward.dot(forward), 0.99)
             previous_forward = forward
@@ -288,7 +286,7 @@ class FlightStateTests(unittest.TestCase):
         state = FlightState()
         previous_forward = Vec3(0, 1, 0)
         for _ in range(55):
-            update_flight(state, FlightInput(joystick_y=0.3), 1 / 60, self.config)
+            update_flight(state, FlightInput(mouse_aim_y=1.0), 1 / 60, self.config)
             forward = state.orientation.xform(Vec3(0, 1, 0))
             self.assertGreater(previous_forward.dot(forward), 0.99)
             self.assertAlmostEqual(forward.length(), 1.0, places=5)
@@ -300,7 +298,7 @@ class FlightStateTests(unittest.TestCase):
         for _ in range(30):
             update_flight(
                 state,
-                FlightInput(mouse_held=True, joystick_x=0.15, joystick_y=0.15),
+                FlightInput(mouse_held=True, mouse_aim_x=0.5, mouse_aim_y=0.5),
                 1 / 60,
                 self.config,
             )
@@ -325,14 +323,14 @@ class FlightStateTests(unittest.TestCase):
         for _ in range(30):
             update_flight(
                 state,
-                FlightInput(mouse_held=True, joystick_x=0.15),
+                FlightInput(mouse_held=True, mouse_aim_x=0.5),
                 1 / 60,
                 self.config,
             )
         for _ in range(45):
             update_flight(
                 state,
-                FlightInput(mouse_held=True, joystick_y=0.3),
+                FlightInput(mouse_held=True, mouse_aim_y=1.0),
                 1 / 60,
                 self.config,
             )
@@ -356,14 +354,14 @@ class FlightStateTests(unittest.TestCase):
             (-0.18, 0.12, 90),
             (0.12, -0.20, 120),
         )
-        for joystick_x, joystick_y, frame_count in maneuvers:
+        for mouse_aim_x, mouse_aim_y, frame_count in maneuvers:
             for _ in range(frame_count):
                 update_flight(
                     state,
                     FlightInput(
                         mouse_held=True,
-                        joystick_x=joystick_x,
-                        joystick_y=joystick_y,
+                        mouse_aim_x=mouse_aim_x,
+                        mouse_aim_y=mouse_aim_y,
                     ),
                     1 / 60,
                     self.config,
@@ -380,31 +378,23 @@ class FlightStateTests(unittest.TestCase):
 
         self.assertGreater(abs(state.orientation.dot(target)), 0.9999)
 
-    def test_virtual_joystick_clamps_and_maps_mouse_up_to_positive_pitch(self) -> None:
-        right_x, right_y = move_virtual_joystick(0.0, 0.0, 1000, 0, 1000, 0.3)
-        self.assertAlmostEqual(right_x, 0.3)
-        self.assertAlmostEqual(right_y, 0.0)
-
-        up_x, up_y = move_virtual_joystick(0.0, 0.0, 0, -100, 1000, 0.3)
-        self.assertAlmostEqual(up_x, 0.0)
-        self.assertGreater(up_y, 0.0)
-
-        diagonal_x, diagonal_y = move_virtual_joystick(0.0, 0.0, 1000, -1000, 1000, 0.3)
-        self.assertAlmostEqual((diagonal_x**2 + diagonal_y**2) ** 0.5, 0.3, places=6)
-
-    def test_virtual_joystick_returns_smoothly_to_center(self) -> None:
-        initial = Vec2(0.3, -0.15)
-        returned = ease_joystick_to_center(initial, 1 / 60, self.config.attitude_recovery_seconds)
-        expected_ratio = math.exp(-1 / 60 / self.config.attitude_recovery_seconds)
-        self.assertAlmostEqual(returned.x / initial.x, expected_ratio, places=6)
-        self.assertAlmostEqual(returned.y / initial.y, expected_ratio, places=6)
-        self.assertGreater(returned.length(), 0.0)
-        self.assertLess(returned.length(), initial.length())
+    def test_full_screen_mouse_axes_reach_rotation_limits_and_clamp(self) -> None:
+        edge = FlightState()
+        clamped = FlightState()
+        config = FlightConfig(maximum_bank_degrees=0.0)
+        update_flight(edge, FlightInput(mouse_held=True, mouse_aim_x=1.0), 0.1, config)
+        update_flight(clamped, FlightInput(mouse_held=True, mouse_aim_x=5.0), 0.1, config)
+        self.assertEqual(edge.orientation, clamped.orientation)
+        self.assertAlmostEqual(
+            edge.orientation.getAngle(),
+            config.maximum_mouse_rotation_degrees_per_second * 0.1,
+            places=4,
+        )
 
     def test_mouse_turn_banks_gently_then_levels_without_more_input(self) -> None:
         update_flight(
             self.state,
-            FlightInput(joystick_x=0.3),
+            FlightInput(mouse_aim_x=1.0),
             1 / 60,
             self.config,
         )

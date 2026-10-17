@@ -15,9 +15,7 @@ class UserConfig:
     auto_level_toggle_key: str = "num_lock"
     travel_toggle_key: str = "t"
     emergency_stop_key: str = "c"
-    joystick_opacity: float = 1.0
     panel_opacity: float = 0.8
-    joystick_visual_scale: float = 1.0
     resolution_width: int = 1280
     resolution_height: int = 800
     window_mode: str = "windowed"
@@ -59,14 +57,8 @@ def load_user_config(path: Path) -> UserConfig:
         auto_level_toggle_key=toggle_key,
         travel_toggle_key=travel_toggle_key,
         emergency_stop_key=emergency_stop_key,
-        joystick_opacity=_bounded_number(
-            raw.get("joystick_opacity"), defaults.joystick_opacity, 0.0, 1.0
-        ),
         panel_opacity=_bounded_number(
             raw.get("panel_opacity"), defaults.panel_opacity, 0.0, 1.0
-        ),
-        joystick_visual_scale=_bounded_number(
-            raw.get("joystick_visual_scale"), defaults.joystick_visual_scale, 0.5, 2.0
         ),
         resolution_width=_bounded_integer(
             raw.get("resolution_width"), defaults.resolution_width, 640, 7680

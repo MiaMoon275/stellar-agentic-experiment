@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from panda3d.core import LQuaternionf, Vec2, Vec3
+from panda3d.core import LQuaternionf, Vec3
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,6 @@ class FlightConfig:
     maximum_bank_degrees: float = 18.0
     bank_response_seconds: float = 0.12
     attitude_recovery_seconds: float = 1.0
-    joystick_radius_aspect2d: float = 0.3
     travel_transition_seconds: float = 0.35
 
 
@@ -73,41 +72,8 @@ class FlightInput:
     roll_left: bool = False
     roll_right: bool = False
     mouse_held: bool = False
-    joystick_x: float = 0.0
-    joystick_y: float = 0.0
-
-
-def move_virtual_joystick(
-    joystick_x: float,
-    joystick_y: float,
-    mouse_delta_x_pixels: float,
-    mouse_delta_y_pixels: float,
-    window_height: int,
-    maximum_radius: float,
-) -> tuple[float, float]:
-    """Accumulate mouse motion in aspect2d units and clamp it to a circular gate."""
-    if window_height <= 0 or maximum_radius <= 0.0:
-        return 0.0, 0.0
-    units_per_pixel = 2.0 / window_height
-    joystick_x += mouse_delta_x_pixels * units_per_pixel
-    joystick_y -= mouse_delta_y_pixels * units_per_pixel
-    distance = math.hypot(joystick_x, joystick_y)
-    if distance > maximum_radius:
-        scale = maximum_radius / distance
-        joystick_x *= scale
-        joystick_y *= scale
-    return joystick_x, joystick_y
-
-
-def ease_joystick_to_center(joystick: Vec2, dt: float, recovery_seconds: float) -> Vec2:
-    """Decay a released virtual-stick position using the attitude recovery timing."""
-    if recovery_seconds <= 0.0:
-        return Vec2(0, 0)
-    blend = 1.0 - math.exp(-max(0.0, dt) / recovery_seconds)
-    result = joystick * (1.0 - blend)
-    if result.lengthSquared() < 1e-6:
-        return Vec2(0, 0)
-    return result
+    mouse_aim_x: float = 0.0
+    mouse_aim_y: float = 0.0
 
 
 def adjust_speed_input(state: FlightState, direction: int, config: FlightConfig) -> None:
@@ -181,22 +147,22 @@ def update_flight(
     else:
         state.travel_blend = target_blend
 
-    joystick_x = _shape_mouse_axis(
-        max(-1.0, min(1.0, controls.joystick_x / config.joystick_radius_aspect2d)),
+    mouse_aim_x = _shape_mouse_axis(
+        max(-1.0, min(1.0, controls.mouse_aim_x)),
         config.mouse_response_exponent,
     )
-    joystick_y = _shape_mouse_axis(
-        max(-1.0, min(1.0, controls.joystick_y / config.joystick_radius_aspect2d)),
+    mouse_aim_y = _shape_mouse_axis(
+        max(-1.0, min(1.0, controls.mouse_aim_y)),
         config.mouse_response_exponent,
     )
-    yaw_degrees = -joystick_x * config.maximum_mouse_rotation_degrees_per_second * dt
-    pitch_degrees = joystick_y * config.maximum_mouse_rotation_degrees_per_second * dt
+    yaw_degrees = -mouse_aim_x * config.maximum_mouse_rotation_degrees_per_second * dt
+    pitch_degrees = mouse_aim_y * config.maximum_mouse_rotation_degrees_per_second * dt
     previous_bank = state.bank_degrees
     bank_target = max(
         -config.maximum_bank_degrees,
         min(
             config.maximum_bank_degrees,
-            joystick_x * config.maximum_bank_degrees,
+            mouse_aim_x * config.maximum_bank_degrees,
         ),
     )
     if config.bank_response_seconds > 0.0 and dt > 0.0:

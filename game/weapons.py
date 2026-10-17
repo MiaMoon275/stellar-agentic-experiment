@@ -234,6 +234,42 @@ class WeaponSystem:
         self._next_projectile_id = 1
         self.projectiles: list[Projectile] = []
 
+    def mount_available(
+        self,
+        mount: WeaponMount,
+        available_energy: float | None | object = _ENERGY_RESERVE_UNSET,
+    ) -> bool:
+        """Check active state, cooldown, and the same energy reserve used by firing."""
+        if not mount.active or self._cooldowns.get(mount.id, 0.0) > 1e-9:
+            return False
+        if available_energy is not _ENERGY_RESERVE_UNSET and mount.config.energy_per_shot > 0.0:
+            if available_energy is None or mount.config.energy_per_shot > available_energy:
+                return False
+        return True
+
+    def can_mount_fire(
+        self,
+        mount: WeaponMount,
+        direction: Vec3,
+        path_blocked: Callable[[Vec3, Vec3, float], bool],
+        available_energy: float | None | object = _ENERGY_RESERVE_UNSET,
+    ) -> bool:
+        """Apply the authoritative mount firing checks without spawning a projectile."""
+        if not self.mount_available(mount, available_energy):
+            return False
+        aim_direction = Vec3(direction)
+        if aim_direction.lengthSquared() < 1e-12:
+            return False
+        aim_direction.normalize()
+        axis = Vec3(mount.forward)
+        if axis.lengthSquared() < 1e-12:
+            return False
+        axis.normalize()
+        minimum_dot = math.cos(math.radians(mount.config.firing_cone_angle))
+        if max(-1.0, min(1.0, axis.dot(aim_direction))) < minimum_dot:
+            return False
+        return not path_blocked(mount.position, aim_direction, mount.config.range)
+
     def request_fire(
         self,
         fire_requested: bool,
@@ -258,32 +294,18 @@ class WeaponSystem:
         if not fire_requested or aim_direction.lengthSquared() < 1e-12:
             return ()
 
-        direction = Vec3(aim_direction)
-        direction.normalize()
         spawned: list[Projectile] = []
         for mount in mount_list:
-            if not mount.active or self._cooldowns[mount.id] > 1e-9:
-                continue
-            direction = Vec3(aim_direction)
-            if aim_target is not None:
-                direction = Vec3(aim_target) - mount.position
-            if direction.lengthSquared() < 1e-12:
+            direction = (
+                Vec3(aim_target) - mount.position
+                if aim_target is not None
+                else Vec3(aim_direction)
+            )
+            energy_cost = mount.config.energy_per_shot
+            reserve = energy_remaining if energy_limited else _ENERGY_RESERVE_UNSET
+            if not self.can_mount_fire(mount, direction, path_blocked, reserve):
                 continue
             direction.normalize()
-            axis = Vec3(mount.forward)
-            if axis.lengthSquared() < 1e-12:
-                continue
-            axis.normalize()
-            minimum_dot = math.cos(math.radians(mount.config.firing_cone_angle))
-            if max(-1.0, min(1.0, axis.dot(direction))) < minimum_dot:
-                continue
-            if path_blocked(mount.position, direction, mount.config.range):
-                continue
-            energy_cost = mount.config.energy_per_shot
-            if energy_limited and energy_cost > 0.0 and (
-                energy_remaining is None or energy_cost > energy_remaining
-            ):
-                continue
             projectile = Projectile(
                 id=self._next_projectile_id,
                 position=Vec3(mount.position),

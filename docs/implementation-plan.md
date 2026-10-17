@@ -173,12 +173,12 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Pure targeting contract and deterministic tests pass; no HUD/cursor or flight-control behavior is changed; package accepted in review round 2/3. Runtime integration remains P18/future work.
 
 ## P18 - Full-screen mouse aim integration
-- **Status:** Planned; the current bounded captured stick remains in runtime. Review counter: 0/3.
+- **Status:** Implemented; 138 repository tests pass and `python -B main.py --validate` succeeds (5 modules, 6 textures). Focused coverage includes viewport mapping/resizing, click-vs-drag, focus loss/regain, cursor-ray fire independence and shared lead readiness. Visible desktop acceptance remains outstanding; formal review counter: 0/3.
 - **Goal:** Replace the small virtual-stick target with screen-wide manual cursor aim, integrating flight direction, lead display, selection and firing without automatic correction.
 - **Owner:** Flight & Camera Engineer.
 - **Relevant documents:** [Flight Controls and Camera](flight-controls-and-camera.md), [Targeting and Interaction](targeting-and-interaction.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md).
 - **Affected systems/files:** Existing `game/runtime.py`, `game/flight.py`, `game/hud.py`, `game/user_config.py`, root `userconfig.json`, and focused tests; consume the P17 calculation contract without redesigning it.
-- **Dependencies:** P17 stable target-result contract; confirm left-button activation/click-selection mapping and visible cursor behavior before implementation.
+- **Dependencies:** P17 stable target-result contract; left-button drag/click mapping and absolute visible-reticle behavior are implemented and automated. Visible desktop confirmation remains outstanding.
 - **Acceptance criteria:** Cursor travels across the full screen; the player manually places it on the lead aid; no automatic cursor move, ship turn or shot redirection; existing Z-up/+Y flight, time-based movement and zero-propulsion rules remain; selection and fire do not duplicate or block input.
 - **Planned tests:** Input-state/layout tests, cursor-to-ray mapping, focus loss, click-vs-steer selection, visible full-screen reach and lead placement checks.
 - **Definition of done:** Flight steering, cursor, HUD and P17 target results agree in automated and visible checks; report any desktop-only limitations; close by review round 3.

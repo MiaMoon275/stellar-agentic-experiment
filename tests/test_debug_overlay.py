@@ -23,7 +23,7 @@ class FlightDebugFormatterTests(unittest.TestCase):
             acceleration=Vec3(0, -80, 0),
             held_keys={"w"},
             mouse_held=False,
-            joystick=Vec2(0, 0),
+            mouse_aim=Vec2(0, 0),
             ship_name="Interceptor-Mk1",
         )
 
@@ -48,7 +48,7 @@ class FlightDebugFormatterTests(unittest.TestCase):
                 acceleration=Vec3(0, 0, 0),
                 held_keys=set(),
                 mouse_held=False,
-                joystick=Vec2(0, 0),
+                mouse_aim=Vec2(0, 0),
                 ship_name="Interceptor-Mk1",
             )
             self.assertIn("Interceptor-Mk1", overlay._label["text"])
@@ -59,7 +59,7 @@ class FlightDebugFormatterTests(unittest.TestCase):
                 acceleration=Vec3(0, 0, 0),
                 held_keys=set(),
                 mouse_held=False,
-                joystick=Vec2(0, 0),
+                mouse_aim=Vec2(0, 0),
                 ship_name="Updated-Ship",
             )
             self.assertNotIn("Updated-Ship", overlay._label["text"])
@@ -70,7 +70,7 @@ class FlightDebugFormatterTests(unittest.TestCase):
                 acceleration=Vec3(0, 0, 0),
                 held_keys=set(),
                 mouse_held=False,
-                joystick=Vec2(0, 0),
+                mouse_aim=Vec2(0, 0),
                 ship_name="Updated-Ship",
             )
             self.assertIn("Updated-Ship", overlay._label["text"])

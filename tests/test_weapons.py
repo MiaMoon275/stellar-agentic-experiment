@@ -48,6 +48,30 @@ def make_config(
 
 
 class WeaponSystemTests(unittest.TestCase):
+    def test_fire_readiness_query_matches_spawn_gates(self) -> None:
+        mount = WeaponMount(
+            "ready",
+            Vec3(0, 0, 0),
+            Vec3(0, 1, 0),
+            make_config(firing_cone_angle=20.0, energy_per_shot=2.0),
+        )
+        weapons = WeaponSystem()
+        clear_path = lambda *_: False
+        blocked_path = lambda *_: True
+
+        self.assertTrue(weapons.mount_available(mount, 2.0))
+        self.assertFalse(weapons.mount_available(mount, 1.0))
+        self.assertTrue(weapons.can_mount_fire(mount, Vec3(0, 1, 0), clear_path, 2.0))
+        self.assertFalse(weapons.can_mount_fire(mount, Vec3(0, 1, 0), clear_path, 1.0))
+        self.assertFalse(weapons.can_mount_fire(mount, Vec3(1, 0, 0), clear_path, 2.0))
+        self.assertFalse(weapons.can_mount_fire(mount, Vec3(0, 1, 0), blocked_path, 2.0))
+
+        shots = weapons.request_fire(
+            True, Vec3(0, 1, 0), (mount,), 0.0, clear_path, available_energy=2.0
+        )
+        self.assertEqual(len(shots), 1)
+        self.assertFalse(weapons.can_mount_fire(mount, Vec3(0, 1, 0), clear_path, 2.0))
+
     def test_fire_is_independent_from_target_selection(self) -> None:
         targets = TargetManager()
         targets.register(TargetObject("enemy", "Enemy", "enemy", (0, 20, 0), 2))

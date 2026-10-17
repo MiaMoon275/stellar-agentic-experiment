@@ -43,8 +43,6 @@ from game.flight import (
     FlightState,
     adjust_speed_input,
     emergency_stop,
-    ease_joystick_to_center,
-    move_virtual_joystick,
     toggle_horizon_recovery,
     toggle_travel_drive,
     update_flight,
@@ -61,10 +59,22 @@ from game.asset_loader import (
     load_map_definition,
 )
 from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
-from game.interaction import camera_world_ray, select_from_ray
+from game.interaction import (
+    camera_world_ray,
+    mouse_moved_beyond_click_threshold,
+    select_from_ray,
+    viewport_screen_point,
+)
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.target_system import TargetManager, TargetObject
+from game.targeting import (
+    MountInterceptInput,
+    ShooterLaunchState,
+    TargetMotionSnapshot,
+    calculate_mount_intercept,
+    calculate_shared_lead,
+)
 from game.user_config import load_user_config
 from game.video_config import load_video_config
 from game.vfx import VisualEffectManager
@@ -187,13 +197,9 @@ class GameRuntime(ShowBase):
         self.held_flight_keys: set[str] = set()
         self._left_mouse_held = False
         self._left_mouse_dragged = False
-        self._left_click_point: Point2 | None = None
+        self._left_press_pixels: tuple[float, float] | None = None
         self._fire_held = False
-        self._mouse_captured = False
         self._window_focused = True
-        self._virtual_joystick = Vec2(0, 0)
-        self._joystick_return_active = False
-        self._joystick_marker: NodePath | None = None
         self._actual_acceleration = Vec3(0, 0, 0)
         self.debug_overlay: FlightDebugOverlay | None = None
         self.hud: StatusHud | None = None
@@ -204,7 +210,6 @@ class GameRuntime(ShowBase):
         self.enableParticles()
         self.disableMouse()
         if not headless:
-            self._create_joystick_indicator()
             self.debug_overlay = FlightDebugOverlay(self.aspect2d)
             self._initialize_hud()
         self.follow_camera = (
@@ -215,6 +220,8 @@ class GameRuntime(ShowBase):
         if not headless and self.win is not None:
             properties = WindowProperties()
             properties.setTitle(f"SpaceGamePrototype | {self.map_definition.name}")
+            properties.setMouseMode(WindowProperties.M_absolute)
+            properties.setCursorHidden(True)
             self.win.requestProperties(properties)
         self.setBackgroundColor(0.008, 0.016, 0.03, 1.0)
         try:
@@ -277,10 +284,9 @@ class GameRuntime(ShowBase):
         )
         self.held_flight_keys.clear()
         self._left_mouse_held = False
-        self._virtual_joystick = Vec2(0, 0)
-        self._joystick_return_active = False
+        self._left_mouse_dragged = False
+        self._left_press_pixels = None
         self._actual_acceleration = Vec3(0, 0, 0)
-        self._release_mouse_capture()
         self._install_lighting(self.scene_root)
         self.skybox = self._create_map_skybox(self.scene_root)
         self.target_manager = TargetManager()
@@ -468,42 +474,33 @@ class GameRuntime(ShowBase):
             self.held_flight_keys.discard(key)
 
     def _set_left_mouse(self, pressed: bool) -> None:
-        self._left_mouse_held = pressed
         if pressed:
+            if not self._window_focused:
+                return
+            self._left_mouse_held = True
             self._left_mouse_dragged = False
-            self._left_click_point = self._current_screen_point()
-            self._joystick_return_active = False
-            self._virtual_joystick = Vec2(0, 0)
-            self._update_joystick_indicator()
-            self._capture_mouse()
+            self._left_press_pixels = self._current_pointer_pixels()
         else:
-            self._joystick_return_active = True
-            self._release_mouse_capture()
-            if not self._left_mouse_dragged and self._left_click_point is not None:
-                self._select_target_at(self._left_click_point)
-            self._left_click_point = None
+            if not self._left_mouse_held:
+                return
+            end_pixels = self._current_pointer_pixels()
+            dragged = self._left_mouse_dragged or (
+                self._left_press_pixels is None
+                or end_pixels is None
+                or mouse_moved_beyond_click_threshold(self._left_press_pixels, end_pixels)
+            )
+            self._left_mouse_held = False
+            self._left_mouse_dragged = False
+            if not dragged and end_pixels is not None and self._window_focused:
+                screen_point = viewport_screen_point(
+                    end_pixels[0], end_pixels[1], self.win.getXSize(), self.win.getYSize()
+                )
+                if screen_point is not None:
+                    self._select_target_at(screen_point)
+            self._left_press_pixels = None
 
     def _set_fire_held(self, pressed: bool) -> None:
         self._fire_held = pressed and self._window_focused
-
-    def _create_joystick_indicator(self) -> None:
-        indicator_root = self.aspect2d.attachNewNode("mouse-joystick-indicator")
-        indicator_root.setScale(self.user_config.joystick_visual_scale)
-        indicator_root.setColorScale(1, 1, 1, self.user_config.joystick_opacity)
-        indicator_root.setTransparency(TransparencyAttrib.M_alpha)
-        marker = LineSegs("mouse-joystick-marker")
-        marker.setThickness(2.0)
-        marker.setColor(0.95, 0.75, 0.36, 0.9)
-        marker.moveTo(-0.018, 0, 0)
-        marker.drawTo(0.018, 0, 0)
-        marker.moveTo(0, 0, -0.018)
-        marker.drawTo(0, 0, 0.018)
-        self._joystick_marker = indicator_root.attachNewNode(marker.create())
-        self._joystick_marker.setTransparency(TransparencyAttrib.M_alpha)
-
-    def _update_joystick_indicator(self) -> None:
-        if self._joystick_marker is not None:
-            self._joystick_marker.setPos(self._virtual_joystick.x, 0, self._virtual_joystick.y)
 
     def _adjust_speed_input(self, direction: int) -> None:
         adjust_speed_input(self.flight_state, direction, self.flight_config)
@@ -521,30 +518,6 @@ class GameRuntime(ShowBase):
         if self.debug_overlay is not None:
             self.debug_overlay.toggle()
             self._update_debug_overlay(0.0)
-
-    def _capture_mouse(self) -> None:
-        if self.win is None or not self.win.isActive():
-            return
-        properties = WindowProperties()
-        properties.setMouseMode(WindowProperties.M_confined)
-        properties.setCursorHidden(True)
-        self.win.requestProperties(properties)
-        self._center_mouse_pointer()
-        self._mouse_captured = True
-
-    def _release_mouse_capture(self) -> None:
-        if self.win is None or not self._mouse_captured:
-            return
-        properties = WindowProperties()
-        properties.setMouseMode(WindowProperties.M_absolute)
-        properties.setCursorHidden(False)
-        self.win.requestProperties(properties)
-        self._mouse_captured = False
-
-    def _center_mouse_pointer(self) -> None:
-        if self.win is None:
-            return
-        self.win.movePointer(0, self.win.getXSize() // 2, self.win.getYSize() // 2)
 
     def _on_window_event(self, window: NodePath) -> None:
         if window != self.win:
@@ -564,12 +537,8 @@ class GameRuntime(ShowBase):
         self.held_flight_keys.clear()
         self._left_mouse_held = False
         self._left_mouse_dragged = False
-        self._left_click_point = None
+        self._left_press_pixels = None
         self._fire_held = False
-        self._virtual_joystick = Vec2(0, 0)
-        self._joystick_return_active = False
-        self._update_joystick_indicator()
-        self._release_mouse_capture()
         self.flight_state.mouse_was_held = False
         self.flight_state.horizon_recovery_active = False
         self.flight_state.forward_speed = 0.0
@@ -594,28 +563,18 @@ class GameRuntime(ShowBase):
         frame_dt = max(ClockObject.getGlobalClock().getDt(), 0.0)
         dt = min(frame_dt, 0.1)
         self.damage_system.advance(dt)
-        mouse_delta_x = 0.0
-        mouse_delta_y = 0.0
-        if self._mouse_captured:
-            center_x = self.win.getXSize() // 2
-            center_y = self.win.getYSize() // 2
-            pointer = self.win.getPointer(0)
-            mouse_delta_x = pointer.getX() - center_x
-            mouse_delta_y = pointer.getY() - center_y
-            joystick_x, joystick_y = move_virtual_joystick(
-                self._virtual_joystick.x,
-                self._virtual_joystick.y,
-                mouse_delta_x,
-                mouse_delta_y,
-                self.win.getYSize(),
-                self.flight_config.joystick_radius_aspect2d,
-            )
-            self._virtual_joystick = Vec2(joystick_x, joystick_y)
-            self._center_mouse_pointer()
-            drag_threshold = 8.0 / max(1, self.win.getYSize())
-            if self._virtual_joystick.length() >= drag_threshold:
-                self._left_mouse_dragged = True
+        screen_point = self._current_screen_point()
+        pointer_pixels = self._current_pointer_pixels()
+        if (
+            self._left_mouse_held
+            and self._left_press_pixels is not None
+            and pointer_pixels is not None
+            and mouse_moved_beyond_click_threshold(self._left_press_pixels, pointer_pixels)
+        ):
+            self._left_mouse_dragged = True
         keys = self.held_flight_keys
+        mouse_aim_x = screen_point.x if self._left_mouse_dragged and screen_point is not None else 0.0
+        mouse_aim_y = screen_point.y if self._left_mouse_dragged and screen_point is not None else 0.0
         controls = FlightInput(
             up="w" in keys,
             down="s" in keys,
@@ -623,9 +582,9 @@ class GameRuntime(ShowBase):
             right="d" in keys,
             roll_left="q" in keys,
             roll_right="e" in keys,
-            mouse_held=self._left_mouse_held,
-            joystick_x=self._virtual_joystick.x if self._left_mouse_held else 0.0,
-            joystick_y=self._virtual_joystick.y if self._left_mouse_held else 0.0,
+            mouse_held=self._left_mouse_dragged,
+            mouse_aim_x=mouse_aim_x,
+            mouse_aim_y=mouse_aim_y,
         )
         previous_velocity = Vec3(self.flight_state.velocity)
         update_flight(self.flight_state, controls, dt, self.flight_config)
@@ -633,15 +592,6 @@ class GameRuntime(ShowBase):
             self._actual_acceleration = (self.flight_state.velocity - previous_velocity) / dt
         else:
             self._actual_acceleration = Vec3(0, 0, 0)
-        if self._joystick_return_active:
-            self._virtual_joystick = ease_joystick_to_center(
-                self._virtual_joystick,
-                dt,
-                self.flight_config.attitude_recovery_seconds,
-            )
-            if self._virtual_joystick.lengthSquared() == 0.0:
-                self._joystick_return_active = False
-        self._update_joystick_indicator()
         self.player_ship.setQuat(self.flight_state.orientation)
         self.player_ship.setPos(self.flight_state.position)
         self._update_engine_effects(dt)
@@ -675,15 +625,75 @@ class GameRuntime(ShowBase):
             self.camLens,
             self._current_screen_point(),
         )
+        self.targeting_display.set_lead_intercept(self._current_shared_lead())
+
+    def _current_shared_lead(self) -> Vec3 | None:
+        target = self.target_manager.current_target()
+        if (
+            target is None
+            or target.category != "asteroid"
+            or not target.active
+            or target.destroyed
+        ):
+            return None
+        target_motion = TargetMotionSnapshot(target.id, target.position, (0.0, 0.0, 0.0))
+        launch = ShooterLaunchState(tuple(self.flight_state.velocity))
+        player_status = self.damage_system.get("player_ship_01")
+        remaining_energy = (
+            player_status.energy if player_status is not None and player_status.energy is not None
+            else None
+        )
+        candidates: list[MountInterceptInput] = []
+        for mount in self._mounted_weapons():
+            ready = self.weapon_system.mount_available(mount, remaining_energy)
+            candidate = MountInterceptInput(
+                mount_id=mount.id,
+                muzzle_position=tuple(mount.position),
+                forward=tuple(mount.forward),
+                projectile_speed=mount.config.projectile_speed,
+                maximum_range=mount.config.range,
+                projectile_lifetime=mount.config.projectile_lifetime,
+                firing_cone_angle=mount.config.firing_cone_angle,
+                active=mount.active,
+                ready=ready,
+            )
+            solution = calculate_mount_intercept(target_motion, candidate, launch)
+            if solution is None:
+                continue
+            direction = Vec3(*solution.position) - mount.position
+            if not self.weapon_system.can_mount_fire(
+                mount,
+                direction,
+                self._own_ship_path_blocked,
+                remaining_energy,
+            ):
+                continue
+            candidates.append(candidate)
+            if remaining_energy is not None:
+                remaining_energy -= mount.config.energy_per_shot
+        shared_lead = calculate_shared_lead(target_motion, candidates, launch)
+        return Vec3(*shared_lead.position) if shared_lead is not None else None
 
     def _current_screen_point(self) -> Point2 | None:
-        if self.win is None or self.win.getXSize() <= 0 or self.win.getYSize() <= 0:
+        pointer_pixels = self._current_pointer_pixels()
+        if pointer_pixels is None or self.win is None:
+            return None
+        return viewport_screen_point(
+            pointer_pixels[0], pointer_pixels[1], self.win.getXSize(), self.win.getYSize()
+        )
+
+    def _current_pointer_pixels(self) -> tuple[float, float] | None:
+        if (
+            self.win is None
+            or not hasattr(self.win, "getXSize")
+            or not hasattr(self.win, "getYSize")
+            or not hasattr(self.win, "getPointer")
+            or self.win.getXSize() <= 0
+            or self.win.getYSize() <= 0
+        ):
             return None
         pointer = self.win.getPointer(0)
-        return Point2(
-            2.0 * pointer.getX() / self.win.getXSize() - 1.0,
-            1.0 - 2.0 * pointer.getY() / self.win.getYSize(),
-        )
+        return float(pointer.getX()), float(pointer.getY())
 
     def _select_target_at(self, screen_point: Point2) -> None:
         if self.camera is None:
@@ -1288,6 +1298,7 @@ class GameRuntime(ShowBase):
     def _update_debug_overlay(self, frame_dt: float) -> None:
         if self.debug_overlay is None or not self.debug_overlay.visible:
             return
+        screen_point = self._current_screen_point() if self._left_mouse_dragged else None
         self.debug_overlay.update(
             state=self.flight_state,
             config=self.flight_config,
@@ -1295,7 +1306,9 @@ class GameRuntime(ShowBase):
             acceleration=self._actual_acceleration,
             held_keys=self.held_flight_keys,
             mouse_held=self._left_mouse_held,
-            joystick=self._virtual_joystick,
+            mouse_aim=Vec2(screen_point.x, screen_point.y)
+            if screen_point is not None
+            else Vec2(0, 0),
             ship_name=self.ship_assembly.ship_name,
         )
 

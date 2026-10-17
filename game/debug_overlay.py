@@ -17,7 +17,7 @@ def format_flight_debug(
     acceleration: Vec3,
     held_keys: set[str],
     mouse_held: bool,
-    joystick: Vec2,
+    mouse_aim: Vec2,
     ship_name: str,
 ) -> str:
     """Format authoritative flight state and active ship tuning for display."""
@@ -50,7 +50,6 @@ def format_flight_debug(
     if mouse_held:
         controls.append("MOUSE1")
     control_text = ",".join(controls) if controls else "none"
-    normalized_joystick = joystick / max(config.joystick_radius_aspect2d, 1e-6)
     fps = 1.0 / frame_dt if frame_dt > 1e-6 else 0.0
     position = state.position
     velocity = state.velocity
@@ -78,7 +77,7 @@ def format_flight_debug(
             f"ROTATION  roll rate {state.roll_rate_degrees_per_second:7.2f}/{config.maximum_roll_degrees_per_second:.1f} deg/s",
             f"ORIENT Q  {state.orientation.getR():.3f}, {state.orientation.getI():.3f}, {state.orientation.getJ():.3f}, {state.orientation.getK():.3f}",
             f"AUTOLEVEL enabled {state.horizon_recovery_enabled} | recovering {state.horizon_recovery_active}",
-            f"MOUSE     held {mouse_held} | stick {normalized_joystick.x:+.2f}, {normalized_joystick.y:+.2f}",
+            f"MOUSE     held {mouse_held} | aim {mouse_aim.x:+.2f}, {mouse_aim.y:+.2f}",
             f"INPUT     {control_text}",
         )
     )
@@ -133,7 +132,7 @@ class FlightDebugOverlay:
         acceleration: Vec3,
         held_keys: set[str],
         mouse_held: bool,
-        joystick: Vec2,
+        mouse_aim: Vec2,
         ship_name: str,
     ) -> None:
         if not self._visible:
@@ -149,6 +148,6 @@ class FlightDebugOverlay:
             acceleration,
             held_keys,
             mouse_held,
-            joystick,
+            mouse_aim,
             ship_name,
         )

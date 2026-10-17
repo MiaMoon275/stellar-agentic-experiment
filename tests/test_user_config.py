@@ -24,9 +24,7 @@ class UserConfigTests(unittest.TestCase):
                         "auto_level_toggle_key": " NUM_LOCK ",
                         "travel_toggle_key": " T ",
                         "emergency_stop_key": " C ",
-                        "joystick_opacity": 0.4,
                         "panel_opacity": 0.35,
-                        "joystick_visual_scale": 1.5,
                         "resolution_width": 1920,
                         "resolution_height": 1080,
                         "window_mode": " BORDERLESS ",
@@ -42,9 +40,7 @@ class UserConfigTests(unittest.TestCase):
         self.assertEqual(config.auto_level_toggle_key, "num_lock")
         self.assertEqual(config.travel_toggle_key, "t")
         self.assertEqual(config.emergency_stop_key, "c")
-        self.assertEqual(config.joystick_opacity, 0.4)
         self.assertEqual(config.panel_opacity, 0.35)
-        self.assertEqual(config.joystick_visual_scale, 1.5)
         self.assertEqual((config.resolution_width, config.resolution_height), (1920, 1080))
         self.assertEqual(config.window_mode, "borderless")
         self.assertEqual(config.ui_scale, 1.25)
@@ -56,9 +52,7 @@ class UserConfigTests(unittest.TestCase):
             config_path.write_text(
                 json.dumps(
                     {
-                        "joystick_opacity": 2.0,
                         "panel_opacity": -1,
-                        "joystick_visual_scale": 0.1,
                         "auto_level_toggle_key": " ",
                         "travel_toggle_key": " ",
                         "emergency_stop_key": 1,
@@ -73,9 +67,7 @@ class UserConfigTests(unittest.TestCase):
             )
             config = load_user_config(config_path)
 
-        self.assertEqual(config.joystick_opacity, 1.0)
         self.assertEqual(config.panel_opacity, 0.0)
-        self.assertEqual(config.joystick_visual_scale, 0.5)
         self.assertEqual(config.auto_level_toggle_key, "num_lock")
         self.assertEqual(config.travel_toggle_key, "t")
         self.assertEqual(config.emergency_stop_key, "c")
