@@ -219,10 +219,10 @@ class TargetingDisplay:
         center_x = point.x * self.aspect_ratio
         center_z = point.y
         positions = (
-            (center_x - width_units * 0.5 + corner_units * 0.5, center_z + height_units * 0.5 - corner_units * 0.5),
-            (center_x + width_units * 0.5 - corner_units * 0.5, center_z + height_units * 0.5 - corner_units * 0.5),
             (center_x - width_units * 0.5 + corner_units * 0.5, center_z - height_units * 0.5 + corner_units * 0.5),
             (center_x + width_units * 0.5 - corner_units * 0.5, center_z - height_units * 0.5 + corner_units * 0.5),
+            (center_x - width_units * 0.5 + corner_units * 0.5, center_z + height_units * 0.5 - corner_units * 0.5),
+            (center_x + width_units * 0.5 - corner_units * 0.5, center_z + height_units * 0.5 - corner_units * 0.5),
         )
         for name, (x, z) in zip(self.CORNER_NAMES, positions):
             sprite = self.elements[name]

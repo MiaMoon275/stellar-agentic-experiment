@@ -38,6 +38,10 @@
     "capacities": {
       "maximum_energy_units": 100.0,
       "maximum_cargo_units": 50.0
+    },
+    "recovery": {
+      "energy_regeneration_rate": 5.0,
+      "shield_regeneration_rate": 2.0
     }
   }
 }

@@ -79,6 +79,14 @@ class TargetingDisplayTests(unittest.TestCase):
         self.assertGreaterEqual(self.display.target_dimensions_pixels[0], 61.0)
         self.assertGreaterEqual(self.display.target_dimensions_pixels[1], 61.0)
         self.assertTrue(self.display.elements["offscreen"].isHidden())
+        self.assertLess(
+            self.display.elements["target_top_left"].getZ(),
+            self.display.elements["target_bottom_left"].getZ(),
+        )
+        self.assertLess(
+            self.display.elements["target_top_right"].getZ(),
+            self.display.elements["target_bottom_right"].getZ(),
+        )
 
         self.update(self.target(radius=1.0))
         distant_size = self.display.target_dimensions_pixels[0]

@@ -140,13 +140,13 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Handoff names changed files, exact checks/results and limitations; no more than three formal review rounds (counter maintained per package). P7 and P13 remain independently closed.
 
 ## P15 - Tiled compact status and configurable panels
-- **Status:** Implemented; 15 focused HUD/config tests and all 93 repository tests pass; `python -B main.py --validate` succeeds. Formal review counter: 0/3; visible desktop inspection not performed.
+- **Status:** Implemented and accepted in formal review round 2/3. The prior resize/tile-edge finding is corrected; the yellow energy row is explicitly unavailable (no energy-state simulation exists), and the adjacent speed/status panels share content-sized height with padding. Focused HUD tests: 12 passed; full suite: 121 passed; `python -B main.py --validate` succeeds. Visible desktop inspection remains outstanding.
 - **Goal:** Compact player status rows into pixel-sized shield/hull tiles, give actual speed a dedicated adjacent panel, and configure HUD panel opacity.
 - **Owner:** Panda3D UI & Interaction Engineer.
 - **Relevant documents:** [HUD and GUI](hud-and-gui.md), [Debugging and Settings](debugging-and-settings.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md).
 - **Affected files:** `game/hud.py`, `game/runtime.py`, `game/user_config.py`, root `userconfig.json`, `tests/test_hud.py`, `tests/test_user_config.py`.
 - **Dependencies:** P14 player/target display, `DamageSystem`, `FlightState`, and P13 responsive display config.
-- **Acceptance:** Player rows are text-free and use individually hideable 12x8 px blue/red tiles, with 2 px tile/panel/bottom gaps; visible count is viewport-proportional and correct at 0/partial/100%. Speed is in a separate adjacent same-height panel that fits at least three digits. Target rows are compact and remain upper-right. Validated `panel_opacity` in [0,1] controls every HUD panel background. Preserve state binding, P14 placement, 2x typography, responsive resize, headless operation and cleanup.
+- **Acceptance:** Player status shows unavailable energy distinctly from known zero, then shield/hull with individually hideable 12x8 px blue/red tiles, 2 px tile/panel/bottom gaps; visible count is viewport-proportional and correct at 0/partial/100%. Speed is in a padded separate adjacent same-height panel that fits at least three digits. Target rows are compact and remain upper-right. Validated `panel_opacity` in [0,1] controls every HUD panel background. Preserve state binding, P14 placement, 2x typography, responsive resize, headless operation and cleanup.
 - **Verification:** Focused HUD/config tests, `python -B -m unittest discover -s tests -v`, and `python -B main.py --validate`; pixel layout assertions cover 16:9, 16:10, 4:3 and narrow windows.
 - **Definition of done:** Report exact checks/results, limitations, and whether visible behavior was inspected; close within three formal review rounds.
 
@@ -282,3 +282,25 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Acceptance criteria:** All ten models load at the map positions; each instance has its own selectable target and zero-shield positive-hull damage state; confirmed destruction removes its node and runtime state; reconstruction restores stable IDs and positions; no test-world bounds/collisions are introduced.
 - **Planned tests:** Headless checks for rendered model/texture resources, map-to-target data, state isolation, selection, damage, destruction cleanup and deterministic rebuild; `python -B main.py --validate`; visible desktop inspection of asteroid appearance and click selection.
 - **Definition of done:** Focused tests and headless validation pass; desktop-only status is reported accurately; no more than three formal review rounds.
+
+## P28 - Target-corner vertical alignment
+- **Status:** Accepted at formal review 1/3. All six targeting UI tests pass, including vertical-order assertions for both left and right corners.
+- **Goal:** Correct the vertical placement of the selected-target corner sprites.
+- **Owner:** Panda3D UI & Interaction Engineer.
+- **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [HUD and GUI](hud-and-gui.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected files:** `game/targeting_ui.py` and `tests/test_targeting_ui.py`.
+- **Dependencies:** P25 TargetingDisplay and its 2x2 target-marker atlas.
+- **Acceptance criteria:** The two sprites named `target_top_left` and `target_top_right` are positioned below the corresponding bottom sprites; horizontal corner assignments and target bounds remain unchanged.
+- **Planned tests:** Focused targeting UI tests assert vertical ordering for both left and right corners.
+- **Definition of done:** Focused tests pass, QA verifies only the corner placement, and the package closes within three formal review rounds.
+
+## P27 HUD follow-up - Unavailable energy tiles and speed alignment
+- **Status:** Implemented; 12 focused HUD tests and all 121 repository tests pass, and `python -B main.py --validate` succeeds. Visible desktop inspection remains outstanding. This is a separate HUD follow-up, not the existing P27 asteroid-map package and not a reopening of closed P15. Formal review counter: 0/3.
+- **Goal:** Give unavailable energy the same full tile row and track width as shield/hull while retaining a muted unavailable appearance; center speed glyph bounds vertically in the speed panel.
+- **Owner:** Panda3D UI & Interaction Engineer.
+- **Relevant documents:** [HUD and GUI](hud-and-gui.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md), [Combat and Balancing](combat-and-balancing.md).
+- **Affected files:** `game/hud.py`, `tests/test_hud.py`, this plan, and the unavailable-energy description in [HUD and GUI](hud-and-gui.md).
+- **Dependencies:** Closed P15 layout, current unavailable-energy presentation and measured speed text glyphs.
+- **Acceptance criteria:** Energy remains `ratio=None` and displays all muted yellow tiles over the same count/track width as shield/hull; speed glyph bounds center in equal-height panels for short/long values and viewport resize. No gameplay values or other HUD positions change.
+- **Planned tests:** Focused HUD tests for tile count/visibility/appearance and speed glyph center for 0, 888 and a longer numeral at supported viewport sizes; full unittest suite and headless validation.
+- **Definition of done:** Report changed files, exact checks/results, limitations and unverified visual checks; close within three formal review rounds.

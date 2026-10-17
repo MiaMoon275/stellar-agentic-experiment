@@ -244,6 +244,14 @@ class StatusHudTests(unittest.TestCase):
         try:
             hud = StatusHud(base.aspect2d, base.loader, PROJECT_ROOT, panel_opacity=0.35)
             hud.update(None, DamageableState(100, 100, 100, 100), None, speed=888)
+            energy_tiles = hud._player_energy["tiles"]
+            self.assertIsNone(hud._player_energy["ratio"])
+            self.assertFalse(hud._player_energy["track"].isHidden())
+            self.assertEqual(energy_tiles[0]["image"], hud._bar_textures["Yellow"])
+            self.assertEqual(hud._player_energy["visible_count"], hud._player_energy["count"])
+            self.assertTrue(all(not tile.isHidden() for tile in energy_tiles[:hud._player_energy["count"]]))
+            self.assertTrue(all(tile.getColor().w < 1 for tile in energy_tiles[:hud._player_energy["count"]]))
+            self.assertTrue(all(tile.getColor().w == 1 for tile in hud._player_shield["tiles"]))
             for panel_name in ("player-status", "player-speed", "target-status"):
                 self.assertAlmostEqual(
                     hud._panel_image_nodes[panel_name].getColor().w,
@@ -299,8 +307,8 @@ class StatusHudTests(unittest.TestCase):
                     hud._player_shield["tiles"][1:],
                 ):
                     gap_local = (
-                        second.getX()
-                        - first.getX()
+                        second.getX(track)
+                        - first.getX(track)
                         - first["image_scale"][0]
                         - second["image_scale"][0]
                     )
@@ -322,8 +330,28 @@ class StatusHudTests(unittest.TestCase):
                 )
                 self.assertGreater(hud._player_hull["count"], 0)
                 self.assertEqual(
+                    hud._player_energy["count"],
+                    hud._player_shield["count"],
+                )
+                self.assertEqual(
+                    hud._player_energy["count"],
+                    hud._player_hull["count"],
+                )
+                self.assertEqual(
+                    hud._player_energy["track"]["frameSize"][1],
+                    hud._player_shield["track"]["frameSize"][1],
+                )
+                self.assertEqual(
+                    hud._player_energy["track"]["frameSize"][1],
+                    hud._player_hull["track"]["frameSize"][1],
+                )
+                self.assertEqual(
                     hud._player_shield["visible_count"],
                     hud._player_shield["count"],
+                )
+                self.assertEqual(
+                    hud._player_energy["visible_count"],
+                    hud._player_energy["count"],
                 )
                 self.assertEqual(
                     hud._player_hull["visible_count"],
@@ -340,6 +368,31 @@ class StatusHudTests(unittest.TestCase):
                     hud._player_panel.getSz() * -float(hud._player_panel["frameSize"][2]),
                     delta=0.001,
                 )
+                text_component = hud._player_speed.component("text0")
+                text_node = text_component.node()
+                text_scale = hud._player_speed["text_scale"]
+                text_pos = hud._player_speed["text_pos"]
+                glyph_bounds = hud._speed_glyph_bounds()
+                glyph_min_z, glyph_max_z = glyph_bounds
+                speed_glyph_height_px = (glyph_max_z - glyph_min_z) * scale * pixels_per_unit
+                speed_panel_height_px = (
+                    hud._speed_panel.getSz()
+                    * -float(hud._speed_panel["frameSize"][2])
+                    * height / 2
+                )
+                speed_inset = hud.PLAYER_INSET_PX / (scale * pixels_per_unit)
+                self.assertGreaterEqual(
+                    glyph_min_z,
+                    float(hud._speed_panel["frameSize"][2]) + speed_inset - 1e-6,
+                )
+                self.assertLessEqual(
+                    glyph_max_z,
+                    -speed_inset + 1e-6,
+                )
+                self.assertGreaterEqual(
+                    speed_panel_height_px,
+                    speed_glyph_height_px + 2 * hud.PLAYER_INSET_PX - 0.01,
+                )
                 self.assertEqual(hud._player_speed["text"], "888")
 
             self.assertGreater(tile_counts[0], tile_counts[2])
@@ -355,6 +408,190 @@ class StatusHudTests(unittest.TestCase):
             self.assertTrue(
                 all(not tile.isHidden() for tile in hud._player_shield["tiles"][:hud._player_shield["count"]])
             )
+        finally:
+            if hud is not None:
+                hud.destroy()
+            base.destroy()
+
+    def test_player_rows_and_speed_bounds_survive_sequential_resizes(self) -> None:
+        base = ShowBase(windowType="none")
+        hud = None
+        try:
+            hud = StatusHud(base.aspect2d, base.loader, PROJECT_ROOT)
+            player = DamageableState(100, 100, 100, 100)
+            resize_cases = (
+                (1920, 1080),
+                (1024, 768),
+                (640, 480),
+                (1920, 1080),
+            )
+
+            for width, height in resize_cases:
+                aspect = width / height
+                for speed in (0, 888, 888888):
+                    hud.update(None, player, None, speed=speed)
+                    hud.layout(aspect, height)
+
+                    scale = hud._player_panel.getSx()
+                    pixels_per_unit = height / 2
+                    panel_height = -float(hud._player_panel["frameSize"][2])
+                    self.assertEqual(hud._player_speed["text"], str(speed))
+                    self.assertAlmostEqual(
+                        hud._speed_panel.getSz() * -float(hud._speed_panel["frameSize"][2]),
+                        hud._player_panel.getSz() * panel_height,
+                        delta=1e-6,
+                    )
+                    self.assertAlmostEqual(
+                        hud._player_panel.getX(),
+                        -hud.PLAYER_PANEL_WIDTH * scale / 2,
+                        delta=1e-6,
+                    )
+                    self.assertAlmostEqual(
+                        hud._speed_panel.getX(),
+                        hud._player_panel.getX()
+                        + hud.PLAYER_PANEL_WIDTH * scale
+                        + hud.TILE_GAP_PX / pixels_per_unit,
+                        delta=1e-6,
+                    )
+                    self.assertAlmostEqual(
+                        hud._target_panel.getX()
+                        + hud.TARGET_PANEL_WIDTH * hud._target_panel.getSx(),
+                        aspect - 0.045,
+                        delta=1e-6,
+                    )
+
+                    panel_bottom_z = (
+                        hud._player_panel.getZ()
+                        + hud._player_panel.getSz() * float(hud._player_panel["frameSize"][2])
+                    )
+                    self.assertAlmostEqual(
+                        (panel_bottom_z + 1.0) * pixels_per_unit,
+                        hud.PLAYER_INSET_PX,
+                        delta=0.01,
+                    )
+
+                    rows = (hud._player_energy, hud._player_shield, hud._player_hull)
+                    self.assertEqual(
+                        [row["color"] for row in rows],
+                        ["Yellow", "Blue", "Red"],
+                    )
+                    row_bounds = []
+                    for row in rows:
+                        track = row["track"]
+                        top_px = -track.getZ(hud._player_panel) * scale * pixels_per_unit
+                        bottom_px = -(
+                            track.getZ(hud._player_panel)
+                            + float(track["frameSize"][2])
+                        ) * scale * pixels_per_unit
+                        row_bounds.append((top_px, bottom_px))
+                    top_inset_px = row_bounds[0][0]
+                    bottom_inset_px = panel_height * scale * pixels_per_unit - row_bounds[2][1]
+                    self.assertGreaterEqual(top_inset_px, hud.PLAYER_INSET_PX - 0.01)
+                    self.assertGreaterEqual(bottom_inset_px, hud.PLAYER_INSET_PX - 0.01)
+                    self.assertAlmostEqual(top_inset_px, bottom_inset_px, delta=0.01)
+                    self.assertAlmostEqual(
+                        row_bounds[1][0] - row_bounds[0][1],
+                        hud.PLAYER_ROW_GAP_PX,
+                        delta=0.01,
+                    )
+                    self.assertAlmostEqual(
+                        row_bounds[2][0] - row_bounds[1][1],
+                        hud.PLAYER_ROW_GAP_PX,
+                        delta=0.01,
+                    )
+                    text_component = hud._player_speed.component("text0")
+                    text_node = text_component.node()
+                    text_scale = hud._player_speed["text_scale"]
+                    text_pos = hud._player_speed["text_pos"]
+                    glyph_min_x = hud._player_speed.getX() + text_pos[0]
+                    glyph_max_x = glyph_min_x + text_node.getWidth() * text_scale[0]
+                    glyph_bounds = hud._speed_glyph_bounds()
+                    glyph_min_z, glyph_max_z = glyph_bounds
+                    speed_glyph_height_px = (
+                        (glyph_max_z - glyph_min_z) * scale * pixels_per_unit
+                    )
+                    speed_width = float(hud._speed_panel["frameSize"][1])
+                    speed_height = -float(hud._speed_panel["frameSize"][2])
+                    self.assertAlmostEqual(
+                        (glyph_min_z + glyph_max_z) / 2,
+                        -speed_height / 2,
+                        delta=1e-6,
+                    )
+                    inset = hud.PLAYER_INSET_PX / (scale * pixels_per_unit)
+                    self.assertGreaterEqual(
+                        glyph_min_x,
+                        inset - 1e-6,
+                    )
+                    self.assertLessEqual(glyph_max_x, speed_width - inset + 1e-6)
+                    self.assertGreaterEqual(glyph_min_z, -speed_height + inset - 1e-6)
+                    self.assertLessEqual(glyph_max_z, -inset + 1e-6)
+                    lower_padding_px = (glyph_min_z + speed_height) * scale * pixels_per_unit
+                    upper_padding_px = -glyph_max_z * scale * pixels_per_unit
+                    self.assertGreaterEqual(lower_padding_px, hud.PLAYER_INSET_PX - 0.01)
+                    self.assertAlmostEqual(lower_padding_px, upper_padding_px, delta=0.01)
+                    expected_panel_height_px = max(
+                        3 * hud.TILE_HEIGHT_PX
+                        + 2 * hud.PLAYER_ROW_GAP_PX
+                        + 2 * hud.PLAYER_INSET_PX,
+                        speed_glyph_height_px + 2 * hud.PLAYER_INSET_PX,
+                    )
+                    self.assertAlmostEqual(
+                        panel_height * scale * pixels_per_unit,
+                        expected_panel_height_px,
+                        delta=0.01,
+                    )
+
+                    panel_gap_px = (
+                        hud._speed_panel.getX()
+                        - hud._player_panel.getX()
+                        - hud.PLAYER_PANEL_WIDTH * scale
+                    ) * pixels_per_unit
+                    self.assertAlmostEqual(panel_gap_px, hud.TILE_GAP_PX, delta=0.01)
+        finally:
+            if hud is not None:
+                hud.destroy()
+            base.destroy()
+
+    def test_speed_glyph_stays_centered_when_updated_without_layout(self) -> None:
+        base = ShowBase(windowType="none")
+        hud = None
+        try:
+            hud = StatusHud(base.aspect2d, base.loader, PROJECT_ROOT)
+            player = DamageableState(100, 100, 100, 100)
+            hud.update(None, player, None, speed=0)
+            hud.layout(16 / 9, 1080)
+            row_counts = tuple(
+                row["count"]
+                for row in (hud._player_energy, hud._player_shield, hud._player_hull)
+            )
+
+            for speed in (0, 888, 888888):
+                hud.update(None, player, None, speed=speed)
+
+                glyph_bounds = hud._speed_glyph_bounds()
+                self.assertIsNotNone(glyph_bounds)
+                glyph_min_z, glyph_max_z = glyph_bounds
+                panel_height = -float(hud._speed_panel["frameSize"][2])
+                inset = hud.PLAYER_INSET_PX / (
+                    hud._speed_panel.getSz() * 1080 / 2
+                )
+
+                self.assertEqual(hud._player_speed["text"], str(speed))
+                self.assertAlmostEqual(
+                    (glyph_min_z + glyph_max_z) / 2,
+                    -panel_height / 2,
+                    delta=1e-6,
+                )
+                self.assertGreaterEqual(glyph_min_z, -panel_height + inset - 1e-6)
+                self.assertLessEqual(glyph_max_z, -inset + 1e-6)
+                self.assertEqual(
+                    tuple(
+                        row["count"]
+                        for row in (hud._player_energy, hud._player_shield, hud._player_hull)
+                    ),
+                    row_counts,
+                )
+                self.assertIsNone(hud._player_energy["ratio"])
         finally:
             if hud is not None:
                 hud.destroy()

@@ -77,7 +77,7 @@ class StatusHud:
             raise RuntimeError(f"HUD-Schrift konnte nicht geladen werden: {self._font_path}")
         self._bar_texture_paths = {
             color: texture_root / "png" / color / "Default" / "bar_square_small_square.png"
-            for color in ("Red", "Blue")
+            for color in ("Red", "Blue", "Yellow")
         }
         self._bar_textures = {
             color: self._load_texture(loader, path)
@@ -121,6 +121,10 @@ class StatusHud:
             self._target_panel, "No target", (0.035, 0, -0.105), 0.024,
             self.TARGET_PANEL_WIDTH - 0.07,
         )
+        self._player_energy = self._create_status_row(
+            self._player_panel, "", -0.025, "Yellow", player=True
+        )
+        self._player_energy["unavailable"] = True
         self._player_shield = self._create_status_row(self._player_panel, "", -0.025, "Blue", player=True)
         self._player_hull = self._create_status_row(self._player_panel, "", -0.055, "Red", player=True)
         self._target_shield = self._create_status_row(self._target_panel, "SHIELD", -0.16, "Blue")
@@ -353,17 +357,34 @@ class StatusHud:
             segment["image_scale"] = (width / 2, 1, cls.BAR_HEIGHT / 2)
             segment["image_pos"] = (x + width / 2, 0, -cls.BAR_HEIGHT / 2)
 
-    def _layout_player_tiles(self, row: dict[str, object], ratio: float) -> None:
+    def _layout_player_tiles(self, row: dict[str, object], ratio: float | None) -> None:
         panel_scale = max(self._player_panel.getSx(), 0.001)
         unit_per_px = 2.0 / (self._viewport_height * panel_scale)
         tile_height = self.TILE_HEIGHT_PX * unit_per_px
-        gap = self.TILE_GAP_PX * unit_per_px
-        inset = self.PLAYER_INSET_PX * unit_per_px
-        available_width = self.PLAYER_PANEL_WIDTH - 2 * inset
-        target_width = self.TILE_WIDTH_PX * unit_per_px
-        count = max(1, int((available_width + gap) // (target_width + gap)))
-        tile_width = (available_width - (count - 1) * gap) / count
-        visible_count = int(round(min(1.0, max(0.0, ratio)) * count))
+        gap_px = self.TILE_GAP_PX
+        inset_px = self.PLAYER_INSET_PX
+        panel_width = float(self._player_panel["frameSize"][1])
+        available_width_px = panel_width / unit_per_px - 2 * inset_px
+        count = max(
+            1,
+            int((available_width_px + gap_px) // (self.TILE_WIDTH_PX + gap_px)),
+        )
+        tile_width_px = min(
+            self.TILE_WIDTH_PX + gap_px,
+            (available_width_px - (count - 1) * gap_px) / count,
+        )
+        gap = gap_px * unit_per_px
+        inset = inset_px * unit_per_px
+        available_width = available_width_px * unit_per_px
+        tile_width = tile_width_px * unit_per_px
+        unavailable = bool(row.get("unavailable", False))
+        visible_count = (
+            count
+            if unavailable
+            else int(round(min(1.0, max(0.0, ratio)) * count))
+            if ratio is not None
+            else 0
+        )
         tiles = row["tiles"]
         assert isinstance(tiles, list)
         while len(tiles) < count:
@@ -377,9 +398,14 @@ class StatusHud:
             )
             tiles.append(tile)
             self._widgets.append(tile)
-        row_index = 0 if row["color"] == "Blue" else 1
+        row_index = {"Yellow": 0, "Blue": 1, "Red": 2}[row["color"]]
         row_gap = self.PLAYER_ROW_GAP_PX * unit_per_px
-        top_inset = self.PLAYER_INSET_PX * unit_per_px
+        rows_height_px = 3 * self.TILE_HEIGHT_PX + 2 * self.PLAYER_ROW_GAP_PX
+        panel_height_px = (
+            -float(self._player_panel["frameSize"][2]) / unit_per_px
+        )
+        extra_inset_px = max(0.0, (panel_height_px - rows_height_px - 2 * inset_px) / 2)
+        top_inset = (inset_px + extra_inset_px) * unit_per_px
         row_top = -top_inset - row_index * (tile_height + row_gap)
         row["track"]["frameSize"] = (0, available_width, -tile_height, 0)
         row["track"].setPos(inset, 0, row_top)
@@ -387,13 +413,99 @@ class StatusHud:
         row["visible_count"] = visible_count
         row["ratio"] = ratio
         for index, tile in enumerate(tiles):
-            if index >= count or index >= visible_count:
-                tile.hide()
-                continue
             tile["image_scale"] = (tile_width / 2, 1, tile_height / 2)
             tile["image_pos"] = (tile_width / 2, 0, -tile_height / 2)
-            tile.setPos(index * (tile_width + gap), 0, 0)
+            tile.setColor(1, 1, 1, 0.45 if unavailable else 1.0)
+            if index < count:
+                tile_x = (
+                    available_width - tile_width
+                    if index == count - 1
+                    else index * (tile_width + gap)
+                )
+            else:
+                tile_x = available_width + gap + (index - count) * (tile_width + gap)
+            tile.setPos(tile_x, 0, 0)
+            if index >= count or (not unavailable and index >= visible_count):
+                tile.hide()
+                continue
             tile.show()
+
+    def _player_panel_height(self, player_scale: float) -> float:
+        row_count = 3
+        rows_height_px = row_count * self.TILE_HEIGHT_PX
+        rows_height_px += (row_count - 1) * self.PLAYER_ROW_GAP_PX
+        rows_height_px += 2 * self.PLAYER_INSET_PX
+        glyph_bounds = self._speed_glyph_bounds()
+        glyph_height = (
+            glyph_bounds[1] - glyph_bounds[0]
+            if glyph_bounds is not None
+            else 0.0
+        )
+        glyph_height_px = glyph_height * player_scale * self._viewport_height / 2
+        required_height_px = max(
+            rows_height_px,
+            glyph_height_px + 2 * self.PLAYER_INSET_PX,
+        )
+        return required_height_px * 2 / (self._viewport_height * player_scale)
+
+    def _fit_speed_content(self, player_scale: float, allow_shrink: bool = False) -> None:
+        required_height = self._player_panel_height(player_scale)
+        current_height = -float(self._player_panel["frameSize"][2])
+        speed_height = -float(self._speed_panel["frameSize"][2])
+        panel_height = (
+            required_height
+            if allow_shrink
+            else max(current_height, speed_height, required_height)
+        )
+        if (
+            abs(panel_height - current_height) > 1e-9
+            or abs(panel_height - speed_height) > 1e-9
+        ):
+            panel_bottom = (
+                self._player_panel.getZ()
+                + self._player_panel.getSz() * float(self._player_panel["frameSize"][2])
+            )
+            self._resize_panel(self._player_panel, self.PLAYER_PANEL_WIDTH, panel_height)
+            self._resize_panel(self._speed_panel, 0.24, panel_height)
+            top_z = panel_bottom + panel_height * self._player_panel.getSz()
+            self._player_panel.setZ(top_z)
+            self._speed_panel.setZ(top_z)
+            for row in (self._player_energy, self._player_shield, self._player_hull):
+                if row.get("unavailable"):
+                    self._layout_player_tiles(row, None)
+                elif "ratio" in row:
+                    self._layout_player_tiles(row, float(row["ratio"]))
+
+        glyph_bounds = self._speed_glyph_bounds()
+        glyph_center = (
+            (glyph_bounds[0] + glyph_bounds[1]) / 2
+            if glyph_bounds is not None
+            else 0.0
+        )
+        self._player_speed.setZ(
+            self._speed_panel,
+            self._player_speed.getZ(self._speed_panel)
+            - glyph_center
+            - panel_height / 2,
+        )
+
+    def _speed_glyph_bounds(self):
+        text = self._player_speed.component("text0")
+        bounds = text.getTightBounds()
+        if bounds is None:
+            return None
+        text_position = self._player_speed["text_pos"]
+        text_scale = self._player_speed["text_scale"]
+        label_position = self._player_speed.getPos(self._speed_panel)
+        label_scale = self._player_speed.getScale(self._speed_panel)
+        return (
+            label_position.z
+            + text_position[1]
+            + bounds[0].z * text_scale[1] * label_scale.z,
+            label_position.z
+            + text_position[1]
+            + bounds[1].z * text_scale[1] * label_scale.z,
+        )
 
     def layout(self, aspect_ratio: float, viewport_height: int | None = None) -> None:
         """Fit measured glyphs to panel interiors, limiting text scale only when needed."""
@@ -410,24 +522,23 @@ class StatusHud:
         left = -aspect + edge
         player_scale = aspect / (3 * self.PLAYER_PANEL_WIDTH)
         player_width = self.PLAYER_PANEL_WIDTH * player_scale
-        player_height = (2 * self.PLAYER_INSET_PX + 2 * self.TILE_HEIGHT_PX + self.PLAYER_ROW_GAP_PX)
-        player_height *= 2.0 / (self._viewport_height * player_scale)
+        self._player_speed["text"] = getattr(self, "_speed_value", "0")
         self._player_panel.setScale(player_scale)
         self._speed_panel.setScale(player_scale)
-        self._resize_panel(self._player_panel, self.PLAYER_PANEL_WIDTH, player_height)
-        self._resize_panel(self._speed_panel, 0.24, player_height)
         self._target_panel.setScale(self._layout_scale)
-        self._fit_label_widths(player_scale)
         self._segment_overlap = 2.0 / (self._viewport_height * self._layout_scale)
+        self._fit_label_widths(player_scale)
+        self._fit_speed_content(player_scale, allow_shrink=True)
+        player_height = -float(self._player_panel["frameSize"][2])
         pixel_unit = 2.0 / self._viewport_height
         top_z = -1.0 + self.PLAYER_INSET_PX * pixel_unit + player_height * player_scale
         panel_gap = self.TILE_GAP_PX * pixel_unit
         self._player_panel.setPos(-player_width / 2, 0, top_z)
         self._speed_panel.setPos(player_width / 2 + panel_gap, 0, top_z)
-        self._player_speed.setPos(0.025, 0, -player_height * 0.35)
-        self._player_speed["text"] = getattr(self, "_speed_value", "0")
-        for row in (self._player_shield, self._player_hull):
-            if "ratio" in row:
+        for row in (self._player_energy, self._player_shield, self._player_hull):
+            if row.get("unavailable"):
+                self._layout_player_tiles(row, None)
+            elif "ratio" in row:
                 self._layout_player_tiles(row, float(row["ratio"]))
         target_width = self.TARGET_PANEL_WIDTH * self._layout_scale
         target_left = aspect - edge - target_width
@@ -485,6 +596,8 @@ class StatusHud:
     ) -> None:
         self._speed_value = str(int(speed))
         self._player_speed["text"] = self._speed_value
+        self._player_energy["track"].show()
+        self._layout_player_tiles(self._player_energy, None)
         self._update_row(self._player_shield, player_status, "shield")
         self._update_row(self._player_hull, player_status, "hull")
         if target is None:
@@ -495,7 +608,9 @@ class StatusHud:
         target_status = target.damage_state if target is not None else None
         self._update_row(self._target_shield, target_status, "shield")
         self._update_row(self._target_hull, target_status, "hull")
-        self._fit_label_widths(self._player_panel.getSx())
+        player_scale = self._player_panel.getSx()
+        self._fit_label_widths(player_scale)
+        self._fit_speed_content(player_scale)
 
     @classmethod
     def _limited_name(cls, name: str) -> str:
