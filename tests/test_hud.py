@@ -238,6 +238,68 @@ class StatusHudTests(unittest.TestCase):
                 hud.destroy()
             base.destroy()
 
+    def test_player_energy_tiles_follow_live_state_and_distinguish_unavailable(self) -> None:
+        base = ShowBase(windowType="none")
+        hud = None
+        try:
+            hud = StatusHud(base.aspect2d, base.loader, PROJECT_ROOT)
+            player = DamageableState(
+                100, 100, 100, 100, energy=100.0, maximum_energy=100.0
+            )
+            row = hud._player_energy
+
+            hud.update(None, player, None)
+            self.assertFalse(row["unavailable"])
+            self.assertEqual(row["ratio"], 1.0)
+            self.assertEqual(row["visible_count"], row["count"])
+            self.assertTrue(all(not tile.isHidden() for tile in row["tiles"][:row["count"]]))
+
+            player.energy = 25.0
+            hud.update(None, player, None)
+            self.assertEqual(row["ratio"], 0.25)
+            self.assertEqual(row["visible_count"], round(row["count"] * 0.25))
+            self.assertTrue(all(not tile.isHidden() for tile in row["tiles"][:row["visible_count"]]))
+            self.assertTrue(all(tile.isHidden() for tile in row["tiles"][row["visible_count"]:row["count"]]))
+
+            player.energy = 0.0
+            hud.update(None, player, None)
+            self.assertFalse(row["unavailable"])
+            self.assertEqual(row["ratio"], 0.0)
+            self.assertEqual(row["visible_count"], 0)
+            self.assertFalse(row["track"].isHidden())
+            self.assertTrue(all(tile.isHidden() for tile in row["tiles"][:row["count"]]))
+
+            player.energy = 60.0
+            hud.update(None, player, None)
+            self.assertEqual(row["ratio"], 0.6)
+            self.assertEqual(row["visible_count"], round(row["count"] * 0.6))
+
+            for unavailable_state in (
+                None,
+                replace(player, energy=None),
+                replace(player, maximum_energy=None),
+            ):
+                hud.update(None, unavailable_state, None)
+                self.assertTrue(row["unavailable"])
+                self.assertIsNone(row["ratio"])
+                self.assertEqual(row["visible_count"], row["count"])
+                self.assertFalse(row["track"].isHidden())
+                self.assertTrue(all(not tile.isHidden() for tile in row["tiles"][:row["count"]]))
+                self.assertTrue(all(tile.getColor().w < 1 for tile in row["tiles"][:row["count"]]))
+
+            hud.update(
+                None,
+                DamageableState(100, 100, 100, 100, energy=0.0, maximum_energy=0.0),
+                None,
+            )
+            self.assertFalse(row["unavailable"])
+            self.assertEqual(row["ratio"], 0.0)
+            self.assertEqual(row["visible_count"], 0)
+        finally:
+            if hud is not None:
+                hud.destroy()
+            base.destroy()
+
     def test_player_tiles_pixel_spacing_speed_panel_and_opacity(self) -> None:
         base = ShowBase(windowType="none")
         hud = None

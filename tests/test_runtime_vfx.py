@@ -1,8 +1,9 @@
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from panda3d.core import Vec3
+from panda3d.core import ClockObject, Point2, Vec3
 
 from game.asset_loader import load_asteroid_definition
 from game.runtime import GameRuntime
@@ -10,6 +11,77 @@ from game.weapons import ProjectileTarget, WeaponConfig, WeaponMount, WeaponSyst
 
 
 class RuntimeVfxIntegrationTests(unittest.TestCase):
+    def test_player_energy_spend_and_recovery_use_spawn_results_and_simulation_dt(self) -> None:
+        runtime = GameRuntime(headless=True)
+        try:
+            player_state = runtime.damage_system.get("player_ship_01")
+            self.assertEqual(player_state.energy, runtime.ship_assembly.capacity_profile.maximum_energy_units)
+            self.assertEqual(player_state.maximum_energy, 100.0)
+            player_state.energy = 3.0
+            module = next(item for item in runtime.ship_assembly.modules if item.weapon_config)
+            config = replace(
+                WeaponConfig.from_asset_config(module.weapon_config),
+                energy_per_shot=2.0,
+                firing_cone_angle=180.0,
+            )
+            mount = WeaponMount(
+                "energy-test-mount",
+                Vec3(0, 0, 0),
+                Vec3(0, 1, 0),
+                config,
+                owner_id="player_ship_01",
+            )
+            runtime._mounted_weapons = lambda: (mount,)
+            runtime._own_ship_path_blocked = lambda *_: False
+            runtime._current_screen_point = lambda: Point2(0, 0)
+            original_camera = runtime.camera
+            runtime.camera = object()
+            runtime._fire_held = True
+            runtime.vfx = None
+            runtime._update_projectile_visuals = lambda: None
+            with patch(
+                "game.runtime.camera_world_ray",
+                return_value=(Vec3(10000, -1000, 0), Vec3(0, 1, 0)),
+            ):
+                runtime._update_weapons(0.0)
+                self.assertEqual(len(runtime.weapon_system.projectiles), 1)
+                runtime.weapon_system = WeaponSystem()
+                runtime._update_weapons(0.0)
+            runtime.camera = original_camera
+            self.assertEqual(player_state.energy, 1.0)
+            self.assertEqual(runtime.weapon_system.projectiles, [])
+
+            runtime.damage_system.apply("player_ship_01", 10.0, 1.0)
+            player_state.energy = 0.0
+            class ActiveWindow:
+                @staticmethod
+                def isActive() -> bool:
+                    return True
+
+            runtime.win = ActiveWindow()
+            runtime._update_engine_effects = lambda _dt: None
+            runtime._update_weapons = lambda _dt: None
+            clock = ClockObject.getGlobalClock()
+            previous_dt = clock.getDt()
+            clock.setDt(0.05)
+            simulation_dt = min(max(clock.getDt(), 0.0), 0.1)
+            try:
+                with (
+                    patch.object(runtime, "_update_targeting_display"),
+                    patch.object(runtime, "_update_debug_overlay"),
+                    patch.object(runtime, "_update_hud"),
+                ):
+                    result = runtime._update_flight(SimpleNamespace(cont="continue"))
+            finally:
+                clock.setDt(previous_dt)
+            self.assertEqual(result, "continue")
+            self.assertAlmostEqual(player_state.energy, 5.0 * simulation_dt)
+            self.assertAlmostEqual(
+                player_state.shield_recovery_delay_remaining, 3.0 - simulation_dt
+            )
+        finally:
+            runtime.close_runtime()
+
     def test_runtime_starts_in_empty_unbounded_map_with_loaded_skybox(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
@@ -46,6 +118,8 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
                 self.assertIs(target.scene_node, node)
                 self.assertIsNotNone(state)
                 self.assertIs(target.damage_state, state)
+                self.assertIsNone(state.energy)
+                self.assertIsNone(state.maximum_energy)
                 self.assertEqual(state.maximum_shield, definition.configs["damage"]["maximum_shield"])
                 self.assertEqual(state.maximum_hull, definition.configs["damage"]["maximum_hull"])
                 self.assertEqual(tuple(node.getPos(runtime.scene_root)), instance.position)

@@ -88,6 +88,12 @@ class ShipCapacityProfile:
 
 
 @dataclass(frozen=True)
+class ShipRecoveryProfile:
+    energy_regeneration_rate: float | None
+    shield_regeneration_rate: float | None
+
+
+@dataclass(frozen=True)
 class ShipAssembly:
     """Immutable description of the hull and its ordered mounted modules."""
 
@@ -98,6 +104,7 @@ class ShipAssembly:
     flight_profile: ShipFlightProfile
     damage_profile: ShipDamageProfile
     capacity_profile: ShipCapacityProfile
+    recovery_profile: ShipRecoveryProfile
     modules: tuple[MountedModule, ...]
 
 
@@ -121,6 +128,9 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
     capacity_profile = ShipCapacityProfile(
         maximum_energy_units=float(capacities["maximum_energy_units"]),
         maximum_cargo_units=float(capacities["maximum_cargo_units"]),
+    )
+    recovery_profile = _validate_recovery_profile(
+        ship_asset.configs.get("recovery"), profile_path
     )
     anchor_data = _read_json(anchors_path, "Ankerdefinition")
     anchors = _validate_anchor_document(anchor_data, anchors_path)
@@ -202,6 +212,7 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
         flight_profile=flight_profile,
         damage_profile=damage_profile,
         capacity_profile=capacity_profile,
+        recovery_profile=recovery_profile,
         modules=tuple(mounted),
     )
 
@@ -232,6 +243,35 @@ def _validate_damage_profile(value: Any, profile_path: Path) -> ShipDamageProfil
             f"Ungültiges Schadensprofil in {profile_path}: Schild >= 0 und Hülle > 0 erforderlich"
         )
     return ShipDamageProfile(maximum_shield, maximum_hull)
+
+
+def _validate_recovery_profile(value: Any, profile_path: Path) -> ShipRecoveryProfile:
+    if value is None:
+        return ShipRecoveryProfile(None, None)
+    recovery = _mapping(value, f"{profile_path}: recovery")
+    allowed_fields = {"energy_regeneration_rate", "shield_regeneration_rate"}
+    if set(recovery) - allowed_fields:
+        raise AssemblyError(f"Ungültige Wiederherstellungskonfiguration in {profile_path}")
+
+    def optional_rate(name: str) -> float | None:
+        if name not in recovery:
+            return None
+        rate = recovery[name]
+        if (
+            isinstance(rate, bool)
+            or not isinstance(rate, (int, float))
+            or not math.isfinite(float(rate))
+            or rate < 0.0
+        ):
+            raise AssemblyError(
+                f"Ungültiger Wert in {profile_path}: recovery.{name} muss nichtnegativ und endlich sein"
+            )
+        return float(rate)
+
+    return ShipRecoveryProfile(
+        energy_regeneration_rate=optional_rate("energy_regeneration_rate"),
+        shield_regeneration_rate=optional_rate("shield_regeneration_rate"),
+    )
 
 
 def _validate_flight_profile(value: Any, profile_path: Path) -> ShipFlightProfile:

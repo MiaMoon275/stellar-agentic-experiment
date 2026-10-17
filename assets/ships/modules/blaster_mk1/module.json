@@ -24,7 +24,7 @@
     "projectile_speed": 220.0,
     "range": 900.0,
     "projectile_lifetime": 4.5,
-    "energy_per_shot": 0.0,
+    "energy_per_shot": 5.0,
     "firing_cone_angle": 30.0,
     "muzzle_offset": [0.0, 1.62, 0.0]
   }

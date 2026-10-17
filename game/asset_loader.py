@@ -189,6 +189,7 @@ def load_asset_definition(
         if data["schema_version"] != 2:
             raise AssetLoadError(f"Ship-Assets benötigen schema_version 2 in {definition_path}")
         _validate_ship_capacities(configs, definition_path)
+        _validate_ship_recovery(configs, definition_path)
         anchors_path = _resource_path(root, data["anchors"], "Ankerdefinition", definition_path)
         raw_modules = data["modules"]
         if not isinstance(raw_modules, list) or not raw_modules:
@@ -374,9 +375,13 @@ def load_asteroid_definition(project_root: str | Path, asteroid_id: str) -> Aste
     textures = _load_resource_map(root, data["textures"], "Textur", definition_path)
     materials = _load_resource_map(root, data["materials"], "Material", definition_path)
     configs = data["configs"]
-    if not isinstance(configs, dict) or set(configs) != {"collision_radius", "damage"}:
+    if (
+        not isinstance(configs, dict)
+        or not {"collision_radius", "damage"} <= set(configs)
+        or set(configs) - {"collision_radius", "damage", "maximum_energy_units"}
+    ):
         raise AssetLoadError(
-            f"Ungültige configs in {definition_path}: collision_radius und damage erwartet"
+            f"Ungültige configs in {definition_path}: collision_radius, damage und optional maximum_energy_units erwartet"
         )
     collision_radius = configs["collision_radius"]
     if not _is_finite_number(collision_radius) or collision_radius <= 0.0:
@@ -393,6 +398,13 @@ def load_asteroid_definition(project_root: str | Path, asteroid_id: str) -> Aste
     if not _is_finite_number(damage["maximum_hull"]) or damage["maximum_hull"] <= 0.0:
         raise AssetLoadError(
             f"Ungültige configs.damage.maximum_hull in {definition_path}: positiver endlicher Wert erwartet"
+        )
+    if "maximum_energy_units" in configs and (
+        not _is_finite_number(configs["maximum_energy_units"])
+        or configs["maximum_energy_units"] < 0.0
+    ):
+        raise AssetLoadError(
+            f"Ungültige configs.maximum_energy_units in {definition_path}: muss nichtnegativ und endlich sein"
         )
 
     return AsteroidDefinition(
@@ -750,6 +762,23 @@ def _validate_ship_capacities(configs: dict[str, Any], definition_path: Path) ->
     for field, value in capacities.items():
         if not _is_finite_number(value) or value < 0:
             raise AssetLoadError(f"Ungültiger Wert in {context}.{field}: muss nichtnegativ und endlich sein")
+
+
+def _validate_ship_recovery(configs: dict[str, Any], definition_path: Path) -> None:
+    if "recovery" not in configs:
+        return
+    recovery = configs["recovery"]
+    context = f"{definition_path}: configs.recovery"
+    allowed = {"energy_regeneration_rate", "shield_regeneration_rate"}
+    if not isinstance(recovery, dict) or set(recovery) - allowed:
+        raise AssetLoadError(
+            f"Ungültige Wiederherstellung in {context}: nur energy_regeneration_rate und shield_regeneration_rate erlaubt"
+        )
+    for field, value in recovery.items():
+        if not _is_finite_number(value) or value < 0.0:
+            raise AssetLoadError(
+                f"Ungültiger Wert in {context}.{field}: muss nichtnegativ und endlich sein"
+            )
 
 
 def _validate_weapon_config(configs: dict[str, Any], definition_path: Path) -> None:

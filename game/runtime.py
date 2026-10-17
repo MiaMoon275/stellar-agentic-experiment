@@ -324,6 +324,9 @@ class GameRuntime(ShowBase):
             "player_ship_01",
             assembly.damage_profile.maximum_shield,
             assembly.damage_profile.maximum_hull,
+            maximum_energy_units=assembly.capacity_profile.maximum_energy_units,
+            energy_regeneration_rate=assembly.recovery_profile.energy_regeneration_rate,
+            shield_regeneration_rate=assembly.recovery_profile.shield_regeneration_rate,
         )
         player_target.damage_state = self.damage_system.get("player_ship_01")
         self._build_map_asteroids()
@@ -365,7 +368,12 @@ class GameRuntime(ShowBase):
 
             maximum_shield = definition.configs["damage"]["maximum_shield"]
             maximum_hull = definition.configs["damage"]["maximum_hull"]
-            self.damage_system.register(instance.instance_id, maximum_shield, maximum_hull)
+            self.damage_system.register(
+                instance.instance_id,
+                maximum_shield,
+                maximum_hull,
+                maximum_energy_units=definition.configs.get("maximum_energy_units"),
+            )
             target = TargetObject(
                 id=instance.instance_id,
                 asset_id=definition.id,
@@ -585,6 +593,7 @@ class GameRuntime(ShowBase):
             return task.cont
         frame_dt = max(ClockObject.getGlobalClock().getDt(), 0.0)
         dt = min(frame_dt, 0.1)
+        self.damage_system.advance(dt)
         mouse_delta_x = 0.0
         mouse_delta_y = 0.0
         if self._mouse_captured:
@@ -743,6 +752,11 @@ class GameRuntime(ShowBase):
                 if hit_distance is not None:
                     nearest_distance = hit_distance
             aim_target = ray[0] + aim_direction * nearest_distance
+        player_status = self.damage_system.get("player_ship_01")
+        available_energy = (
+            player_status.energy if player_status is not None and player_status.energy is not None
+            else None
+        )
         spawned = self.weapon_system.request_fire(
             self._fire_held and ray is not None and self._window_focused,
             aim_direction,
@@ -750,7 +764,13 @@ class GameRuntime(ShowBase):
             dt,
             self._own_ship_path_blocked,
             aim_target,
+            available_energy,
         )
+        total_energy_cost = math.fsum(projectile.energy_cost for projectile in spawned)
+        if total_energy_cost > 0.0 and not self.damage_system.consume_energy(
+            "player_ship_01", total_energy_cost
+        ):
+            raise RuntimeError("Energiereserve änderte sich während der autorisierten Schussanfrage")
         for projectile in spawned:
             muzzle = projectile.visual.muzzle_flash
             if muzzle.enabled and self.vfx is not None:

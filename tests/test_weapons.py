@@ -19,6 +19,7 @@ def make_config(
     firing_cone_angle: float = 30.0,
     maximum_range: float = 100.0,
     projectile_lifetime: float = 5.0,
+    energy_per_shot: float = 0.0,
 ) -> WeaponConfig:
     return WeaponConfig(
         effect_id="test_effect",
@@ -37,7 +38,7 @@ def make_config(
         fire_rate=fire_rate,
         shield_damage=12.0,
         hull_damage=12.0,
-        energy_per_shot=0.0,
+        energy_per_shot=energy_per_shot,
         projectile_speed=20.0,
         range=maximum_range,
         projectile_lifetime=projectile_lifetime,
@@ -129,6 +130,56 @@ class WeaponSystemTests(unittest.TestCase):
             counts.append(count)
 
         self.assertEqual(counts, [3, 3])
+
+    def test_energy_is_reserved_only_for_projectiles_that_spawn(self) -> None:
+        config = make_config(firing_cone_angle=180.0, energy_per_shot=2.0)
+        mounts = (
+            WeaponMount("blocked", Vec3(1, 0, 0), Vec3(0, 1, 0), config),
+            WeaponMount("ready", Vec3(0, 0, 0), Vec3(0, 1, 0), config),
+        )
+        weapons = WeaponSystem()
+
+        shots = weapons.request_fire(
+            True,
+            Vec3(0, 1, 0),
+            mounts,
+            0.0,
+            lambda position, *_: position.x > 0,
+            available_energy=2.0,
+        )
+
+        self.assertEqual(tuple(shot.mount_id for shot in shots), ("ready",))
+        self.assertEqual(shots[0].energy_cost, 2.0)
+        self.assertEqual(weapons.projectiles, list(shots))
+        insufficient_weapons = WeaponSystem()
+        self.assertEqual(
+            insufficient_weapons.request_fire(
+                True, Vec3(0, 1, 0), mounts, 0.0, lambda *_: False,
+                available_energy=1.0,
+            ),
+            (),
+        )
+
+        unavailable_weapons = WeaponSystem()
+        self.assertEqual(
+            unavailable_weapons.request_fire(
+                True, Vec3(0, 1, 0), (mounts[0],), 0.0, lambda *_: False,
+                available_energy=None,
+            ),
+            (),
+        )
+
+        zero_cost_mount = WeaponMount(
+            "zero_cost", Vec3(0, 0, 0), Vec3(0, 1, 0),
+            make_config(firing_cone_angle=180.0, energy_per_shot=0.0),
+        )
+        zero_cost_shots = WeaponSystem().request_fire(
+            True, Vec3(0, 1, 0), (zero_cost_mount,), 0.0,
+            lambda *_: False,
+            available_energy=None,
+        )
+        self.assertEqual(len(zero_cost_shots), 1)
+        self.assertEqual(zero_cost_shots[0].energy_cost, 0.0)
 
     def test_unreleased_fire_request_does_not_spawn_and_projectile_hits_once(self) -> None:
         mount = WeaponMount("weapon_a", Vec3(0, 0, 0), Vec3(0, 1, 0), make_config())
@@ -229,6 +280,65 @@ class WeaponSystemTests(unittest.TestCase):
         self.assertTrue(result.destroyed)
         self.assertFalse(damage.get("second").destroyed)
         self.assertEqual(damage.get("second").hull, 12.0)
+
+    def test_energy_and_shield_recovery_are_instance_local_time_based_and_capped(self) -> None:
+        damage = DamageSystem()
+        damage.register(
+            "first", 10.0, 10.0, 5.0,
+            energy_regeneration_rate=2.0,
+            shield_regeneration_rate=1.0,
+        )
+        damage.register(
+            "second", 10.0, 10.0, 5.0,
+            energy_regeneration_rate=2.0,
+            shield_regeneration_rate=1.0,
+        )
+        first = damage.get("first")
+        second = damage.get("second")
+        first.energy = 1.0
+        first.shield = 5.0
+        second.energy = 0.0
+        second.shield = 5.0
+
+        damage.apply("first", 1.0, 1.0)
+        damage.advance(2.0)
+        self.assertEqual((first.energy, first.shield), (5.0, 4.0))
+        self.assertEqual((second.energy, second.shield), (4.0, 7.0))
+
+        damage.apply("first", 1.0, 1.0)
+        damage.advance(3.5)
+        self.assertEqual(first.shield, 3.5)
+        damage.advance(10.0)
+        self.assertEqual((first.energy, first.shield), (5.0, 10.0))
+        self.assertEqual((second.energy, second.shield), (5.0, 10.0))
+
+    def test_missing_energy_capacity_and_recovery_remain_unavailable(self) -> None:
+        damage = DamageSystem()
+        damage.register("unknown", 0.0, 5.0)
+        damage.get("unknown").shield = 0.0
+
+        damage.advance(10.0)
+
+        self.assertIsNone(damage.get("unknown").energy)
+        self.assertIsNone(damage.get("unknown").maximum_energy)
+        self.assertEqual(damage.get("unknown").shield, 0.0)
+
+    def test_destroyed_instances_do_not_recover(self) -> None:
+        damage = DamageSystem()
+        damage.register(
+            "destroyed", 5.0, 1.0, 5.0,
+            energy_regeneration_rate=1.0,
+            shield_regeneration_rate=1.0,
+        )
+        damage.consume_energy("destroyed", 5.0)
+        damage.apply("destroyed", 5.0, 1.0)
+        damage.apply("destroyed", 1.0, 1.0)
+
+        damage.advance(10.0)
+
+        state = damage.get("destroyed")
+        self.assertTrue(state.destroyed)
+        self.assertEqual((state.energy, state.shield, state.hull), (0.0, 0.0, 0.0))
 
     def test_actual_triangles_block_rays_through_own_ship_geometry(self) -> None:
         triangles = (

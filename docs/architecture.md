@@ -43,8 +43,8 @@ Each flight task update translates device state to a neutral input snapshot, upd
 | Flight controller | User speed input and rotation/maneuver inputs | Camera or UI layout |
 | Movement simulation | Actual velocity, position, ship-profile acceleration/braking, time step; optional scene-specific constraints | Rendering and widget queries |
 | Ship/module adapter | JSON asset definitions, model resources, slot validation, assembly and visual nodes | Target selection or weapon cooldown rules |
-| Combat attributes and damage logic | Immutable base attributes, deterministic effective-value calculation, instance-local shield/hull state and hit-start component selection | Asset mutation, presentation or input polling |
-| Weapon logic | Fire request, cooldown, projectile attributes and projectile events | Device polling or energy-reserve simulation |
+| Combat attributes and damage logic | Immutable base attributes, deterministic effective-value calculation, instance-local shield/hull/energy state, recovery and hit-start component selection | Asset mutation, presentation or input polling |
+| Weapon logic | Fire request, cooldown, energy-gated projectile spawning and projectile events | Device polling or authoritative reserve ownership |
 | Targeting calculation | Pure intercept candidates for eligible mounts and the shared main-weapon lead point in `game/targeting.py` | HUD drawing, target selection policy, runtime candidate providers or NPC intent |
 | Pathfinding (planned) | Route graph, distance cost, viable legs, intermediate stops and obstacle-aware route result | Ship steering or interaction execution |
 | Autopilot (planned) | Route following, course correction and arrival state | Route choice, NPC intent or interaction authorization |

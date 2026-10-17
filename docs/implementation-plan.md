@@ -260,8 +260,8 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Planned tests:** Atlas partition, independent tint/position/visibility, projected sizing/minimum, on/off-screen transition, resize bounds, and existing target/weapon regressions; full unittest suite and headless validation.
 - **Definition of done:** Tests and actual results are reported, visible behavior is not claimed unless inspected, the lead remains non-operational without a provider, and formal QA closes within three rounds.
 
-## P26 - Exclude the player ship from target selection
-- **Status:** Accepted at formal review 2/3. Five TargetManager tests and three interaction tests pass; `python -B main.py --validate` succeeds. Round 1 caught and corrected a position-update regression for the non-targetable player ship; round 2 verified that movement updates, projectile target registration and ray selection through the player ship remain correct. The full suite was not run for P26.
+## Completed slice - Exclude the player ship from target selection
+- **Status:** Accepted at formal review 2/3. Five TargetManager tests and three interaction tests pass; `python -B main.py --validate` succeeds. Round 1 caught and corrected a position-update regression for the non-targetable player ship; round 2 verified that movement updates, projectile target registration and ray selection through the player ship remain correct. The full suite was not run for this historical slice.
 - **Goal:** Make the player's own ship impossible to acquire as the selected/locked target while allowing ray selection to continue through it.
 - **Owner:** Ship & Gameplay Systems Engineer.
 - **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [Quality and Acceptance](quality-and-acceptance.md).
@@ -272,12 +272,24 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Verification:** `python -B -m unittest tests.test_target_system tests.test_interaction -v` (8 tests passed); `python -B main.py --validate` passed.
 - **Definition of done:** Focused tests pass; no weapon, projectile or damage rules change; actual test results and limitations are reported; close within three formal review rounds.
 
+## P26 - Per-instance energy and optional recovery
+- **Status:** Implemented and closed at formal review round 3/3. The full suite passes (129 tests), and `python -B main.py --validate` passes (5 modules, 6 hull/module textures). Round 1's zero-cost shot and documentation findings were corrected in round 2; round 3 confirmed the current Blaster cost of 5 units is charged by the player runtime (100 to 95 after one spawned shot). P29 presents live energy in the HUD. Non-critical limitation: a persistent test does not directly assert the Sentinel asset's current zero cost. No further review or correction is permitted for P26.
+- **Goal:** Give each ship/damageable instance its own energy reserve, charge only spawned mounted-module projectiles, and support optional time-based energy/shield recovery with a three-second post-damage shield delay.
+- **Owner:** Ship & Gameplay Systems Engineer.
+- **Relevant documents:** [Combat and Balancing](combat-and-balancing.md), [Ship and Module System](ship-and-module-system.md), [Asset Systems](asset-system.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md), [Decisions and Open Questions](decisions-and-open-questions.md).
+- **Affected files:** `game/damage.py`, `game/asset_loader.py`, `game/ship_assembly.py`, `game/weapons.py`, `game/runtime.py`, `assets/ships/interceptor_mk1/ship.json`, `assets/asteroids/asteroid_mk1/asteroid.json`, `tests/test_weapons.py`, `tests/test_asset_loader.py`, `tests/test_ship_assembly.py`, `tests/test_runtime_vfx.py`, and domain documentation.
+- **Dependencies:** P16 immutable schema-v2 definitions and instance-local damage state, weapon actual-spawn result, and simulation update `dt`.
+- **Acceptance criteria:** Independent ship energy starts at each maximum without asset mutation. Per-shot cost is gated after mount active/cooldown/cone/path checks and subtracted only for spawned projectiles. Optional finite nonnegative per-second rates use `dt`, cap independently at each maximum and skip destroyed instances; shield recovery alone waits three seconds after confirmed positive shield/hull damage, with each event resetting the delay. Optional asteroid energy capacity loads when present; absence remains unavailable. Player runtime connects spawned shots and recovery. Missing capacity/rates never become synthetic zero-valued data, and the existing hit-start shield rule is unchanged.
+- **Verification:** `python -B -m unittest tests.test_weapons tests.test_runtime_vfx tests.test_asset_loader tests.test_ship_assembly -v` (42 passed); `python -B main.py --validate` passed (5 modules, 6 hull/module textures).
+- **HUD handoff contract:** Read `DamageableState` from `runtime.damage_system.get("player_ship_01")` (also forwarded as `player_status` to the HUD update). Use `energy` and `maximum_energy` independently from `shield`/`maximum_shield` and `hull`/`maximum_hull`. Energy values are `float | None`; `None` means unavailable, while `0.0` is a known empty reserve. Recovery rates are available as `energy_regeneration_rate` and `shield_regeneration_rate`; presentation must not mutate this state. P26 established the contract; P29 implements the live energy display.
+- **Definition of done:** P26 mechanics and documentation are implemented; focused checks and headless validation pass; handoff reports exact files, results and limitations. Closed at formal review round 3/3. HUD presentation is implemented and accepted separately under P29.
+
 ## P27 - Asteroid map targets
 - **Status:** Implemented; accepted with no findings in formal review round 2. All 5 tests in `tests/test_runtime_vfx.py` and all 15 tests in `tests/test_asset_loader.py` pass; `python -B main.py --validate` succeeds. Formal review counter: 2/3. Visible desktop inspection remains outstanding.
 - **Goal:** Instantiate ten deterministic asteroid targets declared by the starting map.
 - **Owner:** Panda3D Architecture & Integration Engineer.
 - **Relevant documents:** [Asset Systems](asset-system.md), [Architecture](architecture.md), [Targeting and Interaction](targeting-and-interaction.md), [Combat and Balancing](combat-and-balancing.md), [Quality and Acceptance](quality-and-acceptance.md).
-- **Affected systems/files:** `game/runtime.py`, `tests/test_runtime_vfx.py`, plus the P26 asteroid asset/map data in `game/asset_loader.py`, `assets/asteroids/asteroid_mk1/asteroid.json` and `assets/sols/sol/map.json`.
+- **Affected systems/files:** `game/runtime.py`, `tests/test_runtime_vfx.py`, plus the existing asteroid asset/map data in `game/asset_loader.py`, `assets/asteroids/asteroid_mk1/asteroid.json` and `assets/sols/sol/map.json`.
 - **Dependencies:** Versioned asteroid asset and map instance loader; current `TargetManager`, `DamageSystem` and OBJ pipeline.
 - **Acceptance criteria:** All ten models load at the map positions; each instance has its own selectable target and zero-shield positive-hull damage state; confirmed destruction removes its node and runtime state; reconstruction restores stable IDs and positions; no test-world bounds/collisions are introduced.
 - **Planned tests:** Headless checks for rendered model/texture resources, map-to-target data, state isolation, selection, damage, destruction cleanup and deterministic rebuild; `python -B main.py --validate`; visible desktop inspection of asteroid appearance and click selection.
@@ -295,12 +307,24 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Focused tests pass, QA verifies only the corner placement, and the package closes within three formal review rounds.
 
 ## P27 HUD follow-up - Unavailable energy tiles and speed alignment
-- **Status:** Implemented; 12 focused HUD tests and all 121 repository tests pass, and `python -B main.py --validate` succeeds. Visible desktop inspection remains outstanding. This is a separate HUD follow-up, not the existing P27 asteroid-map package and not a reopening of closed P15. Formal review counter: 0/3.
+- **Status:** The unavailable-energy tile/layout change is implemented. P26 now provides live instance energy; replacing the unavailable presentation with current energy is separately scoped to P29. This package's tests covered layout only; visible desktop inspection remains outstanding.
 - **Goal:** Give unavailable energy the same full tile row and track width as shield/hull while retaining a muted unavailable appearance; center speed glyph bounds vertically in the speed panel.
 - **Owner:** Panda3D UI & Interaction Engineer.
 - **Relevant documents:** [HUD and GUI](hud-and-gui.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md), [Combat and Balancing](combat-and-balancing.md).
 - **Affected files:** `game/hud.py`, `tests/test_hud.py`, this plan, and the unavailable-energy description in [HUD and GUI](hud-and-gui.md).
-- **Dependencies:** Closed P15 layout, current unavailable-energy presentation and measured speed text glyphs.
+- **Dependencies:** Closed P15 layout, P26's `DamageableState` contract, current unavailable-energy presentation and measured speed text glyphs.
 - **Acceptance criteria:** Energy remains `ratio=None` and displays all muted yellow tiles over the same count/track width as shield/hull; speed glyph bounds center in equal-height panels for short/long values and viewport resize. No gameplay values or other HUD positions change.
 - **Planned tests:** Focused HUD tests for tile count/visibility/appearance and speed glyph center for 0, 888 and a longer numeral at supported viewport sizes; full unittest suite and headless validation.
 - **Definition of done:** Report changed files, exact checks/results, limitations and unverified visual checks; close within three formal review rounds.
+
+## P29 - Live player energy HUD
+**Status:** Implemented and accepted with no findings in formal review round 1/3. Energy tiles follow the forwarded per-instance `DamageableState`, distinguishing unavailable values from known zero. No Runtime wiring change was required. The 14 focused HUD tests and `python -B main.py --validate` pass; visible desktop inspection remains outstanding.
+
+- **Goal:** Display the player's actual per-instance energy as a proportional yellow status row, retaining an explicit unavailable appearance when no energy capacity/state exists.
+- **Owner:** Panda3D UI & Interaction Engineer.
+- **Relevant documents:** [HUD and GUI](hud-and-gui.md), [Combat and Balancing](combat-and-balancing.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md), [Decisions and Open Questions](decisions-and-open-questions.md).
+- **Affected systems and located files:** `game/hud.py`, `tests/test_hud.py`, and the player HUD data call in `game/runtime.py` only if the existing forwarded `DamageableState` is insufficient; update this plan and HUD documentation. P26's energy fields already arrive as `player_status`.
+- **Dependencies:** P26 accepted at formal review round 2/3. The authoritative read-only contract is `DamageableState.energy` and `maximum_energy`: `None` means unavailable, while `0.0` is a known empty reserve. The HUD must not mutate gameplay state.
+- **Acceptance criteria:** The energy row uses current/max energy to show the correct proportional tile prefix at full, partial and empty values; valid zero is distinct from unavailable; missing energy keeps the existing muted-yellow unavailable presentation; shield/hull rows, layout, tile sizing, speed display and target display remain unchanged; updates reflect runtime energy drain and regeneration through the existing state binding.
+- **Planned tests:** Focused HUD tests for maximum, partial, zero and unavailable energy plus subsequent state changes; `python -B -m unittest tests.test_hud -v`; `python -B main.py --validate`; inspect visible desktop behavior if available and report it separately.
+- **Definition of done:** Energy display follows live player state without owning it; focused tests and headless validation pass; handoff reports changed files, results and visual limitations; close within three formal review rounds.

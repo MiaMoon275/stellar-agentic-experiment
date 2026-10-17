@@ -587,6 +587,21 @@ class StatusHud:
                 self._segment_overlap,
             )
 
+    def _update_player_energy(self, state: DamageableState | None) -> None:
+        row = self._player_energy
+        current = state.energy if state is not None else None
+        maximum = state.maximum_energy if state is not None else None
+        unavailable = current is None or maximum is None
+        row["unavailable"] = unavailable
+        track = row["track"]
+        assert isinstance(track, DirectFrame)
+        track.show()
+        if unavailable:
+            self._layout_player_tiles(row, None)
+            return
+        ratio = min(1.0, max(0.0, current / maximum)) if maximum > 0 else 0.0
+        self._layout_player_tiles(row, ratio)
+
     def update(
         self,
         ship_name: str | None,
@@ -596,8 +611,7 @@ class StatusHud:
     ) -> None:
         self._speed_value = str(int(speed))
         self._player_speed["text"] = self._speed_value
-        self._player_energy["track"].show()
-        self._layout_player_tiles(self._player_energy, None)
+        self._update_player_energy(player_status)
         self._update_row(self._player_shield, player_status, "shield")
         self._update_row(self._player_hull, player_status, "hull")
         if target is None:

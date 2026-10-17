@@ -15,7 +15,7 @@ Weapon gameplay values are authored in the weapon module asset's `configs`; visu
 | Fire rate | Shots per second | Sets the interval between shots; current cooldown is `1 / fire_rate` seconds per mount | Current weapon module `configs.fire_rate` |
 | Shield damage | Abstract shield points per hit | Applied only if shield is positive when the hit starts | Current schema-v2 weapon module `configs.shield_damage` |
 | Hull damage | Abstract hull points per hit | Applied only if shield is zero when the hit starts | Current schema-v2 weapon module `configs.hull_damage` |
-| Energy demand | Energy units per fired shot | Data only; does not currently gate readiness or firing | Current schema-v2 weapon module `configs.energy_per_shot` |
+| Energy demand | Energy units per fired shot | Charged only for a projectile actually spawned; insufficient reserve prevents that mount's shot | Current schema-v2 weapon module `configs.energy_per_shot` |
 
 Current configs also carry range, projectile lifetime, firing-cone angle, effect ID and muzzle offset. These remain relevant to whether a mount can fire or produce a valid aim solution. Energy reserve, current energy and energy regeneration are distinct values and must not be conflated with weapon energy demand.
 
@@ -35,10 +35,17 @@ These are two damage components selected by shield state, not two additional pro
 |---|---|---|
 | Shield capacity | Maximum shield points | Current `configs.damage.maximum_shield` |
 | Hull capacity | Maximum hull points | Current `configs.damage.maximum_hull` |
-| Energy capacity | Maximum energy reserve; separate from current energy and regeneration | Current schema-v2 `configs.capacities.maximum_energy_units`; no energy-state simulation exists |
+| Energy capacity | Maximum energy reserve; separate from current energy and regeneration | Current schema-v2 `configs.capacities.maximum_energy_units`; initialized per damageable instance |
 | Cargo capacity | Maximum supported cargo; current capacity unit is abstract | Current schema-v2 `configs.capacities.maximum_cargo_units`; no cargo system exists |
 
 Ship assets provide base values. Runtime current values and effective values are instance state. Capacity modifiers may come from installed modules, skills and future systems, but must not mutate the shared ship asset.
+
+## Energy and recovery
+`DamageSystem` owns current values per runtime instance. A ship starts at its configured maximum energy; an optional destructible-asset `maximum_energy_units` does the same. If a destructible asset omits that maximum, both current and maximum energy are unavailable (`None`), not zero. Ship `configs.recovery` may independently define `energy_regeneration_rate` and `shield_regeneration_rate`, each in units per second; omitted rates mean no regeneration. Rates must be finite and nonnegative. Recovery uses elapsed simulation `dt`, is capped at each value's own maximum, and skips destroyed instances.
+
+Each weapon mount's `energy_per_shot` is checked after active, cooldown, firing-cone and path-block checks. A shot is rejected if the current reserve cannot cover the complete cost. Runtime subtracts costs only for projectiles returned as actually spawned; rejected attempts consume no energy. An unavailable reserve does not authorize a cost-bearing shot. The bundled Interceptor's configured rates and all capacities remain provisional test/configuration values.
+
+Any confirmed positive shield or hull damage resets that instance's shield-recovery delay to 3 seconds. Further damage restarts the full delay. Energy recovery is not delayed. The delay and recovery rates are prototype rules, not balance claims; the existing hit-start shield-vs-hull rule is unchanged.
 
 ## Base values and modifiers
 Keep authored base values immutable and store each modifier separately with a unique ID, source, applicable attribute and additive delta. `game.combat_attributes.calculate_effective_attributes` calculates each result from the supplied base mapping, groups modifiers by attribute, sorts deltas and uses `math.fsum`; duplicate IDs, unknown attributes, non-finite values and negative effective values are rejected. Recalculation never feeds a prior effective value back as a base, and the returned mapping is immutable. This pure utility is implemented, but no runtime modifier providers are currently connected to it.
@@ -55,12 +62,12 @@ P16 selects additive deltas as the current deterministic prototype rule; multipl
 
 ## Open decisions
 - Weapon-level scale, valid range and how level gates equipment or progression.
-- Energy reserve size, regeneration, firing consumption behavior and failure response; `energy_per_shot` is data only.
+- Balance tuning for energy reserve size, regeneration rates, firing demand and the configured three-second shield-recovery delay.
 - A concrete cargo unit and the cargo representation needed by trade/mining; current capacity is an abstract unit count.
 - Multiplicative modifier stages, clamping, stacking limits and conflict resolution.
 - Numerical tuning curves for ship resilience, projectile speed and damage, fire rate, energy and class roles.
 
-Current bundled prototype values: Blaster-Mk1 and Sentinel-Mk1 are level 1, each has 12 shield damage and 12 hull damage, fires at 3 shots/s, has projectile speed 220 m/s, range 900 m, lifetime 4.5 s and energy demand 0 units/shot. Interceptor-Mk1 has shield capacity 50, hull capacity 100, energy capacity 100 units and cargo capacity 50 abstract units. These values are provisional test tuning, not balance claims. Engine-module and weapon-effect definitions retain their own v1 schemas.
+Current bundled prototype values: Blaster-Mk1 and Sentinel-Mk1 are level 1, each has 12 shield damage and 12 hull damage, fires at 3 shots/s, has projectile speed 220 m/s, range 900 m and lifetime 4.5 s. Blaster-Mk1 costs 5 energy units/shot; Sentinel-Mk1 costs 0. Interceptor-Mk1 has shield capacity 50, hull capacity 100, energy capacity 100 units and cargo capacity 50 abstract units. These values are provisional test tuning, not balance claims. Engine-module and weapon-effect definitions retain their own v1 schemas.
 
 ## Implementation boundary
-P16 implements the versioned weapon/ship attributes, pure additive modifier calculation and shield-at-hit-start damage rule in renderer-independent systems. The current runtime consumes the weapon damage components and ship shield/hull capacities; energy and cargo capacities are loaded data only. NPC runtime, energy consumption/regeneration, cargo simulation, modifier providers and multiplayer authority remain unimplemented. Current implementation status and follow-up sequencing are tracked in [Implementation Plan](implementation-plan.md).
+P16 implements the versioned weapon/ship attributes, pure additive modifier calculation and shield-at-hit-start damage rule in renderer-independent systems. P26 adds per-instance energy and optional recovery, and connects spawned-shot costs to the player runtime. Cargo simulation, modifier providers and multiplayer authority remain unimplemented. Current implementation status and follow-up sequencing are tracked in [Implementation Plan](implementation-plan.md).

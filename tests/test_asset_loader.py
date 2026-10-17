@@ -101,6 +101,7 @@ class AssetLoaderTests(unittest.TestCase):
         self.assertEqual(asteroid.configs["damage"]["maximum_shield"], 0.0)
         self.assertEqual(asteroid.configs["damage"]["maximum_hull"], 100.0)
         self.assertEqual(asteroid.configs["collision_radius"], 5.0)
+        self.assertNotIn("maximum_energy_units", asteroid.configs)
         self.assertEqual(len(map_definition.asteroids), 10)
         self.assertEqual(len({item.instance_id for item in map_definition.asteroids}), 10)
         self.assertEqual({item.asset_id for item in map_definition.asteroids}, {"asteroid_mk1"})
@@ -210,6 +211,18 @@ class AssetLoaderTests(unittest.TestCase):
             asset_path.write_text(json.dumps(definition), encoding="utf-8")
             self.assertEqual(load_asteroid_definition(root, "test_asteroid").id, "test_asteroid")
 
+            definition["configs"]["maximum_energy_units"] = 12.0
+            asset_path.write_text(json.dumps(definition), encoding="utf-8")
+            self.assertEqual(
+                load_asteroid_definition(root, "test_asteroid").configs["maximum_energy_units"],
+                12.0,
+            )
+            definition["configs"]["maximum_energy_units"] = -1.0
+            asset_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "maximum_energy_units"):
+                load_asteroid_definition(root, "test_asteroid")
+            definition["configs"].pop("maximum_energy_units")
+
             definition["configs"]["damage"]["maximum_shield"] = 1.0
             asset_path.write_text(json.dumps(definition), encoding="utf-8")
             with self.assertRaisesRegex(AssetLoadError, "maximum_shield"):
@@ -274,7 +287,7 @@ class AssetLoaderTests(unittest.TestCase):
         self.assertEqual(blaster.configs["level"], 1)
         self.assertEqual(blaster.configs["shield_damage"], 12.0)
         self.assertEqual(blaster.configs["hull_damage"], 12.0)
-        self.assertEqual(blaster.configs["energy_per_shot"], 0.0)
+        self.assertEqual(blaster.configs["energy_per_shot"], 5.0)
         self.assertEqual(blaster.sounds["fire"].name, "laserSmall_000.ogg")
         booster = load_asset_definition(project_root, "booster_mk1", "module")
         self.assertEqual(booster.schema_version, 1)
@@ -428,6 +441,51 @@ class AssetLoaderTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(AssetLoadError, "textures"):
+                load_asset_definition(root, "example_ship", "ship")
+
+    def test_optional_ship_recovery_is_validated_and_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for resource in (
+                "content/models/example.obj",
+                "content/textures/example.png",
+                "content/materials/example.mtl",
+                "content/models/example.anchors.json",
+            ):
+                resource_path = root / resource
+                resource_path.parent.mkdir(parents=True, exist_ok=True)
+                resource_path.write_text("{}", encoding="utf-8")
+            definition = {
+                "id": "example_ship",
+                "name": "Example Ship",
+                "asset_type": "ship",
+                "schema_version": 2,
+                "model": "content/models/example.obj",
+                "textures": {"diffuse": "content/textures/example.png"},
+                "materials": {"mtl": "content/materials/example.mtl"},
+                "anchors": "content/models/example.anchors.json",
+                "modules": [{"anchor_id": "slot_01", "module_id": "example_module"}],
+                "configs": {
+                    "capacities": {"maximum_energy_units": 10.0, "maximum_cargo_units": 0.0}
+                },
+            }
+            definition_path = root / "assets/ships/example_ship/ship.json"
+            definition_path.parent.mkdir(parents=True)
+            definition_path.write_text(json.dumps(definition), encoding="utf-8")
+            loaded = load_asset_definition(root, "example_ship", "ship")
+            self.assertNotIn("recovery", loaded.configs)
+
+            definition["configs"]["recovery"] = {
+                "energy_regeneration_rate": 2.0,
+                "shield_regeneration_rate": 0.5,
+            }
+            definition_path.write_text(json.dumps(definition), encoding="utf-8")
+            loaded = load_asset_definition(root, "example_ship", "ship")
+            self.assertEqual(loaded.configs["recovery"]["energy_regeneration_rate"], 2.0)
+
+            definition["configs"]["recovery"]["shield_regeneration_rate"] = -1.0
+            definition_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "shield_regeneration_rate"):
                 load_asset_definition(root, "example_ship", "ship")
 
     def test_missing_model_reference_is_reported(self) -> None:

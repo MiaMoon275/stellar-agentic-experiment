@@ -26,6 +26,8 @@ class ShipAssemblyTests(unittest.TestCase):
         self.assertEqual(assembly.damage_profile.maximum_hull, 100.0)
         self.assertEqual(assembly.capacity_profile.maximum_energy_units, 100.0)
         self.assertEqual(assembly.capacity_profile.maximum_cargo_units, 50.0)
+        self.assertEqual(assembly.recovery_profile.energy_regeneration_rate, 5.0)
+        self.assertEqual(assembly.recovery_profile.shield_regeneration_rate, 2.0)
         self.assertEqual(
             [module.module_id for module in assembly.modules],
             ["blaster_mk1", "blaster_mk1", "sentinel_mk1", "booster_mk1", "booster_mk1"],
@@ -35,7 +37,7 @@ class ShipAssemblyTests(unittest.TestCase):
         self.assertEqual(weapons[0].weapon_config["level"], 1)
         self.assertEqual(weapons[0].weapon_config["shield_damage"], 12.0)
         self.assertEqual(weapons[0].weapon_config["hull_damage"], 12.0)
-        self.assertEqual(weapons[0].weapon_config["energy_per_shot"], 0.0)
+        self.assertEqual(weapons[0].weapon_config["energy_per_shot"], 5.0)
         self.assertEqual(weapons[0].weapon_config["fire_rate"], 3.0)
         self.assertEqual(weapons[0].weapon_config["effect"]["id"], "blaster_pulse")
         self.assertEqual(weapons[0].weapon_config["effect"]["visual"]["shape"], "orb")

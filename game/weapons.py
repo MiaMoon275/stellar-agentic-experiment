@@ -12,6 +12,9 @@ from panda3d.core import Vec3
 from game.geometry import ray_sphere_distance
 
 
+_ENERGY_RESERVE_UNSET = object()
+
+
 @dataclass(frozen=True)
 class SpriteLayerConfig:
     color: tuple[float, float, float, float]
@@ -187,6 +190,7 @@ class Projectile:
     effect_id: str
     effect_type: str
     visual: ProjectileVisualConfig
+    energy_cost: float
     maximum_range: float
     remaining_lifetime: float
     owner_id: str | None = None
@@ -238,9 +242,16 @@ class WeaponSystem:
         dt: float,
         path_blocked: Callable[[Vec3, Vec3, float], bool],
         aim_target: Vec3 | None = None,
+        available_energy: float | None | object = _ENERGY_RESERVE_UNSET,
     ) -> tuple[Projectile, ...]:
         """Attempt each mount independently toward a shared point or cursor direction."""
         dt = max(0.0, dt)
+        energy_limited = available_energy is not _ENERGY_RESERVE_UNSET
+        energy_remaining = (
+            _nonnegative_finite(available_energy, "Verfügbare Energie")
+            if energy_limited and available_energy is not None
+            else None
+        )
         mount_list = tuple(mounts)
         for mount in mount_list:
             self._cooldowns[mount.id] = max(0.0, self._cooldowns.get(mount.id, 0.0) - dt)
@@ -268,6 +279,11 @@ class WeaponSystem:
                 continue
             if path_blocked(mount.position, direction, mount.config.range):
                 continue
+            energy_cost = mount.config.energy_per_shot
+            if energy_limited and energy_cost > 0.0 and (
+                energy_remaining is None or energy_cost > energy_remaining
+            ):
+                continue
             projectile = Projectile(
                 id=self._next_projectile_id,
                 position=Vec3(mount.position),
@@ -278,6 +294,7 @@ class WeaponSystem:
                 effect_id=mount.config.effect_id,
                 effect_type=mount.config.effect_type,
                 visual=mount.config.visual,
+                energy_cost=energy_cost,
                 maximum_range=mount.config.range,
                 remaining_lifetime=mount.config.projectile_lifetime,
                 owner_id=mount.owner_id,
@@ -287,6 +304,8 @@ class WeaponSystem:
             self._cooldowns[mount.id] = 1.0 / mount.config.fire_rate
             self.projectiles.append(projectile)
             spawned.append(projectile)
+            if energy_remaining is not None:
+                energy_remaining -= energy_cost
         return tuple(spawned)
 
     def advance_projectiles(
@@ -352,3 +371,13 @@ class WeaponSystem:
                 remaining.append(projectile)
         self.projectiles = remaining
         return tuple(hits)
+
+
+def _nonnegative_finite(value: float, label: str) -> float:
+    try:
+        numeric_value = float(value)
+    except (OverflowError, TypeError, ValueError) as error:
+        raise ValueError(f"{label} muss nichtnegativ und endlich sein") from error
+    if isinstance(value, bool) or not math.isfinite(numeric_value) or numeric_value < 0.0:
+        raise ValueError(f"{label} muss nichtnegativ und endlich sein")
+    return numeric_value
