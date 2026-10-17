@@ -44,6 +44,20 @@ class TargetManagerTests(unittest.TestCase):
         self.assertIsNone(manager.current_target())
         self.assertIsNone(manager.get("enemy"))
 
+    def test_non_targetable_player_ship_remains_interactive_but_cannot_be_selected(self) -> None:
+        manager = TargetManager()
+        player_ship = TargetObject(
+            "player_ship_01", "Player", "player_ship", (0, 0, 0), 5,
+            targetable=False,
+        )
+        manager.register(player_ship)
+
+        self.assertTrue(player_ship.interactive)
+        self.assertFalse(manager.select_target("player_ship_01"))
+        self.assertIsNone(manager.selected_id)
+        self.assertTrue(manager.update_position("player_ship_01", (1, 2, 3)))
+        self.assertEqual(player_ship.position, (1, 2, 3))
+
     def test_target_position_tracks_runtime_instance_without_asset_mutation(self) -> None:
         manager = TargetManager()
         manager.register(TargetObject("ship_01", "Ship", "player_ship", (0, 0, 0), 5, asset_id="ship_asset"))

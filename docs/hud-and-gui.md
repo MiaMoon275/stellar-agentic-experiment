@@ -16,6 +16,9 @@ The selected-target panel is compact and anchored at the upper right. It contain
 | Bottom center | Current P14 player display: shield above hull, no labels or values; an integer actual-speed readout is visually connected on the right. |
 | Other regions | The portrait, settings/debug access, object list and other full-HUD regions are not part of the P14 prototype. Add them only as separately scoped work without moving or obscuring the current status group. |
 
+### Targeting sprites
+The selected target uses four independently tintable corner sprites from the 2x2 `content/textures/ui/target_marker.png` atlas. Their bounds follow the camera projection of the target collision radius and honor a configurable pixel minimum. When the projected center is outside the viewport, hide the frame and clamp a separate direction sprite inside the viewport. The player reticle uses `content/textures/ui/crosshairs/crosshair-162.png` and follows the existing mouse screen coordinate. A separate `crosshair-179.png` lead sprite is hidden unless a real world-space intercept is supplied; no such provider currently exists, and the current camera-ray fire aim must never be substituted.
+
 ## Layout and scaling
 Anchor coordinates relative to Panda3D `aspect2d`; keep text and usable control sizes legible at 16:9, 16:10, 4:3 and narrow window sizes. Use 24 px reference margins. HUD regions have bounded maximum widths and minimum gaps. The upper-center target area remains centered; long names are truncated with a tooltip or wrapped rather than overlapping neighbors.
 

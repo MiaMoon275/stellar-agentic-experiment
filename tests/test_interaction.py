@@ -31,6 +31,21 @@ class InteractionTests(unittest.TestCase):
         self.assertIsNone(select_from_ray(registry, Vec3(0, 0, 0), Vec3(1, 0, 0), 100.0))
         self.assertIsNone(registry.selected_id)
 
+    def test_ray_skips_non_targetable_player_ship_and_selects_target_behind_it(self) -> None:
+        registry = TargetManager()
+        player_ship = TargetObject(
+            "player_ship_01", "Player", "player_ship", (0, 5, 0), 2.0,
+            targetable=False,
+        )
+        registry.register(player_ship)
+        registry.register(TargetObject("enemy", "Enemy", "enemy", (0, 15, 0), 2.0))
+
+        selected = select_from_ray(registry, Vec3(0, 0, 0), Vec3(0, 1, 0), 100.0)
+
+        self.assertEqual(selected, "enemy")
+        self.assertEqual(registry.selected_id, "enemy")
+        self.assertTrue(player_ship.interactive)
+
 
 if __name__ == "__main__":
     unittest.main()

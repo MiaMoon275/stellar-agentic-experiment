@@ -39,7 +39,7 @@ def select_from_ray(
     nearest_id: str | None = None
     nearest_distance = maximum_distance
     for target in registry.objects():
-        if not target.interactive or not target.active or target.destroyed:
+        if not target.interactive or not target.targetable or not target.active or target.destroyed:
             continue
         hit_distance = ray_sphere_distance(
             origin,

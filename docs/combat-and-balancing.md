@@ -10,24 +10,24 @@ Weapon gameplay values are authored in the weapon module asset's `configs`; visu
 
 | Attribute | Meaning and unit | Combat effect | Data source and status |
 |---|---|---|---|
-| Level | Ordinal weapon-strength level; scale and range are undecided | Higher levels should generally permit greater damage, without making other attributes irrelevant | Planned weapon module `configs`; no current field |
-| Projectile speed | Projectile world speed in meters per second (m/s) | Affects time-to-intercept and opportunity to hit moving targets | Current weapon module `configs.projectile_speed` |
+| Level | Positive ordinal integer; progression range and scaling are undecided | No automatic scaling is currently applied | Current schema-v2 weapon module `configs.level` |
+| Projectile speed | Configured muzzle-relative launch speed in meters per second (m/s); under the approved inherited-velocity model, world velocity is shooter velocity plus this speed along the launch direction | Affects time-to-intercept and opportunity to hit moving targets | Current weapon module `configs.projectile_speed`; P17's pure intercept calculation uses this interpretation |
 | Fire rate | Shots per second | Sets the interval between shots; current cooldown is `1 / fire_rate` seconds per mount | Current weapon module `configs.fire_rate` |
-| Shield damage | Abstract shield damage points per hit | Applied only while the target has shield at the start of that hit | Planned separate weapon config value; current assets have only `damage` |
-| Hull damage | Abstract hull damage points per hit | Applied only if the target has no shield at the start of that hit | Planned separate weapon config value; current assets have only `damage` |
-| Energy demand | Energy units required to fire or operate over time; exact basis is undecided | May gate readiness/firing when an energy-reserve model exists | Current optional `configs.energy_cost` is loaded but is not consumed by an energy-reserve simulation |
+| Shield damage | Abstract shield points per hit | Applied only if shield is positive when the hit starts | Current schema-v2 weapon module `configs.shield_damage` |
+| Hull damage | Abstract hull points per hit | Applied only if shield is zero when the hit starts | Current schema-v2 weapon module `configs.hull_damage` |
+| Energy demand | Energy units per fired shot | Data only; does not currently gate readiness or firing | Current schema-v2 weapon module `configs.energy_per_shot` |
 
 Current configs also carry range, projectile lifetime, firing-cone angle, effect ID and muzzle offset. These remain relevant to whether a mount can fire or produce a valid aim solution. Energy reserve, current energy and energy regeneration are distinct values and must not be conflated with weapon energy demand.
 
 ## Damage application
-At the beginning of each confirmed hit, inspect the target's shield state:
+`DamageSystem.apply` is the shared renderer-independent hit rule. At the beginning of each confirmed hit, inspect the target's shield state:
 
 - If shield points are greater than zero, apply only the weapon's shield damage, capped by remaining shield points. Apply no hull damage from that hit, even if the shield reaches zero.
 - If shield points are already zero, apply the weapon's full hull damage, capped by remaining hull points.
 - There is no simultaneous shield/hull split and no shield-overflow transfer. A hit that removes the last shield point cannot also damage hull.
 - A target is destroyed when its hull reaches zero. Damage remains instance-local runtime state, not shared asset state.
 
-These are two damage components selected by shield state, not two additional projectile families or resistances. The existing generic `damage` and text `damage_type` fields do not express this rule and require a deliberate asset-schema migration before implementation. Existing `damage_type: "energy"` is not a third damage category; `energy_projectile` identifies the supported projectile/effect family, not damage type.
+These are two damage components selected by shield state, not two additional projectile families or resistances. Schema-v2 weapon assets replace the legacy generic `damage` and `damage_type` fields with `shield_damage` and `hull_damage`; legacy fields are rejected rather than guessed or silently migrated. `energy_projectile` identifies the supported projectile/effect family, not a damage category. Impact VFX select shield or hull visuals from the component actually applied by `DamageSystem`.
 
 ## Ship attributes and capacities
 
@@ -35,15 +35,15 @@ These are two damage components selected by shield state, not two additional pro
 |---|---|---|
 | Shield capacity | Maximum shield points | Current `configs.damage.maximum_shield` |
 | Hull capacity | Maximum hull points | Current `configs.damage.maximum_hull` |
-| Energy capacity | Maximum energy reserve; separate from current energy, regeneration and weapon demand | Planned ship config; no field or energy simulation exists |
-| Cargo capacity | Maximum supported cargo; capacity measure/unit is undecided | Planned ship config; no field or cargo system exists |
+| Energy capacity | Maximum energy reserve; separate from current energy and regeneration | Current schema-v2 `configs.capacities.maximum_energy_units`; no energy-state simulation exists |
+| Cargo capacity | Maximum supported cargo; current capacity unit is abstract | Current schema-v2 `configs.capacities.maximum_cargo_units`; no cargo system exists |
 
 Ship assets provide base values. Runtime current values and effective values are instance state. Capacity modifiers may come from installed modules, skills and future systems, but must not mutate the shared ship asset.
 
 ## Base values and modifiers
-Keep authored base values immutable and store each modifier separately with its source and applicable attribute. The effective value is derived in the relevant calculation process from the base value and the applicable modifiers. The same modifier must not be applied twice, and recalculation must not use a previous effective value as a new base.
+Keep authored base values immutable and store each modifier separately with a unique ID, source, applicable attribute and additive delta. `game.combat_attributes.calculate_effective_attributes` calculates each result from the supplied base mapping, groups modifiers by attribute, sorts deltas and uses `math.fsum`; duplicate IDs, unknown attributes, non-finite values and negative effective values are rejected. Recalculation never feeds a prior effective value back as a base, and the returned mapping is immutable. This pure utility is implemented, but no runtime modifier providers are currently connected to it.
 
-The exact modifier stacking order, additive versus multiplicative stages, rounding, clamping, stacking limits and conflict resolution are not decided by current architecture and remain open. A later rule must define them before implementation needs a deterministic result. Client presentation may calculate an estimate, but an authoritative multiplayer simulation must validate the effective value on the server.
+P16 selects additive deltas as the current deterministic prototype rule; multiplicative stages, rounding policy beyond stable summation, clamping, stacking limits and conflict resolution remain open. An authoritative multiplayer simulation must validate effective values on the server.
 
 ## Balancing direction
 
@@ -55,11 +55,12 @@ The exact modifier stacking order, additive versus multiplicative stages, roundi
 
 ## Open decisions
 - Weapon-level scale, valid range and how level gates equipment or progression.
-- Units and consumption basis for energy demand; reserve size, regeneration and failure behavior.
-- Cargo-capacity unit and the cargo representation needed by trade/mining.
-- Modifier stacking order and effective-value rounding/clamping.
+- Energy reserve size, regeneration, firing consumption behavior and failure response; `energy_per_shot` is data only.
+- A concrete cargo unit and the cargo representation needed by trade/mining; current capacity is an abstract unit count.
+- Multiplicative modifier stages, clamping, stacking limits and conflict resolution.
 - Numerical tuning curves for ship resilience, projectile speed and damage, fire rate, energy and class roles.
-- Schema versioning/migration from the current single `damage` and `damage_type` fields to separate shield and hull damage.
+
+Current bundled prototype values: Blaster-Mk1 and Sentinel-Mk1 are level 1, each has 12 shield damage and 12 hull damage, fires at 3 shots/s, has projectile speed 220 m/s, range 900 m, lifetime 4.5 s and energy demand 0 units/shot. Interceptor-Mk1 has shield capacity 50, hull capacity 100, energy capacity 100 units and cargo capacity 50 abstract units. These values are provisional test tuning, not balance claims. Engine-module and weapon-effect definitions retain their own v1 schemas.
 
 ## Implementation boundary
-These are documented design rules, not a claim that the current code implements them. Present implementation status and follow-up sequencing are tracked in [Implementation Plan](implementation-plan.md). The rules are intended to be shared by player and NPC combat and, later, by authoritative server simulation without depending on renderer objects.
+P16 implements the versioned weapon/ship attributes, pure additive modifier calculation and shield-at-hit-start damage rule in renderer-independent systems. The current runtime consumes the weapon damage components and ship shield/hull capacities; energy and cargo capacities are loaded data only. NPC runtime, energy consumption/regeneration, cargo simulation, modifier providers and multiplayer authority remain unimplemented. Current implementation status and follow-up sequencing are tracked in [Implementation Plan](implementation-plan.md).

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from panda3d.core import Vec3
 
+from game.asset_loader import load_asteroid_definition
 from game.runtime import GameRuntime
 from game.weapons import ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
@@ -18,13 +19,139 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             self.assertEqual(runtime.cube_ids, ())
             self.assertEqual(runtime.collision_obstacles, ())
             self.assertIsNone(runtime.world_bounds)
-            self.assertEqual(tuple(target.id for target in runtime.target_manager.objects()), ("player_ship_01",))
+            asteroid_ids = tuple(
+                instance.instance_id for instance in runtime.map_definition.asteroids
+            )
+            self.assertEqual(
+                tuple(target.id for target in runtime.target_manager.objects()),
+                ("player_ship_01", *asteroid_ids),
+            )
+            self.assertEqual(len(asteroid_ids), 10)
+            self.assertEqual(tuple(runtime.asteroid_nodes), asteroid_ids)
+            asteroid_states = []
+            for instance in runtime.map_definition.asteroids:
+                definition = load_asteroid_definition(runtime.project_root, instance.asset_id)
+                target = runtime.target_manager.get(instance.instance_id)
+                state = runtime.damage_system.get(instance.instance_id)
+                node = runtime.asteroid_nodes[instance.instance_id]
+                model = node.find(f"**/{definition.name}-model")
+
+                self.assertIsNotNone(target)
+                self.assertEqual(target.asset_id, definition.id)
+                self.assertEqual(target.name, definition.name)
+                self.assertEqual(target.category, "asteroid")
+                self.assertTrue(target.targetable)
+                self.assertEqual(target.position, instance.position)
+                self.assertEqual(target.collision_radius, definition.configs["collision_radius"])
+                self.assertIs(target.scene_node, node)
+                self.assertIsNotNone(state)
+                self.assertIs(target.damage_state, state)
+                self.assertEqual(state.maximum_shield, definition.configs["damage"]["maximum_shield"])
+                self.assertEqual(state.maximum_hull, definition.configs["damage"]["maximum_hull"])
+                self.assertEqual(tuple(node.getPos(runtime.scene_root)), instance.position)
+                self.assertFalse(node.isEmpty())
+                self.assertFalse(model.isEmpty())
+                self.assertIsNotNone(model.getTexture())
+                self.assertEqual(model.getTexture().getName(), definition.textures["diffuse"].stem)
+                self.assertTrue(definition.model_path.is_file())
+                self.assertTrue(all(path.is_file() for path in definition.textures.values()))
+                self.assertTrue(all(path.is_file() for path in definition.materials.values()))
+                asteroid_states.append(state)
+            self.assertEqual(len({id(state) for state in asteroid_states}), len(asteroid_ids))
             self.assertIsNotNone(runtime.skybox)
             self.assertEqual(runtime.skybox.getName(), "map-skybox")
             self.assertIsNotNone(runtime.skybox.getTexture())
             self.assertEqual(
                 runtime.map_definition.skybox_path,
                 runtime.project_root / "content/textures/skyboxes/purple-glow.png",
+            )
+            runtime._assert_scene()
+        finally:
+            runtime.close_runtime()
+
+    def test_asteroid_selection_damage_destruction_and_rebuild_are_instance_local(self) -> None:
+        runtime = GameRuntime(headless=True)
+        try:
+            asteroid_ids = tuple(runtime.asteroid_nodes)
+            first_scene_root = runtime.scene_root
+            destroyed_id = asteroid_ids[0]
+            unaffected_id = asteroid_ids[1]
+            destroyed_node = runtime.asteroid_nodes[destroyed_id]
+            unaffected_state = runtime.damage_system.get(unaffected_id)
+
+            self.assertTrue(runtime.target_manager.select_target(destroyed_id))
+            self.assertEqual(runtime.target_manager.selected_id, destroyed_id)
+            module = next(item for item in runtime.ship_assembly.modules if item.weapon_config)
+            projectile_config = WeaponConfig.from_asset_config(module.weapon_config)
+            asteroid_target = runtime.target_manager.get(destroyed_id)
+            target_position = Vec3(*asteroid_target.position)
+            mount_position = target_position - Vec3(0, 20, 0)
+            aim_direction = target_position - mount_position
+            weapon = WeaponSystem()
+            mount = WeaponMount(
+                "asteroid-test-weapon",
+                mount_position,
+                aim_direction,
+                projectile_config,
+            )
+            self.assertEqual(asteroid_target.damage_state.shield, 0.0)
+            shots = weapon.request_fire(
+                True,
+                aim_direction,
+                (mount,),
+                0.0,
+                lambda *_: False,
+                target_position,
+            )
+            projectile_targets = tuple(
+                ProjectileTarget(
+                    target_id,
+                    Vec3(*runtime.target_manager.get(target_id).position),
+                    runtime.target_manager.get(target_id).collision_radius,
+                )
+                for target_id in asteroid_ids
+            )
+            hits = weapon.advance_projectiles(
+                (aim_direction.length() + asteroid_target.collision_radius)
+                / projectile_config.projectile_speed,
+                projectile_targets,
+            )
+
+            self.assertEqual(len(shots), 1)
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0].target_id, destroyed_id)
+            projectile_result = runtime._apply_projectile_hit(hits[0])
+            self.assertEqual(projectile_result.component, "hull")
+            self.assertGreater(projectile_result.hull_damage, 0.0)
+            self.assertAlmostEqual(
+                runtime.damage_system.get(destroyed_id).hull,
+                100.0 - projectile_result.hull_damage,
+            )
+            self.assertEqual(unaffected_state.hull, 100.0)
+
+            first_hit = runtime.damage_system.apply(destroyed_id, 1.0, 10.0)
+            self.assertEqual(first_hit.component, "hull")
+            self.assertAlmostEqual(
+                runtime.damage_system.get(destroyed_id).hull,
+                90.0 - projectile_result.hull_damage,
+            )
+            self.assertEqual(unaffected_state.hull, 100.0)
+            destruction = runtime.damage_system.apply(destroyed_id, 1.0, 100.0)
+            self.assertTrue(destruction.destroyed)
+
+            runtime._remove_destroyed_target(destroyed_id)
+            self.assertIsNone(runtime.target_manager.get(destroyed_id))
+            self.assertIsNone(runtime.damage_system.get(destroyed_id))
+            self.assertIsNone(runtime.target_manager.selected_id)
+            self.assertTrue(destroyed_node.isEmpty())
+            self.assertNotIn(destroyed_id, runtime.asteroid_nodes)
+
+            runtime.rebuild_scene()
+            self.assertTrue(first_scene_root.isEmpty())
+            self.assertEqual(tuple(runtime.asteroid_nodes), asteroid_ids)
+            self.assertEqual(
+                runtime.damage_system.get(destroyed_id).hull,
+                runtime.damage_system.get(destroyed_id).maximum_hull,
             )
             runtime._assert_scene()
         finally:
@@ -132,11 +259,22 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             result = runtime._apply_projectile_hit(confirmed_hit)
 
             self.assertEqual(result.shield_damage, 5.0)
-            self.assertGreater(result.hull_damage, 0.0)
-            self.assertEqual(runtime.vfx.active_count, 2)
+            self.assertEqual(result.hull_damage, 0.0)
+            self.assertEqual(result.component, "shield")
+            self.assertEqual(runtime.vfx.active_count, 1)
             runtime.vfx.update(1.0)
             self.assertEqual(runtime.vfx.active_count, 0)
-            self.assertEqual(runtime.vfx.pooled_count, 2)
+            self.assertEqual(runtime.vfx.pooled_count, 1)
+
+            runtime.damage_system.register("hull-target", shield=0.0, hull=20.0)
+            hull_result = runtime._apply_projectile_hit(
+                replace(hits[0], target_id="hull-target")
+            )
+            self.assertEqual(hull_result.component, "hull")
+            self.assertEqual(hull_result.shield_damage, 0.0)
+            self.assertGreater(hull_result.hull_damage, 0.0)
+            self.assertEqual(runtime.vfx.active_count, 1)
+            runtime.vfx.update(1.0)
 
             runtime.damage_system.register("destroyed-target", shield=0.0, hull=1.0)
             destruction = runtime._apply_projectile_hit(

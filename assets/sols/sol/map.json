@@ -2,7 +2,7 @@
   "id": "sol",
   "name": "Sol",
   "asset_type": "map",
-  "schema_version": 1,
+  "schema_version": 2,
   "faction_id": null,
   "visible_by_default": true,
   "galaxy_position": {
@@ -13,5 +13,17 @@
   "stargates": [],
   "stations": [],
   "highways": [],
-  "skybox": "content/textures/skyboxes/purple-glow.png"
+  "skybox": "content/textures/skyboxes/purple-glow.png",
+  "asteroids": [
+    {"instance_id": "asteroid_001", "asset_id": "asteroid_mk1", "position": {"x": 18, "y": 20, "z": 0}},
+    {"instance_id": "asteroid_002", "asset_id": "asteroid_mk1", "position": {"x": -22, "y": 30, "z": 8}},
+    {"instance_id": "asteroid_003", "asset_id": "asteroid_mk1", "position": {"x": 35, "y": 42, "z": -8}},
+    {"instance_id": "asteroid_004", "asset_id": "asteroid_mk1", "position": {"x": -40, "y": 48, "z": -5}},
+    {"instance_id": "asteroid_005", "asset_id": "asteroid_mk1", "position": {"x": 12, "y": 62, "z": 17}},
+    {"instance_id": "asteroid_006", "asset_id": "asteroid_mk1", "position": {"x": -18, "y": 72, "z": -14}},
+    {"instance_id": "asteroid_007", "asset_id": "asteroid_mk1", "position": {"x": 52, "y": 78, "z": 4}},
+    {"instance_id": "asteroid_008", "asset_id": "asteroid_mk1", "position": {"x": -55, "y": 84, "z": 12}},
+    {"instance_id": "asteroid_009", "asset_id": "asteroid_mk1", "position": {"x": 25, "y": 96, "z": -20}},
+    {"instance_id": "asteroid_010", "asset_id": "asteroid_mk1", "position": {"x": -30, "y": 105, "z": 22}}
+  ]
 }

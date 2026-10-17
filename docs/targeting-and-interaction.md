@@ -1,12 +1,12 @@
 # Zielauswahl und Interaktion
 
 ## Zentrale Laufzeitobjekte
-`TargetManager` ist die einzige Quelle für registrierte interaktive Instanzen und die aktuelle Auswahl. Die Instanz-ID ist eindeutig; `asset_id` darf bei mehreren Instanzen desselben Assets gleich sein. Ein `TargetObject` hält Anzeigename, Kategorie, Position, Kollisionsradius, Interaktivität, Fraktion, Aktivitäts-/Zerstörungsstatus, Scene-Node-Referenz und optional den Laufzeit-Schadensstatus. Testwürfel werden nicht registriert.
+`TargetManager` ist die einzige Quelle für registrierte interaktive Instanzen und die aktuelle Auswahl. Die Instanz-ID ist eindeutig; `asset_id` darf bei mehreren Instanzen desselben Assets gleich sein. Ein `TargetObject` hält Anzeigename, Kategorie, Position, Kollisionsradius, Interaktivität, Targetability, Fraktion, Aktivitäts-/Zerstörungsstatus, Scene-Node-Referenz und optional den Laufzeit-Schadensstatus. `interactive` bleibt für Interaktion und Trefferregeln erhalten; `targetable` bestimmt separat, ob die Instanz als ausgewähltes/gelocktes Ziel erworben werden kann (Standard: `True`). Das eigene Spielerschiff ist `targetable=False`, bleibt aber interaktiv. Testwürfel werden nicht registriert.
 
 Schilde und Hülle sind Laufzeitwerte in `DamageSystem`, nicht in der gemeinsam genutzten Assetdefinition. Der Ziel-Datensatz referenziert bei Schaden geeigneten Objekten deren Status. Die `configs.damage`-Maximalwerte des `interceptor_mk1` werden beim Erzeugen der Spielerinstanz geladen; Platzhalterwerte sind ausdrücklich Testdaten.
 
 ## 3D-Auswahl
-`camera_world_ray` verwendet `camLens.extrude` mit der tatsächlichen Mausposition und Kamera-Transformation. Der Ray wird gegen die registrierten Kollisionssphären geprüft; dekorative Würfel sind nicht in diesem Register. Treffer werden nach Entfernung ausgewertet, nur interaktive, aktive und nicht zerstörte Objekte kommen infrage.
+`camera_world_ray` verwendet `camLens.extrude` mit der tatsächlichen Mausposition und Kamera-Transformation. Der Ray wird gegen die registrierten Kollisionssphären geprüft; dekorative Würfel sind nicht in diesem Register. Treffer werden nach Entfernung ausgewertet, nur interaktive, targetable, aktive und nicht zerstörte Objekte kommen infrage. Nicht targetable Sphären werden beim Auswahl-Ray übersprungen, sodass ein gültiges Ziel dahinter auswählbar bleibt.
 
 Die linke Maustaste wird beim Loslassen ausgewertet. Bis zu 4 Pixel Mausweg gilt sie als Klick; darüber bleibt sie ausschließlich Flugsteuerung. Die Klickposition wird vor dem Cursor-Capture gespeichert, sodass die Joystick-Rezentrierung den Auswahlstrahl nicht verschiebt.
 
@@ -18,7 +18,9 @@ Eine künftige Listenzeile enthält eine Ziel-ID, keinen unabhängigen Zielzusta
 Filter ändern nur die angezeigten Zeilen, nicht die aktuelle Auswahl. Bleibt das ausgewählte Ziel durch einen Filter verborgen, bleibt seine ID ausgewählt. Die Objektliste ist noch nicht implementiert; der kompakte HUD-Prototyp liest dagegen bereits dieselbe aktuelle Zielauswahl.
 
 ## Rückmeldung
-Die Runtime zeigt einen größenabhängigen Marker am ausgewählten Ziel. Er wird aus der aktuellen Ziel-ID abgeleitet, nicht als dauerhaftes Objektflag gespeichert. Das kompakte HUD zeigt Name sowie Schild-/Hüllenwerte rechts oben, solange ein aktives Ziel ausgewählt ist. Die vollständige HUD- und Objektlisten-Integration bleibt offen.
+Die Runtime präsentiert Auswahl unabhängig von Auswahlregeln mit vier getönten 2D-Eckstücken aus `content/textures/ui/target_marker.png`. Die Größe folgt der Kameraprojektion des Kollisionsradius mit einem konfigurierbaren UI-Mindestmaß; außerhalb des Bildausschnitts erscheint stattdessen ein am Viewport-Rand geklemmter Richtungshinweis. Spielerretikel (`crosshair-162.png`) und Richtungshinweis verwenden Sprites unter `content/textures/ui/crosshairs/`. Auswahl bleibt allein im `TargetManager` gespeichert.
+
+Ein separates Lead-Element (`crosshair-179.png`) akzeptiert ausschließlich eine explizit gelieferte Weltposition über die UI-Komponente. Es bleibt verborgen, solange keine echte berechnete Intercept-Position geliefert wird. Der aktuelle Runtime-Aufrufer hat keinen Intercept-Provider; insbesondere wird der Kamera-Ray-`aim_target` nicht als Lead verwendet. Es werden keine Zielgeschwindigkeiten, Waffenbereitschaft oder Intercept-Regeln ergänzt. Die Ressource liegt tatsächlich unter `crosshairs/` (nicht dem gelegentlich falsch geschriebenen `corsshairs/`). Das kompakte HUD zeigt Name sowie Schild-/Hüllenwerte rechts oben, solange ein aktives Ziel ausgewählt ist.
 
 Wird ein ausgewähltes Objekt entfernt, löscht der `TargetManager` die Auswahl; der Marker wird beim nächsten Runtime-Update verborgen. Eine spätere GUI muss HUD und Liste aus demselben Zustand aktualisieren.
 
@@ -28,7 +30,7 @@ Gegner, Stationen, Tore und andere Objekte verwenden dasselbe Zielprotokoll. Kla
 ## Current prototype: independent weapon and target systems
 `TargetManager` verwaltet eindeutige Weltinstanzen und genau eine explizite Ziel-ID. Der Interaktionsadapter projiziert den Klick durch die aktive Panda3D-Kameralinse und wählt die nächste interaktive Kollisionssphäre; Leerraum löscht die Auswahl. Das Waffensystem liest diesen Zustand nicht.
 
-Das sichtbare, schlichte Waffenfadenkreuz folgt der aktuellen Mausposition und verwendet dieselbe Bildschirmkoordinate wie der Kamerastrahl. Während linker Maus-Capture aktiv ist, wird der physische Zeiger zentriert; das bewegliche Joystick-Kreuz bleibt ausschließlich Steuerungsfeedback und ist nicht das Waffenziel. Die Runtime bestimmt entlang des Kamerastrahls den Eintrittspunkt des nächsten aktiven, interaktiven registrierten Kollisionssphärenziels. Trifft der Strahl kein Ziel, liegt der Zielpunkt stabil 1000 m entlang des Strahls.
+Das Spieler-Waffenfadenkreuz verwendet `crosshair-162.png`, folgt der aktuellen Mausposition und verwendet dieselbe Bildschirmkoordinate wie der Kamerastrahl. Während linker Maus-Capture aktiv ist, wird der physische Zeiger zentriert; das bewegliche Joystick-Kreuz bleibt ausschließlich Steuerungsfeedback und ist nicht das Waffenziel. Die Runtime bestimmt entlang des Kamerastrahls den Eintrittspunkt des nächsten aktiven, interaktiven registrierten Kollisionssphärenziels. Trifft der Strahl kein Ziel, liegt der Zielpunkt stabil 1000 m entlang des Strahls.
 
 Halten der rechten Maustaste sendet eine Feueranfrage an jede aktive montierte Waffe. Jede Waffe berechnet ihre Flugrichtung von ihrer transformierten Mündung zum gemeinsamen Weltzielpunkt; damit konvergieren versetzte Mündungen, statt parallele Mausstrahlen zu erzeugen. Pro Waffe werden Feuerkegel und Eigenschiff-Blockierung gegen diese tatsächliche Richtung geprüft. Auswahl startet kein Feuer, steuert keine Projektile und bindet sie nicht an ein Ziel. Bei Fokusverlust werden gehaltene Eingaben gelöscht und neue Feueranfragen blockiert. Eine GUI-Fokusunterdrückung wird ergänzt, wenn GUI-Steuerelemente vorhanden sind; solche Controls gibt es derzeit nicht.
 
@@ -67,6 +69,19 @@ The existing project configuration is `userconfig.json` with `game/user_config.p
 ### Invalid and unsupported solutions
 Only a mathematically valid candidate may enter the main-weapon mean or be shown as a valid unguided-rocket lead. No ready/effective mount or no valid candidate means no valid point for that weapon group. Mathematical intercept does not guarantee a collision: projectile world motion, flight controls, finite collision shapes, occlusion, range, lifetime and timing remain decisive. Guided-missile lock/steering is separate from this unguided solution.
 
+### P17 renderer-independent calculation contract
+`game/targeting.py` implements the calculation without Panda3D, scene nodes, widgets or input polling. Callers provide immutable snapshots using finite world-space 3D tuples in meters and meters/second:
+
+- `TargetMotionSnapshot(target_id, position, velocity)` supplies one target's current position and velocity.
+- `ShooterLaunchState(world_velocity)` supplies the firing ship's world velocity at launch.
+- `MountInterceptInput` supplies a unique mount ID, world muzzle position, forward axis, projectile speed, maximum range, lifetime and firing-cone half-angle. Its `active`, `enabled`, `ready` and `blocked` booleans are the caller's authoritative candidate facts; all must permit firing.
+
+There is no existing public API that supplies all four mount facts: `WeaponMount` has `active` but not enable/readiness/obstruction state, and `WeaponSystem` keeps cooldowns private. P17 consumes these facts through the new snapshot contract; it does not invent controls, infer readiness from energy demand, expose a guessed cooldown, or connect a UI/runtime provider. `blocked` represents the caller's obstruction check for that candidate path. The caller must supply verified state rather than treating a default as a game-wide control policy.
+
+For muzzle position `m`, target position `p`, target velocity `v_t`, shooter launch velocity `v_s`, configured muzzle-relative launch speed `s`, and positive flight time `t`, the solver finds roots of `|p - m + (v_t - v_s)t| = st`. The launch direction is the normalized relative displacement at that time; projectile world velocity is `v_s + s * direction`. The earliest positive real solution is used. The returned intercept is the target's world position `p + v_t t`, not a velocity or displacement average. Configured lifetime bounds `t`; maximum range bounds travel along the resulting world-velocity vector. Degenerate/non-finite inputs, no positive real root, out-of-cone aim, blocked/ineligible mounts, and solutions beyond either bound return no candidate.
+
+`calculate_mount_intercept` returns an `InterceptSolution` or `None`. `calculate_shared_lead` applies it per supplied mount and returns `SharedLead`, whose position is the component-wise arithmetic mean of only valid world intercept positions and whose count reports contributors; an empty candidate set returns `None`. An unguided rocket can use the same per-mount calculation with its own launch parameters. This API does not implement rocket firing or guidance. No target velocity provider, candidate-state provider, runtime call, or lead-sprite activation is included in P17.
+
 ## Future implementation boundary
 The future input/cursor design is specified in [Flight Controls and Camera](flight-controls-and-camera.md). Main-weapon and rocket lead are presentation of renderer-independent calculation results; they do not own target selection, ship rotation, cursor movement or damage. Weapon activation/readiness and the candidate set must be a single authoritative state shared by HUD and simulation, avoiding mismatched displayed and fired mounts.
 
@@ -74,6 +89,7 @@ The future input/cursor design is specified in [Flight Controls and Camera](flig
 - Ein Klick auf ein interaktives Testobjekt wählt dessen eindeutige Instanz-ID; Asset-ID und Instanz-ID bleiben getrennt.
 - 3D-Klickauswahl und Feuer sind unabhängig; die Auswahl richtet keine Projektile aus.
 - Nichtinteraktive Objekte werden nicht ausgewählt; ein Leerraumklick löscht die Auswahl.
+- Das eigene Spielerschiff ist nicht targetable und kann weder direkt noch per Ray ausgewählt/gelockt werden; sein Ray blockiert kein gültiges Ziel dahinter. `interactive` und Feuer-/Trefferregeln bleiben davon unabhängig.
 - Bei überlappenden Treffern gewinnt das nächste interaktive Ziel.
 - Ein Klick mit höchstens 4 Pixel Mausweg wird ausgewertet; ein Drag bleibt Flugsteuerung.
 - Spielerposition, Scene-Node und Damage-State stimmen mit dem registrierten Laufzeitobjekt überein; Maßwürfel sind nicht registriert.

@@ -29,6 +29,7 @@ class TargetObject:
     active: bool = True
     destroyed: bool = False
     damage_state: DamageableState | None = None
+    targetable: bool = True
 
     @property
     def instance_id(self) -> str:
@@ -74,7 +75,13 @@ class TargetManager:
             self.selected_id = None
             return True
         target = self._objects.get(target_id)
-        if target is None or not target.interactive or not target.active or target.destroyed:
+        if (
+            target is None
+            or not target.interactive
+            or not target.targetable
+            or not target.active
+            or target.destroyed
+        ):
             return False
         self.selected_id = target_id
         return True

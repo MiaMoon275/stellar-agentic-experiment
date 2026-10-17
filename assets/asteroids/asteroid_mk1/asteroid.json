@@ -1,0 +1,20 @@
+{
+  "id": "asteroid_mk1",
+  "name": "Asteroid-Mk1",
+  "asset_type": "asteroid",
+  "schema_version": 1,
+  "model": "content/models/asteroids/Asteroid-Mk1/Asteroid-Mk1.obj",
+  "textures": {
+    "diffuse": "content/models/asteroids/Asteroid-Mk1/Asteroid-Mk1.png"
+  },
+  "materials": {
+    "mtl": "content/models/asteroids/Asteroid-Mk1/Asteroid-Mk1.mtl"
+  },
+  "configs": {
+    "collision_radius": 5.0,
+    "damage": {
+      "maximum_shield": 0.0,
+      "maximum_hull": 100.0
+    }
+  }
+}

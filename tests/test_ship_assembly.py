@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 
+from game.combat_attributes import AttributeModifier, calculate_effective_attributes
 from game.ship_assembly import resolve_interceptor_assembly
 
 
@@ -23,12 +24,18 @@ class ShipAssemblyTests(unittest.TestCase):
         self.assertEqual(assembly.flight_profile.emergency_stop_seconds, 1.0)
         self.assertEqual(assembly.damage_profile.maximum_shield, 50.0)
         self.assertEqual(assembly.damage_profile.maximum_hull, 100.0)
+        self.assertEqual(assembly.capacity_profile.maximum_energy_units, 100.0)
+        self.assertEqual(assembly.capacity_profile.maximum_cargo_units, 50.0)
         self.assertEqual(
             [module.module_id for module in assembly.modules],
             ["blaster_mk1", "blaster_mk1", "sentinel_mk1", "booster_mk1", "booster_mk1"],
         )
         weapons = [module for module in assembly.modules if module.weapon_config is not None]
         self.assertEqual(len(weapons), 3)
+        self.assertEqual(weapons[0].weapon_config["level"], 1)
+        self.assertEqual(weapons[0].weapon_config["shield_damage"], 12.0)
+        self.assertEqual(weapons[0].weapon_config["hull_damage"], 12.0)
+        self.assertEqual(weapons[0].weapon_config["energy_per_shot"], 0.0)
         self.assertEqual(weapons[0].weapon_config["fire_rate"], 3.0)
         self.assertEqual(weapons[0].weapon_config["effect"]["id"], "blaster_pulse")
         self.assertEqual(weapons[0].weapon_config["effect"]["visual"]["shape"], "orb")
@@ -38,6 +45,33 @@ class ShipAssemblyTests(unittest.TestCase):
         self.assertEqual(weapons[2].weapon_config["effect"]["id"], "sentinel_burst")
         self.assertEqual(weapons[2].weapon_config["effect"]["visual"]["shape"], "diamond")
         self.assertIsNone(assembly.modules[-1].weapon_config)
+
+    def test_effective_modifiers_are_pure_unique_and_deterministic(self) -> None:
+        base_values = {"shield_damage": 12.0, "maximum_energy_units": 100.0}
+        modifiers = (
+            AttributeModifier("skill-1", "skill", "shield_damage", 2.0),
+            AttributeModifier("module-1", "module", "shield_damage", 3.0),
+        )
+
+        first = calculate_effective_attributes(base_values, modifiers)
+        repeated = calculate_effective_attributes(base_values, reversed(modifiers))
+
+        self.assertEqual(dict(first), {"shield_damage": 17.0, "maximum_energy_units": 100.0})
+        self.assertEqual(first, repeated)
+        self.assertEqual(base_values["shield_damage"], 12.0)
+        with self.assertRaisesRegex(ValueError, "Doppelte Modifier-ID"):
+            calculate_effective_attributes(base_values, (*modifiers, modifiers[0]))
+
+    def test_invalid_effective_modifiers_are_rejected(self) -> None:
+        base_values = {"hull_capacity": 10.0}
+        invalid = (
+            AttributeModifier("bad", "test", "hull_capacity", float("nan")),
+            AttributeModifier("negative", "test", "hull_capacity", -11.0),
+            AttributeModifier("unknown", "test", "missing", 1.0),
+        )
+        for modifier in invalid:
+            with self.subTest(modifier=modifier), self.assertRaises(ValueError):
+                calculate_effective_attributes(base_values, (modifier,))
 
 
 if __name__ == "__main__":

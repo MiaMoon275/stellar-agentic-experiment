@@ -151,26 +151,26 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Report exact checks/results, limitations, and whether visible behavior was inspected; close within three formal review rounds.
 
 ## P16 - Combat attributes and damage rules
-- **Status:** Planned; design rules documented, code and asset migration not started. Review counter: 0/3.
+- **Status:** Implemented and formally accepted in review round 1/3. Ship and weapon assets migrated to schema v2; engine-module and visual-effect definitions remain v1. Focused loader/assembly/weapons/runtime-VFX tests pass (32 total), and `python -B main.py --validate` passes. Latest full discovery: 103/104 tests pass; `test_player_tiles_pixel_spacing_speed_panel_and_opacity` still fails its HUD pixel-spacing assertion (`tests/test_hud.py:307`), outside P16's combat behavior. Combat numbers remain provisional. No energy or cargo simulation, modifier providers, or NPC runtime exists.
 - **Goal:** Add weapon level, separate shield/hull damage, ship energy/cargo capacities, effective attribute calculation and the approved shield-state hit rule.
 - **Owner:** Ship & Gameplay Systems Engineer.
 - **Relevant documents:** [Combat and Balancing](combat-and-balancing.md), [Ship and Module System](ship-and-module-system.md), [Asset Systems](asset-system.md), [Quality and Acceptance](quality-and-acceptance.md).
 - **Affected systems/files:** Existing `game/asset_loader.py`, `game/ship_assembly.py`, `game/weapons.py`, `game/damage.py`, ship/module JSON assets and focused tests; introduce a renderer-independent combat module only if implementation reveals meaningful shared calculation.
-- **Dependencies:** Decide asset schema version/migration, energy-demand basis and modifier stacking before those parts require deterministic runtime results; shield/hull hit semantics are approved.
+- **Dependencies:** Shield/hull hit semantics are approved. P16 selected schema v2, energy units per shot as the demand field, and additive modifier deltas for the current calculation; energy use/regeneration and multiplicative stacking remain open.
 - **Acceptance criteria:** Base values stay immutable; modifiers are applied once; shield-at-hit-start selects the damage component; depletion hit does not damage hull; subsequent hit applies full hull damage; destruction remains instance-local and deterministic.
 - **Planned tests:** Asset validation/migration, modifier application/idempotence, shield nondepletion/depletion/zero-shield cases, hull destruction and existing projectile-to-damage integration.
-- **Definition of done:** Player and NPC-facing combat rules share one authoritative implementation; actual schema migration and limitations are documented; close by review round 3 at latest.
+- **Definition of done:** Shared renderer-independent damage rules and deterministic attribute calculation are implemented and tested; schema migration and limitations are documented. NPCs can reuse the boundary, but no NPC runtime exists; package accepted at review round 1/3.
 
 ## P17 - Shared target calculation
-- **Status:** Planned; target rules documented, implementation not started. Review counter: 0/3.
+- **Status:** Implemented and accepted at formal review round 2/3. The renderer-independent snapshot contract and deterministic intercept/shared-lead calculations are in `game/targeting.py`; 10 focused tests pass, and the combined targeting/weapon/target regression slice passes (28 tests). No runtime candidate provider, weapon enable/readiness API, lead-sprite activation, rocket firing or guided-missile behavior is implemented.
 - **Goal:** Implement reusable renderer-independent intercept calculations for enabled front weapons/turrets and unguided rockets using the approved launch-velocity model.
 - **Owner:** Ship & Gameplay Systems Engineer.
 - **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [Combat and Balancing](combat-and-balancing.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md).
-- **Affected systems/files:** Proposed `game/targeting.py`; existing `game/weapons.py`, `game/target_system.py` data contracts and focused tests. `game/targeting.py` does not yet exist; avoid presentation/input files in this package.
-- **Dependencies:** P16 weapon readiness/config contract; define a velocity-bearing target snapshot and launch state interface. Guided-missile lock/guidance is excluded.
+- **Affected systems/files:** New `game/targeting.py` and `tests/test_targeting.py`; consumes caller-provided mount/configuration and target snapshots without changing `game/weapons.py`, `game/target_system.py` or presentation/input files.
+- **Dependencies:** P16 weapon configuration contract is available. P17 defines the velocity-bearing target snapshot and launch-state interface; mount enabled/readiness/obstruction facts are supplied by callers because no runtime provider exists. Guided-missile lock/guidance is excluded.
 - **Acceptance criteria:** Only enabled, ready, unblocked and cone-compatible mounts with valid solutions contribute; combine valid world intercept positions, not speeds; no candidates means no valid lead; calculation matches fixed projectile motion including launch-time ship velocity; NPC consumers can reuse the same pure calculation.
-- **Planned tests:** Intercept solutions/no-solution, relative motion and inherited launch velocity; mount cone/occlusion/readiness filtering; multi-speed point mean and no valid candidate.
-- **Definition of done:** Pure targeting contract and deterministic tests pass; no HUD/cursor or flight-control behavior is changed; close by review round 3.
+- **Planned tests:** Intercept solutions/no-solution, relative motion and inherited launch velocity; mount cone/obstruction/readiness filtering; multi-speed world-point mean and no valid candidate; range/lifetime limits and numerical edge cases.
+- **Definition of done:** Pure targeting contract and deterministic tests pass; no HUD/cursor or flight-control behavior is changed; package accepted in review round 2/3. Runtime integration remains P18/future work.
 
 ## P18 - Full-screen mouse aim integration
 - **Status:** Planned; the current bounded captured stick remains in runtime. Review counter: 0/3.
@@ -248,3 +248,37 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Acceptance criteria:** Authoritative server validation of consequential state; explicit persistence and transition ownership; measured workload for evenly distributed and single-system hotspot scenarios; metrics include tick time, latency, network, CPU/RAM and persistence; report observed capacity with environment and limitations only.
 - **Planned tests:** Protocol/service contract tests, state-transition plausibility including authorized gates/highways, idempotent events, reconnect/failure cases, staged load tests and concentrated hotspot tests.
 - **Definition of done:** No fixed player-count claim without measurements; architecture, workload, results and bottlenecks documented; PvP decisions remain open unless separately approved; close by review round 3.
+
+## P25 - Targeting presentation sprites
+- **Status:** Accepted at formal review 3/3. The six targeting-UI tests and four TargetManager tests pass; the runtime UI initialization smoke check and `python -B main.py --validate` pass. Round 2 found and corrected a missing `world_root` argument in the visible Runtime setup; round 3 confirmed the correction. The lead remains hidden because no intercept provider exists, and visible desktop inspection remains outstanding. A previous full-suite run had one unrelated HUD pixel-spacing failure; a separate weapon run also exposed one test whose expectation conflicts with the documented shield-depletion rule. Neither system was changed by P25.
+- **Goal:** Present selected-target framing, off-screen direction, player reticle and a separately gated optional lead sprite in 2D DirectGUI.
+- **Owner:** Panda3D UI & Interaction Engineer.
+- **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [HUD and GUI](hud-and-gui.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected files:** `game/targeting_ui.py`, `game/runtime.py`, `tests/test_targeting_ui.py`, and the targeting/HUD/architecture/acceptance documentation.
+- **Dependencies:** `TargetManager` read-only target snapshot, `FollowCamera`/camera lens, `aspect2d`, and viewport resize.
+- **Acceptance criteria:** Four independent tinted atlas corners follow projected target dimensions and a configurable pixel minimum; off-screen direction stays inside the viewport; the player reticle uses crosshair 162; lead uses crosshair 179 and is hidden absent an explicitly supplied world-space intercept. No selection, weapon simulation, aim ray or damage behavior changes.
+- **Planned tests:** Atlas partition, independent tint/position/visibility, projected sizing/minimum, on/off-screen transition, resize bounds, and existing target/weapon regressions; full unittest suite and headless validation.
+- **Definition of done:** Tests and actual results are reported, visible behavior is not claimed unless inspected, the lead remains non-operational without a provider, and formal QA closes within three rounds.
+
+## P26 - Exclude the player ship from target selection
+- **Status:** Accepted at formal review 2/3. Five TargetManager tests and three interaction tests pass; `python -B main.py --validate` succeeds. Round 1 caught and corrected a position-update regression for the non-targetable player ship; round 2 verified that movement updates, projectile target registration and ray selection through the player ship remain correct. The full suite was not run for P26.
+- **Goal:** Make the player's own ship impossible to acquire as the selected/locked target while allowing ray selection to continue through it.
+- **Owner:** Ship & Gameplay Systems Engineer.
+- **Relevant documents:** [Targeting and Interaction](targeting-and-interaction.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected files:** `game/target_system.py`, `game/interaction.py`, player registration in `game/runtime.py`, `tests/test_target_system.py`, `tests/test_interaction.py`, and targeting documentation.
+- **Dependencies:** Existing `TargetManager` and ray selector; no weapon/intercept changes.
+- **Acceptance criteria:** Direct API and ray selection reject the own ship; a ray skips its collision sphere and can select an eligible object behind it; other eligible targets and clearing selection retain current behavior. The own ship remains interactive for damage/projectile semantics.
+- **Planned tests:** Direct selection of a non-targetable player ship; ray through the player ship to a farther target; existing interaction and target-manager tests.
+- **Verification:** `python -B -m unittest tests.test_target_system tests.test_interaction -v` (8 tests passed); `python -B main.py --validate` passed.
+- **Definition of done:** Focused tests pass; no weapon, projectile or damage rules change; actual test results and limitations are reported; close within three formal review rounds.
+
+## P27 - Asteroid map targets
+- **Status:** Implemented; accepted with no findings in formal review round 2. All 5 tests in `tests/test_runtime_vfx.py` and all 15 tests in `tests/test_asset_loader.py` pass; `python -B main.py --validate` succeeds. Formal review counter: 2/3. Visible desktop inspection remains outstanding.
+- **Goal:** Instantiate ten deterministic asteroid targets declared by the starting map.
+- **Owner:** Panda3D Architecture & Integration Engineer.
+- **Relevant documents:** [Asset Systems](asset-system.md), [Architecture](architecture.md), [Targeting and Interaction](targeting-and-interaction.md), [Combat and Balancing](combat-and-balancing.md), [Quality and Acceptance](quality-and-acceptance.md).
+- **Affected systems/files:** `game/runtime.py`, `tests/test_runtime_vfx.py`, plus the P26 asteroid asset/map data in `game/asset_loader.py`, `assets/asteroids/asteroid_mk1/asteroid.json` and `assets/sols/sol/map.json`.
+- **Dependencies:** Versioned asteroid asset and map instance loader; current `TargetManager`, `DamageSystem` and OBJ pipeline.
+- **Acceptance criteria:** All ten models load at the map positions; each instance has its own selectable target and zero-shield positive-hull damage state; confirmed destruction removes its node and runtime state; reconstruction restores stable IDs and positions; no test-world bounds/collisions are introduced.
+- **Planned tests:** Headless checks for rendered model/texture resources, map-to-target data, state isolation, selection, damage, destruction cleanup and deterministic rebuild; `python -B main.py --validate`; visible desktop inspection of asteroid appearance and click selection.
+- **Definition of done:** Focused tests and headless validation pass; desktop-only status is reported accurately; no more than three formal review rounds.

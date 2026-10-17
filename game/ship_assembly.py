@@ -15,8 +15,6 @@ from game.asset_loader import (
     load_engine_effect_definition,
     load_weapon_effect_definition,
 )
-
-
 Vector3 = tuple[float, float, float]
 Bounds3 = tuple[Vector3, Vector3]
 
@@ -84,6 +82,12 @@ class ShipDamageProfile:
 
 
 @dataclass(frozen=True)
+class ShipCapacityProfile:
+    maximum_energy_units: float
+    maximum_cargo_units: float
+
+
+@dataclass(frozen=True)
 class ShipAssembly:
     """Immutable description of the hull and its ordered mounted modules."""
 
@@ -93,6 +97,7 @@ class ShipAssembly:
     ship_texture_path: Path
     flight_profile: ShipFlightProfile
     damage_profile: ShipDamageProfile
+    capacity_profile: ShipCapacityProfile
     modules: tuple[MountedModule, ...]
 
 
@@ -112,6 +117,11 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
     texture_path = ship_asset.textures["diffuse"]
     flight_profile = _validate_flight_profile(ship_asset.configs.get("flight"), profile_path)
     damage_profile = _validate_damage_profile(ship_asset.configs.get("damage"), profile_path)
+    capacities = ship_asset.configs["capacities"]
+    capacity_profile = ShipCapacityProfile(
+        maximum_energy_units=float(capacities["maximum_energy_units"]),
+        maximum_cargo_units=float(capacities["maximum_cargo_units"]),
+    )
     anchor_data = _read_json(anchors_path, "Ankerdefinition")
     anchors = _validate_anchor_document(anchor_data, anchors_path)
     anchor_by_id: dict[str, dict[str, Any]] = {}
@@ -191,6 +201,7 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
         ship_texture_path=texture_path,
         flight_profile=flight_profile,
         damage_profile=damage_profile,
+        capacity_profile=capacity_profile,
         modules=tuple(mounted),
     )
 

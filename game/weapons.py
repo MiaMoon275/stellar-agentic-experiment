@@ -75,9 +75,11 @@ class WeaponConfig:
     effect_id: str
     effect_type: str
     visual: ProjectileVisualConfig
+    level: int
     fire_rate: float
-    damage: float
-    damage_type: str
+    shield_damage: float
+    hull_damage: float
+    energy_per_shot: float
     projectile_speed: float
     range: float
     projectile_lifetime: float
@@ -151,9 +153,11 @@ class WeaponConfig:
                     else None
                 ),
             ),
+            level=int(config["level"]),
             fire_rate=float(config["fire_rate"]),
-            damage=float(config["damage"]),
-            damage_type=config["damage_type"],
+            shield_damage=float(config["shield_damage"]),
+            hull_damage=float(config["hull_damage"]),
+            energy_per_shot=float(config["energy_per_shot"]),
             projectile_speed=float(config["projectile_speed"]),
             range=float(config["range"]),
             projectile_lifetime=float(config["projectile_lifetime"]),
@@ -178,8 +182,8 @@ class Projectile:
     position: Vec3
     direction: Vec3
     speed: float
-    damage: float
-    damage_type: str
+    shield_damage: float
+    hull_damage: float
     effect_id: str
     effect_type: str
     visual: ProjectileVisualConfig
@@ -204,8 +208,8 @@ class ProjectileHit:
     projectile_id: int
     target_id: str
     position: Vec3
-    damage: float
-    damage_type: str
+    shield_damage: float
+    hull_damage: float
     effect_id: str
     effect_type: str
     visual: ProjectileVisualConfig
@@ -269,8 +273,8 @@ class WeaponSystem:
                 position=Vec3(mount.position),
                 direction=direction,
                 speed=mount.config.projectile_speed,
-                damage=mount.config.damage,
-                damage_type=mount.config.damage_type,
+                shield_damage=mount.config.shield_damage,
+                hull_damage=mount.config.hull_damage,
                 effect_id=mount.config.effect_id,
                 effect_type=mount.config.effect_type,
                 visual=mount.config.visual,
@@ -329,8 +333,8 @@ class WeaponSystem:
                         projectile_id=projectile.id,
                         target_id=nearest_target.id,
                         position=Vec3(projectile.position),
-                        damage=projectile.damage,
-                        damage_type=projectile.damage_type,
+                        shield_damage=projectile.shield_damage,
+                        hull_damage=projectile.hull_damage,
                         effect_id=projectile.effect_id,
                         effect_type=projectile.effect_type,
                         visual=projectile.visual,

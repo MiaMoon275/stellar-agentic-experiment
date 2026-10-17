@@ -51,10 +51,15 @@ from game.flight import (
 )
 from game.debug_overlay import FlightDebugOverlay
 from game.hud import StatusHud
+from game.targeting_ui import TargetingDisplay
 from game.follow_camera import FollowCamera
 from game.damage import DamageResult, DamageSystem
 from game.engine_effects import engine_effect_output, engine_plume_mesh
-from game.asset_loader import MapDefinition, load_map_definition
+from game.asset_loader import (
+    MapDefinition,
+    load_asteroid_definition,
+    load_map_definition,
+)
 from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
 from game.interaction import camera_world_ray, select_from_ray
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
@@ -138,6 +143,7 @@ class GameRuntime(ShowBase):
         self.skybox: NodePath | None = None
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
+        self.asteroid_nodes: dict[str, NodePath] = {}
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
         self.test_world_root: NodePath | None = None
@@ -155,8 +161,7 @@ class GameRuntime(ShowBase):
         self.module_sounds: dict[str, AudioSound] = {}
         self.vfx: VisualEffectManager | None = None
         self._vfx_demo_projectiles: list[VfxDemoProjectile] = []
-        self.target_marker: NodePath | None = None
-        self._aim_reticle: NodePath | None = None
+        self.targeting_display: TargetingDisplay | None = None
         self.self_ship_triangles: tuple[Triangle, ...] = ()
         self.self_ship_bounds: tuple[Vec3, Vec3] | None = None
         self.self_ship_mesh: TriangleMesh | None = None
@@ -200,7 +205,6 @@ class GameRuntime(ShowBase):
         self.disableMouse()
         if not headless:
             self._create_joystick_indicator()
-            self._create_aim_reticle()
             self.debug_overlay = FlightDebugOverlay(self.aspect2d)
             self._initialize_hud()
         self.follow_camera = (
@@ -235,6 +239,15 @@ class GameRuntime(ShowBase):
                 viewport_height=viewport_height,
                 panel_opacity=self.user_config.panel_opacity,
             )
+            self.targeting_display = TargetingDisplay(
+                self.aspect2d,
+                self.loader,
+                self.render,
+                self.project_root,
+                self.win.getXSize() if self.win is not None else self.user_config.resolution_width,
+                viewport_height,
+                self.win.getXSize() / viewport_height if self.win is not None and viewport_height else 1.0,
+            )
             if self.win is not None and self.win.getYSize() > 0:
                 self.hud.layout(
                     self.win.getXSize() / self.win.getYSize(),
@@ -251,6 +264,7 @@ class GameRuntime(ShowBase):
         if self.scene_root is not None and not self.scene_root.isEmpty():
             self.scene_root.removeNode()
         self.module_nodes.clear()
+        self.asteroid_nodes.clear()
         self.model_texture_paths.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
         self.vfx = VisualEffectManager(self.scene_root)
@@ -277,8 +291,6 @@ class GameRuntime(ShowBase):
         self._projectile_visual_pool.clear()
         self._projectile_visual_keys.clear()
         self.player_destroyed = False
-        self.target_marker = self._create_target_marker(self.scene_root)
-
         assembly = self.ship_assembly
         self.player_ship = self.scene_root.attachNewNode(f"player-ship-{self.ship_assembly.ship_id}")
         self.player_ship.setPos(PLAYER_SHIP_POSITION)
@@ -305,6 +317,7 @@ class GameRuntime(ShowBase):
             asset_id=assembly.ship_id,
             scene_node=self.player_ship,
             faction="player",
+            targetable=False,
         )
         self.target_manager.register(player_target)
         self.damage_system.register(
@@ -313,9 +326,57 @@ class GameRuntime(ShowBase):
             assembly.damage_profile.maximum_hull,
         )
         player_target.damage_state = self.damage_system.get("player_ship_01")
+        self._build_map_asteroids()
         if self.follow_camera is not None:
             self.follow_camera.reset(self.flight_state)
         self._sync_skybox_to_camera()
+
+    def _build_map_asteroids(self) -> None:
+        if self.scene_root is None:
+            raise RuntimeError("Szenenwurzel fehlt für Asteroiden")
+        definitions = {}
+        for instance in self.map_definition.asteroids:
+            definition = definitions.get(instance.asset_id)
+            if definition is None:
+                definition = load_asteroid_definition(self.project_root, instance.asset_id)
+                definitions[instance.asset_id] = definition
+            diffuse_texture = definition.textures.get("diffuse")
+            if diffuse_texture is None:
+                raise ModelLoadError(
+                    f"Asteroiden-Asset '{definition.id}' besitzt keine diffuse Textur"
+                )
+
+            asteroid_node = self.scene_root.attachNewNode(f"asteroid-{instance.instance_id}")
+            asteroid_node.setPos(Vec3(*instance.position))
+            model, center, texture_path = load_obj_model(
+                self.loader,
+                asteroid_node,
+                definition.model_path,
+                f"{definition.name}-model",
+                diffuse_texture_path=diffuse_texture,
+            )
+            model.setPos(-center)
+            if texture_path != diffuse_texture:
+                raise ModelLoadError(
+                    f"Falsche Asteroiden-Textur für Instanz '{instance.instance_id}': "
+                    f"{texture_path} statt {diffuse_texture}"
+                )
+            self.asteroid_nodes[instance.instance_id] = asteroid_node
+
+            maximum_shield = definition.configs["damage"]["maximum_shield"]
+            maximum_hull = definition.configs["damage"]["maximum_hull"]
+            self.damage_system.register(instance.instance_id, maximum_shield, maximum_hull)
+            target = TargetObject(
+                id=instance.instance_id,
+                asset_id=definition.id,
+                name=definition.name,
+                category="asteroid",
+                position=instance.position,
+                collision_radius=definition.configs["collision_radius"],
+                scene_node=asteroid_node,
+            )
+            self.target_manager.register(target)
+            target.damage_state = self.damage_system.get(instance.instance_id)
 
     def _create_map_skybox(self, parent: NodePath) -> NodePath | None:
         texture_path = self.map_definition.skybox_path
@@ -325,7 +386,6 @@ class GameRuntime(ShowBase):
         if texture is None:
             raise ModelLoadError(f"Skybox-Textur konnte nicht geladen werden: {texture_path}")
         texture.setWrapU(Texture.WMRepeat)
-        texture.setWrapV(Texture.WMClamp)
         texture.setMinfilter(Texture.FTLinearMipmapLinear)
         texture.setMagfilter(Texture.FTLinear)
 
@@ -437,34 +497,6 @@ class GameRuntime(ShowBase):
         if self._joystick_marker is not None:
             self._joystick_marker.setPos(self._virtual_joystick.x, 0, self._virtual_joystick.y)
 
-    def _create_aim_reticle(self) -> None:
-        reticle = LineSegs("weapon-aim-reticle")
-        reticle.setThickness(1.5)
-        reticle.setColor(0.82, 0.96, 1.0, 0.95)
-        gap = 0.008
-        reach = 0.022
-        reticle.moveTo(-reach, 0, 0)
-        reticle.drawTo(-gap, 0, 0)
-        reticle.moveTo(gap, 0, 0)
-        reticle.drawTo(reach, 0, 0)
-        reticle.moveTo(0, 0, -reach)
-        reticle.drawTo(0, 0, -gap)
-        reticle.moveTo(0, 0, gap)
-        reticle.drawTo(0, 0, reach)
-        self._aim_reticle = self.aspect2d.attachNewNode(reticle.create())
-        self._aim_reticle.setTransparency(TransparencyAttrib.M_alpha)
-
-    def _update_aim_reticle(self) -> None:
-        if self._aim_reticle is None:
-            return
-        screen_point = self._current_screen_point()
-        if screen_point is None:
-            self._aim_reticle.hide()
-            return
-        aspect_ratio = self.win.getXSize() / self.win.getYSize()
-        self._aim_reticle.setPos(screen_point.x * aspect_ratio, 0, screen_point.y)
-        self._aim_reticle.show()
-
     def _adjust_speed_input(self, direction: int) -> None:
         adjust_speed_input(self.flight_state, direction, self.flight_config)
 
@@ -517,6 +549,8 @@ class GameRuntime(ShowBase):
                 self.debug_overlay.layout(aspect_ratio)
             if self.hud is not None:
                 self.hud.layout(aspect_ratio, self.win.getYSize())
+            if self.targeting_display is not None:
+                self.targeting_display.layout(aspect_ratio, self.win.getXSize(), self.win.getYSize())
 
     def _clear_flight_input(self) -> None:
         self.held_flight_keys.clear()
@@ -599,7 +633,6 @@ class GameRuntime(ShowBase):
             if self._virtual_joystick.lengthSquared() == 0.0:
                 self._joystick_return_active = False
         self._update_joystick_indicator()
-        self._update_aim_reticle()
         self.player_ship.setQuat(self.flight_state.orientation)
         self.player_ship.setPos(self.flight_state.position)
         self._update_engine_effects(dt)
@@ -608,7 +641,7 @@ class GameRuntime(ShowBase):
             self.follow_camera.update(self.flight_state, dt)
         self._sync_skybox_to_camera()
         self._update_weapons(dt)
-        self._update_target_marker()
+        self._update_targeting_display()
         self._update_debug_overlay(frame_dt)
         self._update_hud()
         return task.cont
@@ -622,6 +655,16 @@ class GameRuntime(ShowBase):
             player_status=player_status,
             target=self.target_manager.current_target(),
             speed=self.flight_state.velocity.length(),
+        )
+
+    def _update_targeting_display(self) -> None:
+        if self.targeting_display is None:
+            return
+        self.targeting_display.update(
+            self.target_manager.current_target(),
+            self.camera,
+            self.camLens,
+            self._current_screen_point(),
         )
 
     def _current_screen_point(self) -> Point2 | None:
@@ -741,13 +784,17 @@ class GameRuntime(ShowBase):
         self._update_projectile_visuals()
 
     def _apply_projectile_hit(self, hit: ProjectileHit) -> DamageResult | None:
-        result = self.damage_system.apply(hit.target_id, hit.damage, hit.damage_type)
+        result = self.damage_system.apply(
+            hit.target_id,
+            hit.shield_damage,
+            hit.hull_damage,
+        )
         if result is None:
             return None
         if self.vfx is not None:
-            if result.shield_damage > 0.0:
+            if result.component == "shield" and result.shield_damage > 0.0:
                 self._spawn_impact_flash(hit.position, hit.visual, hit.visual.shield_impact)
-            if result.hull_damage > 0.0:
+            elif result.component == "hull" and result.hull_damage > 0.0:
                 self._spawn_impact_flash(hit.position, hit.visual, hit.visual.hull_impact)
             if result.destroyed and hit.visual.destruction is not None:
                 self._spawn_impact_flash(hit.position, hit.visual, hit.visual.destruction)
@@ -811,35 +858,8 @@ class GameRuntime(ShowBase):
                 self._clear_flight_input()
                 target_node.hide()
             else:
+                self.asteroid_nodes.pop(target_id, None)
                 target_node.removeNode()
-
-    def _create_target_marker(self, parent: NodePath) -> NodePath:
-        marker = LineSegs("selected-target-marker")
-        marker.setThickness(2.0)
-        marker.setColor(0.35, 0.95, 0.84, 0.95)
-        segment_count = 48
-        for index in range(segment_count):
-            angle = 2.0 * math.pi * index / segment_count
-            next_angle = 2.0 * math.pi * (index + 1) / segment_count
-            marker.moveTo(math.cos(angle), math.sin(angle), 0)
-            marker.drawTo(math.cos(next_angle), math.sin(next_angle), 0)
-        node = parent.attachNewNode(marker.create())
-        node.setName("selected-target-marker")
-        node.hide()
-        return node
-
-    def _update_target_marker(self) -> None:
-        if self.target_marker is None:
-            return
-        target = self.target_manager.current_target()
-        if target is None:
-            self.target_marker.hide()
-            return
-        self.target_marker.setPos(
-            Vec3(*target.position) + Vec3(0, 0, target.collision_radius * 0.25)
-        )
-        self.target_marker.setScale(target.collision_radius * 1.2)
-        self.target_marker.show()
 
     def _create_projectile_visual(
         self,
@@ -1305,6 +1325,11 @@ class GameRuntime(ShowBase):
         self._assert_scene()
         first_ids = tuple(self.module_nodes)
         first_positions = tuple(tuple(self.module_nodes[key].getPos(self.player_ship)) for key in first_ids)
+        first_asteroid_ids = tuple(self.asteroid_nodes)
+        first_asteroid_positions = tuple(
+            tuple(self.asteroid_nodes[key].getPos(self.scene_root))
+            for key in first_asteroid_ids
+        )
         self.rebuild_scene()
         if first_root is None or not first_root.isEmpty():
             raise AssertionError("Alter Szenenbaum blieb nach Wiederaufbau erhalten")
@@ -1313,6 +1338,16 @@ class GameRuntime(ShowBase):
         second_positions = tuple(tuple(self.module_nodes[key].getPos(self.player_ship)) for key in second_ids)
         if first_ids != second_ids or first_positions != second_positions:
             raise AssertionError("Wiederholter Szenenaufbau ist nicht deterministisch")
+        second_asteroid_ids = tuple(self.asteroid_nodes)
+        second_asteroid_positions = tuple(
+            tuple(self.asteroid_nodes[key].getPos(self.scene_root))
+            for key in second_asteroid_ids
+        )
+        if (
+            first_asteroid_ids != second_asteroid_ids
+            or first_asteroid_positions != second_asteroid_positions
+        ):
+            raise AssertionError("Wiederholter Asteroidenaufbau ist nicht deterministisch")
         scene_roots = self.render.findAllMatches("**/runtime-scene")
         if scene_roots.getNumPaths() != 1:
             raise AssertionError(f"Erwartet genau eine Szenenwurzel, gefunden: {scene_roots.getNumPaths()}")
@@ -1334,8 +1369,12 @@ class GameRuntime(ShowBase):
             raise AssertionError("Die konfigurierte Map-Skybox wurde nicht gerendert")
         if self.skybox.getTexture() is None or self.map_definition.skybox_path is None:
             raise AssertionError("Die Map-Skybox besitzt keine geladene Textur")
-        if tuple(target.id for target in self.target_manager.objects()) != ("player_ship_01",):
-            raise AssertionError("Die leere Start-Map darf außer dem Spielerschiff keine Ziele enthalten")
+        asteroid_ids = tuple(instance.instance_id for instance in self.map_definition.asteroids)
+        expected_target_ids = ("player_ship_01", *asteroid_ids)
+        if tuple(target.id for target in self.target_manager.objects()) != expected_target_ids:
+            raise AssertionError("Ziele stimmen nicht mit Spielerschiff und Map-Asteroiden überein")
+        if tuple(self.asteroid_nodes) != asteroid_ids:
+            raise AssertionError(f"Falsche Asteroiden-Instanzknoten: {tuple(self.asteroid_nodes)}")
         if len(self.module_nodes) != 5 or tuple(self.module_nodes) != expected_ids:
             raise AssertionError(f"Falsche Modul-IDs: {tuple(self.module_nodes)}")
         if len(set(self.module_nodes)) != 5:
@@ -1347,6 +1386,7 @@ class GameRuntime(ShowBase):
             or player_target.asset_id != assembly.ship_id
             or player_target.scene_node != self.player_ship
             or player_target.category != "player_ship"
+            or player_target.targetable
             or player_target.damage_state is not player_damage
         ):
             raise AssertionError("Spielerschiff ist nicht korrekt als Asset-Instanz registriert")
@@ -1361,6 +1401,44 @@ class GameRuntime(ShowBase):
         for texture_path in self.model_texture_paths.values():
             if not texture_path.is_file():
                 raise AssertionError(f"Texturdatei fehlt: {texture_path}")
+
+        asteroid_states = []
+        for instance in self.map_definition.asteroids:
+            definition = load_asteroid_definition(self.project_root, instance.asset_id)
+            target = self.target_manager.get(instance.instance_id)
+            state = self.damage_system.get(instance.instance_id)
+            node = self.asteroid_nodes[instance.instance_id]
+            model = node.find(f"**/{definition.name}-model")
+            if (
+                target is None
+                or target.asset_id != definition.id
+                or target.name != definition.name
+                or target.category != "asteroid"
+                or not target.targetable
+                or target.position != instance.position
+                or target.collision_radius != definition.configs["collision_radius"]
+                or target.scene_node != node
+                or node.isEmpty()
+                or node.getParent() != self.scene_root
+                or tuple(node.getPos(self.scene_root)) != instance.position
+                or model.isEmpty()
+                or model.getTexture() is None
+                or model.getTexture().getName() != definition.textures["diffuse"].stem
+                or state is None
+                or target.damage_state is not state
+                or state.maximum_shield != definition.configs["damage"]["maximum_shield"]
+                or state.maximum_hull != definition.configs["damage"]["maximum_hull"]
+            ):
+                raise AssertionError(f"Asteroiden-Instanz '{instance.instance_id}' ist unvollständig")
+            if (
+                not definition.model_path.is_file()
+                or any(not path.is_file() for path in definition.textures.values())
+                or any(not path.is_file() for path in definition.materials.values())
+            ):
+                raise AssertionError(f"Asteroiden-Ressource fehlt für Asset '{definition.id}'")
+            asteroid_states.append(state)
+        if len({id(state) for state in asteroid_states}) != len(asteroid_states):
+            raise AssertionError("Asteroiden teilen unerwartet einen Damage-State")
 
         hull_source = assembly.ship_model_path.read_text(encoding="utf-8-sig")
         hull_center = _model_center(parse_obj_data(hull_source)[0])
@@ -1390,6 +1468,9 @@ class GameRuntime(ShowBase):
 
     def close_runtime(self) -> None:
         """Remove the owned scene before releasing Panda3D resources."""
+        if self.targeting_display is not None:
+            self.targeting_display.destroy()
+            self.targeting_display = None
         if self.hud is not None:
             self.hud.destroy()
             self.hud = None

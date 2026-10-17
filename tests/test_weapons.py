@@ -33,9 +33,11 @@ def make_config(
             trail_width_pixels=2.0,
             trail_color=(0.2, 0.8, 1.0, 1.0),
         ),
+        level=1,
         fire_rate=fire_rate,
-        damage=12.0,
-        damage_type="energy",
+        shield_damage=12.0,
+        hull_damage=12.0,
+        energy_per_shot=0.0,
         projectile_speed=20.0,
         range=maximum_range,
         projectile_lifetime=projectile_lifetime,
@@ -188,16 +190,45 @@ class WeaponSystemTests(unittest.TestCase):
         self.assertEqual(hits, ())
         self.assertEqual(weapons.projectiles, [])
 
-    def test_damage_is_separate_and_applies_shield_before_hull(self) -> None:
+    def test_shield_depleting_hit_does_not_overflow_into_hull(self) -> None:
         damage = DamageSystem()
         damage.register("enemy", shield=5.0, hull=10.0)
 
-        first = damage.apply("enemy", 8.0, "energy")
-        second = damage.apply("enemy", 7.0, "energy")
+        first = damage.apply("enemy", 12.0, 20.0)
+        self.assertEqual(first.component, "shield")
+        self.assertEqual((first.shield_damage, first.hull_damage), (5.0, 0.0))
+        self.assertEqual((damage.get("enemy").shield, damage.get("enemy").hull), (0.0, 10.0))
 
-        self.assertEqual((first.shield_damage, first.hull_damage), (5.0, 3.0))
+        second = damage.apply("enemy", 12.0, 20.0)
+
+        self.assertEqual(second.component, "hull")
+        self.assertEqual((second.shield_damage, second.hull_damage), (0.0, 10.0))
         self.assertTrue(second.destroyed)
-        self.assertIsNone(damage.apply("enemy", 1.0, "energy"))
+        self.assertIsNone(damage.apply("enemy", 12.0, 20.0))
+
+    def test_non_depleting_shield_hit_and_already_zero_shield(self) -> None:
+        damage = DamageSystem()
+        damage.register("shielded", shield=10.0, hull=10.0)
+        damage.register("unshielded", shield=0.0, hull=10.0)
+
+        shield_result = damage.apply("shielded", 4.0, 8.0)
+        hull_result = damage.apply("unshielded", 4.0, 8.0)
+
+        self.assertEqual((shield_result.component, shield_result.shield_damage, shield_result.hull_damage),
+                         ("shield", 4.0, 0.0))
+        self.assertEqual((hull_result.component, hull_result.shield_damage, hull_result.hull_damage),
+                         ("hull", 0.0, 8.0))
+
+    def test_damage_is_instance_local(self) -> None:
+        damage = DamageSystem()
+        damage.register("first", shield=0.0, hull=12.0)
+        damage.register("second", shield=0.0, hull=12.0)
+
+        result = damage.apply("first", 12.0, 12.0)
+
+        self.assertTrue(result.destroyed)
+        self.assertFalse(damage.get("second").destroyed)
+        self.assertEqual(damage.get("second").hull, 12.0)
 
     def test_actual_triangles_block_rays_through_own_ship_geometry(self) -> None:
         triangles = (

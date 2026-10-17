@@ -1,4 +1,4 @@
-"""Damageable test-world status and shield-before-hull hit processing."""
+"""Instance-local damage state and hit-start shield component selection."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ class DamageableState:
 @dataclass(frozen=True)
 class DamageResult:
     target_id: str
-    damage_type: str
+    component: str
     shield_damage: float
     hull_damage: float
     destroyed: bool
@@ -57,25 +57,42 @@ class DamageSystem:
     def get(self, target_id: str) -> DamageableState | None:
         return self._states.get(target_id)
 
-    def apply(self, target_id: str, amount: float, damage_type: str) -> DamageResult | None:
+    def apply(
+        self,
+        target_id: str,
+        shield_damage: float,
+        hull_damage: float,
+    ) -> DamageResult | None:
         state = self._states.get(target_id)
         if state is None or state.destroyed:
             return None
-        try:
-            damage_amount = float(amount)
-        except (OverflowError, TypeError, ValueError) as error:
-            raise ValueError("Schaden muss positiv und endlich sein") from error
-        if isinstance(amount, bool) or not math.isfinite(damage_amount) or damage_amount <= 0.0:
-            raise ValueError("Schaden muss positiv und endlich sein")
-        shield_damage = min(state.shield, damage_amount)
-        state.shield -= shield_damage
-        hull_damage = min(state.hull, damage_amount - shield_damage)
-        state.hull -= hull_damage
+        shield_amount = _positive_finite(shield_damage, "Schildschaden")
+        hull_amount = _positive_finite(hull_damage, "Hüllenschaden")
+        if state.shield > 0.0:
+            component = "shield"
+            applied_shield_damage = min(state.shield, shield_amount)
+            applied_hull_damage = 0.0
+            state.shield = max(0.0, state.shield - applied_shield_damage)
+        else:
+            component = "hull"
+            applied_shield_damage = 0.0
+            applied_hull_damage = min(state.hull, hull_amount)
+            state.hull = max(0.0, state.hull - applied_hull_damage)
         state.destroyed = state.hull <= 0.0
         return DamageResult(
             target_id=target_id,
-            damage_type=damage_type,
-            shield_damage=shield_damage,
-            hull_damage=hull_damage,
+            component=component,
+            shield_damage=applied_shield_damage,
+            hull_damage=applied_hull_damage,
             destroyed=state.destroyed,
         )
+
+
+def _positive_finite(value: float, label: str) -> float:
+    try:
+        numeric_value = float(value)
+    except (OverflowError, TypeError, ValueError) as error:
+        raise ValueError(f"{label} muss positiv und endlich sein") from error
+    if isinstance(value, bool) or not math.isfinite(numeric_value) or numeric_value <= 0.0:
+        raise ValueError(f"{label} muss positiv und endlich sein")
+    return numeric_value

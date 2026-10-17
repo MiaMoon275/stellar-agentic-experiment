@@ -2,7 +2,7 @@
   "id": "interceptor_mk1",
   "name": "Interceptor-Mk1",
   "asset_type": "ship",
-  "schema_version": 1,
+  "schema_version": 2,
   "model": "content/models/ships/Interceptor-Mk1/Interceptor-Mk1.obj",
   "textures": {
     "diffuse": "content/models/ships/Interceptor-Mk1/Interceptor-Mk1.png"
@@ -34,6 +34,10 @@
     "damage": {
       "maximum_shield": 50.0,
       "maximum_hull": 100.0
+    },
+    "capacities": {
+      "maximum_energy_units": 100.0,
+      "maximum_cargo_units": 50.0
     }
   }
 }

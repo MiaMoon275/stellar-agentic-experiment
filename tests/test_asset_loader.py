@@ -6,6 +6,7 @@ from pathlib import Path
 from game.asset_loader import (
     AssetLoadError,
     load_asset_definition,
+    load_asteroid_definition,
     load_map_definition,
     load_weapon_effect_definition,
 )
@@ -59,7 +60,7 @@ class AssetLoaderTests(unittest.TestCase):
                     "id": "test_weapon",
                     "name": "Test Weapon",
                     "asset_type": "module",
-                    "schema_version": 1,
+                    "schema_version": 2,
                     "model": "content/models/test.obj",
                     "textures": {"diffuse": "content/textures/test.png"},
                     "materials": {"mtl": "content/materials/test.mtl"},
@@ -87,6 +88,144 @@ class AssetLoaderTests(unittest.TestCase):
             map_definition.skybox_path,
             project_root / "content/textures/skyboxes/purple-glow.png",
         )
+
+    def test_asteroid_asset_and_map_instances_load_with_real_resources(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+
+        asteroid = load_asteroid_definition(project_root, "asteroid_mk1")
+        map_definition = load_map_definition(project_root, "sol")
+
+        self.assertEqual(asteroid.model_path.name, "Asteroid-Mk1.obj")
+        self.assertEqual(asteroid.textures["diffuse"].name, "Asteroid-Mk1.png")
+        self.assertEqual(asteroid.materials["mtl"].name, "Asteroid-Mk1.mtl")
+        self.assertEqual(asteroid.configs["damage"]["maximum_shield"], 0.0)
+        self.assertEqual(asteroid.configs["damage"]["maximum_hull"], 100.0)
+        self.assertEqual(asteroid.configs["collision_radius"], 5.0)
+        self.assertEqual(len(map_definition.asteroids), 10)
+        self.assertEqual(len({item.instance_id for item in map_definition.asteroids}), 10)
+        self.assertEqual({item.asset_id for item in map_definition.asteroids}, {"asteroid_mk1"})
+        self.assertEqual(
+            map_definition.asteroids[0].position,
+            (18, 20, 0),
+        )
+
+    def test_map_v1_remains_compatible_and_invalid_asteroid_instances_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            map_path = root / "assets/sols/test_map/map.json"
+            map_path.parent.mkdir(parents=True)
+            definition = {
+                "id": "test_map",
+                "name": "Test Map",
+                "asset_type": "map",
+                "schema_version": 1,
+                "faction_id": None,
+                "visible_by_default": True,
+                "galaxy_position": {"x": 0, "y": 0},
+                "fields": [],
+                "stargates": [],
+                "stations": [],
+                "highways": [],
+            }
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            self.assertEqual(load_map_definition(root, "test_map").asteroids, ())
+
+            definition["schema_version"] = 2
+            definition["asteroids"] = [
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 0, "y": 0, "z": 0}},
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 1, "y": 0, "z": 0}},
+            ]
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "nicht gefunden"):
+                load_map_definition(root, "test_map")
+
+            definition["asteroids"] = [
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 0, "y": 0, "z": 0}},
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 1, "y": 0, "z": 0}},
+            ]
+            asteroid_path = root / "assets/asteroids/missing_asteroid/asteroid.json"
+            asteroid_path.parent.mkdir(parents=True)
+            for resource in (
+                "content/models/test.obj",
+                "content/textures/test.png",
+                "content/materials/test.mtl",
+            ):
+                resource_path = root / resource
+                resource_path.parent.mkdir(parents=True, exist_ok=True)
+                resource_path.write_text("", encoding="utf-8")
+            asteroid_path.write_text(
+                json.dumps(
+                    {
+                        "id": "missing_asteroid",
+                        "name": "Test Asteroid",
+                        "asset_type": "asteroid",
+                        "schema_version": 1,
+                        "model": "content/models/test.obj",
+                        "textures": {"diffuse": "content/textures/test.png"},
+                        "materials": {"mtl": "content/materials/test.mtl"},
+                        "configs": {
+                            "collision_radius": 2.0,
+                            "damage": {"maximum_shield": 0.0, "maximum_hull": 10.0},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(AssetLoadError, "Doppelte Asteroiden-instance_id"):
+                load_map_definition(root, "test_map")
+
+            definition["asteroids"] = [
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": "0", "y": 0, "z": 0}}
+            ]
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "Asteroidenposition"):
+                load_map_definition(root, "test_map")
+
+    def test_asteroid_asset_rejects_invalid_damage_and_missing_resources(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            asset_path = root / "assets/asteroids/test_asteroid/asteroid.json"
+            asset_path.parent.mkdir(parents=True)
+            for resource in (
+                "content/models/test.obj",
+                "content/textures/test.png",
+                "content/materials/test.mtl",
+            ):
+                resource_path = root / resource
+                resource_path.parent.mkdir(parents=True, exist_ok=True)
+                resource_path.write_text("", encoding="utf-8")
+            definition = {
+                "id": "test_asteroid",
+                "name": "Test Asteroid",
+                "asset_type": "asteroid",
+                "schema_version": 1,
+                "model": "content/models/test.obj",
+                "textures": {"diffuse": "content/textures/test.png"},
+                "materials": {"mtl": "content/materials/test.mtl"},
+                "configs": {
+                    "collision_radius": 2.0,
+                    "damage": {"maximum_shield": 0.0, "maximum_hull": 10.0},
+                },
+            }
+            asset_path.write_text(json.dumps(definition), encoding="utf-8")
+            self.assertEqual(load_asteroid_definition(root, "test_asteroid").id, "test_asteroid")
+
+            definition["configs"]["damage"]["maximum_shield"] = 1.0
+            asset_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "maximum_shield"):
+                load_asteroid_definition(root, "test_asteroid")
+
+            definition["configs"]["damage"]["maximum_shield"] = 0.0
+            definition["configs"]["damage"]["maximum_hull"] = 0.0
+            asset_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "maximum_hull"):
+                load_asteroid_definition(root, "test_asteroid")
+
+            definition["configs"]["damage"]["maximum_hull"] = 10.0
+            definition["model"] = "content/models/missing.obj"
+            asset_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "Modell fehlt"):
+                load_asteroid_definition(root, "test_asteroid")
 
     def test_map_rejects_missing_skybox_resource(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -122,6 +261,7 @@ class AssetLoaderTests(unittest.TestCase):
         blaster = load_asset_definition(project_root, "blaster_mk1", "module")
 
         self.assertEqual(ship.name, "Interceptor-Mk1")
+        self.assertEqual(ship.schema_version, 2)
         self.assertEqual(len(ship.modules), 5)
         self.assertEqual(ship.modules[0].module_id, blaster.id)
         self.assertEqual(ship.model_path.name, "Interceptor-Mk1.obj")
@@ -130,8 +270,14 @@ class AssetLoaderTests(unittest.TestCase):
         self.assertEqual(blaster.textures["diffuse"].name, "Blaster-Mk1.png")
         self.assertEqual(blaster.materials["mtl"].name, "Blaster-Mk1.mtl")
         self.assertEqual(blaster.configs["effect_id"], "blaster_pulse")
+        self.assertEqual(blaster.schema_version, 2)
+        self.assertEqual(blaster.configs["level"], 1)
+        self.assertEqual(blaster.configs["shield_damage"], 12.0)
+        self.assertEqual(blaster.configs["hull_damage"], 12.0)
+        self.assertEqual(blaster.configs["energy_per_shot"], 0.0)
         self.assertEqual(blaster.sounds["fire"].name, "laserSmall_000.ogg")
         booster = load_asset_definition(project_root, "booster_mk1", "module")
+        self.assertEqual(booster.schema_version, 1)
         self.assertEqual(booster.sounds["engine_loop"].name, "thrusterFire_000.ogg")
         with self.assertRaises(TypeError):
             ship.configs["flight"] = {}
@@ -154,12 +300,14 @@ class AssetLoaderTests(unittest.TestCase):
         valid_configs = {
             "effect_id": "missing_effect",
             "fire_rate": 3.0,
-            "damage": 12.0,
-            "damage_type": "energy",
+            "level": 1,
+            "shield_damage": 12.0,
+            "hull_damage": 12.0,
             "projectile_speed": 220.0,
             "range": 900.0,
             "projectile_lifetime": 4.5,
             "firing_cone_angle": 30.0,
+            "energy_per_shot": 0.0,
         }
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -172,12 +320,14 @@ class AssetLoaderTests(unittest.TestCase):
         valid_configs = {
             "effect_id": "test_effect",
             "fire_rate": 3.0,
-            "damage": 12.0,
-            "damage_type": "energy",
+            "level": 1,
+            "shield_damage": 12.0,
+            "hull_damage": 12.0,
             "projectile_speed": 220.0,
             "range": 900.0,
             "projectile_lifetime": 4.5,
             "firing_cone_angle": 30.0,
+            "energy_per_shot": 0.0,
         }
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -200,18 +350,54 @@ class AssetLoaderTests(unittest.TestCase):
             self.assertEqual(weapon.configs["firing_cone_angle"], expected_cone)
             self.assertNotEqual(weapon.configs["fire_rate"], weapon.configs["firing_cone_angle"])
 
-    def test_invalid_weapon_values_are_rejected(self) -> None:
+    def test_weapon_schema_rejects_legacy_damage_fields_and_invalid_level(self) -> None:
         valid_configs = {
             "effect_id": "test_effect",
+            "level": 1,
             "fire_rate": 3.0,
-            "damage": 12.0,
-            "damage_type": "energy",
+            "shield_damage": 12.0,
+            "hull_damage": 12.0,
             "projectile_speed": 220.0,
             "range": 900.0,
             "projectile_lifetime": 4.5,
             "firing_cone_angle": 30.0,
+            "energy_per_shot": 0.0,
         }
-        for field, value in (("fire_rate", 0), ("firing_cone_angle", 181), ("damage", 10**500)):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            self._write_weapon_asset(root, valid_configs)
+            definition_path = root / "assets/ships/modules/test_weapon/module.json"
+            definition = json.loads(definition_path.read_text(encoding="utf-8"))
+            definition["schema_version"] = 1
+            definition_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "schema_version 2"):
+                load_asset_definition(root, "test_weapon", "module")
+
+            definition["schema_version"] = 2
+            definition["configs"]["level"] = 1.5
+            definition_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "level"):
+                load_asset_definition(root, "test_weapon", "module")
+
+            definition["configs"]["damage"] = 12.0
+            definition_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "damage"):
+                load_asset_definition(root, "test_weapon", "module")
+
+    def test_invalid_weapon_values_are_rejected(self) -> None:
+        valid_configs = {
+            "effect_id": "test_effect",
+            "fire_rate": 3.0,
+            "level": 1,
+            "shield_damage": 12.0,
+            "hull_damage": 12.0,
+            "projectile_speed": 220.0,
+            "range": 900.0,
+            "projectile_lifetime": 4.5,
+            "firing_cone_angle": 30.0,
+            "energy_per_shot": 0.0,
+        }
+        for field, value in (("fire_rate", 0), ("firing_cone_angle", 181), ("shield_damage", 10**500)):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary_directory:
                 configs = dict(valid_configs)
                 configs[field] = value
@@ -231,7 +417,7 @@ class AssetLoaderTests(unittest.TestCase):
                         "id": "example_ship",
                         "name": "Example Ship",
                         "asset_type": "ship",
-                        "schema_version": 1,
+                        "schema_version": 2,
                         "model": "content/models/example.obj",
                         "anchors": "content/models/example.anchors.json",
                         "modules": [{"anchor_id": "slot_01", "module_id": "example_module"}],
@@ -255,7 +441,7 @@ class AssetLoaderTests(unittest.TestCase):
                         "id": "example_ship",
                         "name": "Example Ship",
                         "asset_type": "ship",
-                        "schema_version": 1,
+                        "schema_version": 2,
                         "model": "content/models/missing.obj",
                         "textures": {"diffuse": "content/textures/missing.png"},
                         "materials": {"mtl": "content/materials/missing.mtl"},
