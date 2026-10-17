@@ -12,7 +12,21 @@
   "fields": [],
   "stargates": [],
   "stations": [],
-  "highways": [],
+  "highways": [
+    {
+      "instance_id": "highway_001",
+      "asset_id": "highway_mk1",
+      "max_speed": 500,
+      "acceleration": 50,
+      "gates":
+      [
+        {"position": {"x": 0, "y": 0, "z": 20}, "rotation": {"x": 0, "y": 0, "z": 0}},
+        {"position": {"x": 100, "y": 100, "z": 0}, "rotation": {"x": 0, "y": 0, "z": 0}},
+        {"position": {"x": 200, "y": 200, "z": 0}, "rotation": {"x": 0, "y": 0, "z": 0}},
+        {"position": {"x": 300, "y": 300, "z": 0}, "rotation": {"x": 0, "y": 0, "z": 0}}
+      ]
+    }
+  ],
   "skybox": "content/textures/skyboxes/purple-glow.png",
   "asteroids": [
     {"instance_id": "asteroid_001", "asset_id": "asteroid_mk1", "position": {"x": 18, "y": 20, "z": 0}},

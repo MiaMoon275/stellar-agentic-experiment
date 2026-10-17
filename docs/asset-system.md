@@ -25,9 +25,12 @@ Player alignment is a separate optional state identifying the faction the player
 ## Maps and star systems
 A map is a scene, usually a star system, and owns static references to its contents. `galaxy_position` is a 2D location in galaxy-map space; it is independent of positions measured in the map's 3D world.
 
-Required map fields are `id`, `asset_type`, `name`, integer `schema_version`, `faction_id`, `visible_by_default`, `galaxy_position`, `fields`, `stargates`, `stations` and `highways`. The four existing content fields are ordered lists of asset IDs. Empty lists are valid. The map's `faction_id` identifies its controlling faction or is `null` when unowned. Optional `skybox` is a project-relative resource path; when present it must resolve to a file and is rendered as an equirectangular environment texture. Map schema v2 may also provide fixed asteroid instances; the runtime loads their models and registers their targets and instance-local damage.
+Required map fields are `id`, `asset_type`, `name`, integer `schema_version`, `faction_id`, `visible_by_default`, `galaxy_position`, `fields`, `stargates`, `stations` and `highways`. In schemas v1 and v2, all four content fields are ordered lists of asset IDs. Schema v3 retains ID lists for `fields`, `stargates` and `stations`, and represents `highways` as ordered map-local instances. Empty lists are valid. The map's `faction_id` identifies its controlling faction or is `null` when unowned. Optional `skybox` is a project-relative resource path; when present it must resolve to a file and is rendered as an equirectangular environment texture. Map schema v2 may also provide fixed asteroid instances; the runtime loads their models and registers their targets and instance-local damage.
 
-The first start map has stable ID `sol` and definition path `assets/sols/sol/map.json`. Map schema v1 remains valid for existing maps with no `asteroids` field. Schema v2 adds a required `asteroids` ordered list of fixed instances; each entry requires a unique map-local `instance_id`, a typed reusable `asset_id`, and finite `{x, y, z}` `position` values in meters. V2 retains `fields`, `stargates`, `stations` and `highways`; their existing representation is unchanged. Asteroid IDs identify runtime instances, while `asset_id` identifies the shared immutable definition. The map has no fields, stargates, stations or highways, is unowned, and is placed at galaxy coordinate `(0, 0)`. It contains ten fixed asteroid instances near the player start. The player starts in this map; its galaxy coordinates are not used as 3D world coordinates. Startup flight has no map boundary or test-world collision constraints.
+The first start map has stable ID `sol` and definition path `assets/sols/sol/map.json`. Map schema v1 remains valid for existing maps with no `asteroids` field. Schema v2 adds a required `asteroids` ordered list of fixed instances; each entry requires a unique map-local `instance_id`, a typed reusable `asset_id`, and finite `{x, y, z}` `position` values in meters. V2 retains the v1 representation of `fields`, `stargates`, `stations` and `highways`. Schema v3 adds highway instances while preserving the preceding schemas. Asteroid IDs identify runtime instances, while `asset_id` identifies the shared immutable definition. The map has no fields, stargates, stations or highways, is unowned, and is placed at galaxy coordinate `(0, 0)`. It contains ten fixed asteroid instances near the player start. The player starts in this map; its galaxy coordinates are not used as 3D world coordinates. Startup flight has no map boundary or test-world collision constraints.
+
+## Damageable asset persistence
+Any damageable asset definition may include the optional top-level boolean `persistent`. If it is missing or `false`, the object is destroyed and removed when current hull reaches zero. If `persistent` is `true`, the object remains present at zero hull and regenerates hull; this setting requires a finite, strictly positive `configs.recovery.hull_regeneration_rate` in hit points per second. Regeneration advances by simulation `dt`, is capped at the asset's maximum hull, and current hull remains per-instance runtime state. This common rule applies to all damageable object types; individual systems may define what a zero-hull persistent object can do while recovering.
 
 Asteroid definitions live at `assets/asteroids/<asset_id>/asteroid.json`, use `asset_type: "asteroid"` and schema version 1, and require the common `id`, `name`, `model`, nonempty `textures`, nonempty `materials` and `configs` fields. All model, texture and material paths are project-relative and must resolve. `configs` requires `collision_radius` (positive meters) and `damage` with exactly `maximum_shield` and `maximum_hull`; asteroid shields must be zero and hull must be positive and finite. Optional `configs.maximum_energy_units` is a finite nonnegative energy maximum. If omitted, the instance has unavailable current and maximum energy (`None`), not a zero reserve. These are immutable asset maxima, not mutable instance state. The runtime creates one `DamageSystem` state per `instance_id` from these maxima and registers an independently selectable `TargetObject` with `id=instance_id`, `asset_id`, asteroid display name, `category="asteroid"`, the map position, configured collision radius and scene node. Destroyed instances are removed from the target registry, damage system and scene.
 
@@ -126,48 +129,18 @@ A station is a spatial object in a map and references the station model or stati
 
 `dockable: true` means the station supports docking in principle; it does not grant access to every ship. At a faction station, the player's reputation must be at least neutral. Additional restrictions belong in configurable docking rules. The reputation scale and neutral threshold must be defined centrally.
 
-## Highways
-A highway is a fixed route whose ordered connectors define its path. Connectors have stable IDs and static 3D positions; the route may vary along X, Y and Z and need not be straight. Generate the traversed path with smooth spline interpolation so transitions do not have abrupt direction changes.
+## Highways and highway gates
+A highway is a one-way, map-local route defined by its ordered physical highway gates. Its route passes through the center of every gate opening. A gate asset supplies the reusable model, a positive `capture_radius` in meters, and its local `forward` axis; the gate's map-instance rotation transforms that axis into the route tangent. The same `capture_radius` governs entry along the entire route for every highway using that gate asset. The project uses Z-up and local `+Y` forward. The model origin must be at the passage center, or the asset must identify that center with a `path_center` anchor. `passing_offsets` are not part of this contract.
 
-Each highway requires an ID, speed, an ordered connector list and permitted ship classes. Only S and M ships may use highways; L ships are not permitted. Specify the speed unit and range in the schema (project world speeds use meters per second).
+Generate an open cubic Hermite spline through the ordered gate centers. Each gate's transformed `forward` axis supplies the tangent direction; derive tangent magnitude deterministically from neighboring gate spacing. The spline must interpolate every gate center. Highways may bend in all three world axes and may contain full loop-shaped sections. Every ship's nose follows the route tangent. Construct the remaining ship orientation with a rotation-minimizing frame (parallel transport) along the curve, avoiding arbitrary roll and flips; apply authored gate roll as a smoothly interpolated twist about the tangent. A reverse-direction lane is a separate highway instance with its own ordered gates and orientations; it may use a different path.
 
-The spline type, endpoint handling, behavior for too few or duplicate connectors, and route sampling/tolerance must be decided and documented before implementation so routes are reproducible.
+In map schema v3, each highway instance requires `instance_id`, `gate_asset_id`, `max_speed` in meters per second, `acceleration` in meters per second squared, and an ordered `gates` list. Each gate requires finite meter-based `position` and a `rotation_degrees` object with `heading`, `pitch` and `roll`. The referenced gate asset requires an ID, name, `asset_type: "highway_gate"`, schema version, positive `capture_radius`, model path and any texture/material references required by the model; it defines the model's local `forward` and passage center. Only S and M ships may use highways; L ships are not permitted.
 
-```json
-{
-  "id": "highway_station_to_gate",
-  "asset_type": "highway",
-  "schema_version": 1,
-  "speed": 250,
-  "allowed_ship_classes": ["S", "M"],
-  "connectors": [
-    {
-      "id": "connector_01",
-      "position": {
-        "x": 0,
-        "y": 0,
-        "z": 0
-      }
-    },
-    {
-      "id": "connector_02",
-      "position": {
-        "x": 400,
-        "y": 120,
-        "z": 250
-      }
-    },
-    {
-      "id": "connector_03",
-      "position": {
-        "x": 850,
-        "y": 0,
-        "z": 500
-      }
-    }
-  ]
-}
-```
+Each route is open, has at least two gates and rejects coincident consecutive gate centers. Route sampling and error tolerance must be deterministic and independent of render frame rate. The highway's configured acceleration brings the ship toward `max_speed` along the route. Gravity and physical g-force simulation are not implied. On entry, project the ship onto the closest route point within `capture_radius` and begin traversal there without teleporting its position. Preserve its velocity component along the route tangent; smoothly remove lateral displacement and velocity while correcting the relative ship-to-route rotation over exactly 3 seconds. After that, the nose follows the tangent and rotation-minimizing frame, with gate roll as the only authored twist. Exit and forced ejection leave the ship moving in a straight line along its current route tangent, linearly reducing its scalar speed over 3 seconds to no more than the ship's active maximum speed. Treatment of entry speed above `max_speed` remains to be specified.
+
+The reusable highway-gate asset authors `configs.damage.maximum_shield` and `configs.damage.maximum_hull`, plus `configs.recovery.shield_regeneration_rate` and `configs.recovery.hull_regeneration_rate`. Maximum hull must be positive; maximum shield and regeneration rates must be finite and nonnegative. A highway-gate asset used for recoverable route infrastructure sets `persistent: true`, which requires a strictly positive hull-regeneration rate. Regeneration rates use hit points per second, advance with simulation `dt`, and cap at the authored maximum. These are asset defaults; current shield and hull are independent runtime state on each placed gate instance, initialized at their maxima. Damage uses the standard shield-at-hit-start rule: while shield is above zero, a hit affects shield only; with shield already at zero, it affects hull.
+
+A gate below maximum hull is unavailable for route traversal. A ship following the route is ejected shortly after the last fully repaired gate before the unavailable gate, as if that preceding gate were the route endpoint; the disabled gate and curve sample remain in route data. Place the ejection point one ship-collision radius beyond that repaired gate along the route, capped at half the distance to the next gate. It may next enter at a downstream gate whose hull is fully restored, or at the repaired gate after its hull is full. Shields do not determine route availability. A persistent gate at zero hull remains in logical state and regenerates but is not rendered; a non-persistent gate follows the general destruction rule at zero hull. Direct weapon hits are the only gate damage source; collisions and environmental damage do not damage gates. Shield regeneration follows the normal damage-recovery rules.
 
 ## Weapon shot effects
 A weapon shot effect is a standalone `weapon_effect` asset stored at `assets/weapon_effects/<effect_id>/effect.json`. Weapon module definitions reference it by stable ID in `configs.effect_id`; they do not embed effect presentation data. Damage, projectile speed, range, lifetime and fire rate remain module gameplay values, separate from the effect's visual description.

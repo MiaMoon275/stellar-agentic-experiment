@@ -37,6 +37,13 @@ On release, movement of at most 4 px selects the object under the release positi
 
 This control preserves Z-up, local `+Y` forward, quaternion rotations, time-based movement, zero-speed behavior and ship-profile propulsion. See [Targeting and Interaction](targeting-and-interaction.md) for weapon lead eligibility and firing responsibilities.
 
+## Highway traversal (planned)
+When the player ship enters a highway's asset-defined `capture_radius` while mouse-look is inactive, it joins the route at that location; entry is not limited to either endpoint. Project it onto the closest route point without teleporting and preserve its velocity component along the route tangent. The highway carries it forward while lateral displacement and velocity are smoothly removed. On entry, capture the relative rotation between ship and route frame, then smoothly remove it over exactly 3 seconds. The nose then follows the route tangent using a rotation-minimizing frame with smoothly interpolated gate roll, including through steep curves and loops. Mouse-look becoming active exits the highway at the current route location; this is a mouse-look state transition, not a click event. The existing activation threshold of movement beyond 4 pixels applies. Switching mouse-look off again while within `capture_radius` immediately re-enters; no leave/re-enter cycle is required. Entry-speed convergence when above highway `max_speed` remains open.
+
+On manual exit or forced ejection, the ship continues in a straight line along the current route tangent. Its speed is linearly reduced over 3 seconds to the ship's active maximum speed if currently faster; no acceleration is added if already at or below that limit.
+
+This highway-mode rule is separate from the ordinary click-versus-drag mapping above, which remains unchanged outside the route corridor. The same route-orientation and exit-speed rules apply to every ship traversing a highway, including NPC ships. Forced ejection occurs one ship-collision radius past the last fully repaired gate, capped at half the distance to the next gate. The entry-speed case above highway `max_speed` remains unresolved.
+
 ## Movement and travel drive
 Compute forward velocity toward the user speed input along local `+Y`. Independently compute RCS velocity from the normalized local `+/-X` and `+/-Z` inputs; combined RCS input never exceeds its ship-configured speed. With neutral WASD, the ship continues toward its selected speed while the input is above 0. Setting the input to 0 does not erase actual velocity: ordinary reductions decelerate according to the ship profile, and C applies the profile's emergency-stop deceleration to current translation. Rotation remains available during braking.
 

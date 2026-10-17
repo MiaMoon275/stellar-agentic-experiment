@@ -1,0 +1,12 @@
+{
+    "id": "default_highway_gate",
+    "name": "Highway Gate",
+    "schema_version": 1,
+    "persistent": true,
+    "model": "content/models/debug/placeholder/placeholder.obj",
+    "textures": {
+        "diffuse": "content/models/placeholder/placeholder.png"
+    },
+    "passing_offsets": {
+    }
+}
