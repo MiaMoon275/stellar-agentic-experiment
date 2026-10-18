@@ -43,7 +43,7 @@ class TargetManager:
         self._objects: dict[str, TargetObject] = {}
         self.selected_id: str | None = None
 
-    def register(self, target: TargetObject) -> None:
+    def register(self, target: TargetObject, before_id: str | None = None) -> None:
         if target.id in self._objects:
             raise ValueError(f"Doppelte Weltobjekt-ID: {target.id}")
         try:
@@ -60,7 +60,15 @@ class TargetManager:
             or target.collision_radius <= 0.0
         ):
             raise ValueError("Weltobjekt benötigt eine Instanz-ID und einen positiven Kollisionsradius")
-        self._objects[target.id] = target
+        if before_id is None or before_id not in self._objects:
+            self._objects[target.id] = target
+            return
+        ordered_objects: dict[str, TargetObject] = {}
+        for object_id, existing in self._objects.items():
+            if object_id == before_id:
+                ordered_objects[target.id] = target
+            ordered_objects[object_id] = existing
+        self._objects = ordered_objects
 
     def unregister(self, target_id: str) -> TargetObject | None:
         target = self._objects.pop(target_id, None)

@@ -164,6 +164,7 @@ class GameRuntime(ShowBase):
         self.module_nodes: dict[str, NodePath] = {}
         self.asteroid_nodes: dict[str, NodePath] = {}
         self.highway_gate_nodes: dict[str, NodePath] = {}
+        self._highway_gate_definitions: dict[str, Any] = {}
         self.highway_route_nodes: dict[str, NodePath] = {}
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
@@ -286,6 +287,7 @@ class GameRuntime(ShowBase):
         self.module_nodes.clear()
         self.asteroid_nodes.clear()
         self.highway_gate_nodes.clear()
+        self._highway_gate_definitions.clear()
         self.highway_route_nodes.clear()
         self.model_texture_paths.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
@@ -417,34 +419,9 @@ class GameRuntime(ShowBase):
             if definition is None:
                 definition = load_highway_gate_definition(self.project_root, highway.gate_asset_id)
                 definitions[highway.gate_asset_id] = definition
-            diffuse_texture = definition.textures.get("diffuse")
             for gate in highway.gates:
-                passage_center = transform_local_point(
-                    definition.passage_center, gate.position, gate.rotation_degrees
-                )
-                gate_node = self.scene_root.attachNewNode(f"highway-gate-{gate.instance_id}")
-                gate_node.setPos(*gate.position)
-                gate_node.setHpr(*gate.rotation_degrees)
-                model, center, texture_path = load_obj_model(
-                    self.loader, gate_node, definition.model_path,
-                    f"{definition.name}-model", diffuse_texture_path=diffuse_texture,
-                )
-                self.highway_gate_nodes[gate.instance_id] = gate_node
-                target = TargetObject(
-                    id=gate.instance_id, name=definition.name, category="highway_gate",
-                    position=passage_center, collision_radius=definition.passage_radius,
-                    asset_id=definition.id, scene_node=gate_node,
-                )
-                self.target_manager.register(target)
-                damage = definition.configs["damage"]
-                recovery = definition.configs["recovery"]
-                self.damage_system.register(
-                    gate.instance_id, damage["maximum_shield"], damage["maximum_hull"],
-                    shield_regeneration_rate=recovery["shield_regeneration_rate"],
-                    hull_regeneration_rate=recovery["hull_regeneration_rate"],
-                    persistent=definition.persistent,
-                )
-                target.damage_state = self.damage_system.get(gate.instance_id)
+                self._highway_gate_definitions[gate.instance_id] = definition
+                self._register_highway_gate(gate, definition)
             route_gates = tuple(
                 RouteGate(
                     transform_local_point(definition.passage_center, gate.position, gate.rotation_degrees),
@@ -459,6 +436,88 @@ class GameRuntime(ShowBase):
                 additional_arcs=highway.additional_arcs,
             )
             self.highway_route_nodes[highway.instance_id] = build_highway_route_debug(self.scene_root, samples)
+
+    def activate_highway_gate(self, gate_instance_id: str) -> bool:
+        """Explicitly recreate a destroyed, non-persistent map gate at full health."""
+        if (
+            not isinstance(gate_instance_id, str)
+            or self.scene_root is None
+            or self.scene_root.isEmpty()
+            or self.target_manager.get(gate_instance_id) is not None
+        ):
+            return False
+        definition = self._highway_gate_definitions.get(gate_instance_id)
+        if definition is None or definition.persistent:
+            return False
+        gate_instance = next(
+            (
+                gate
+                for highway in self.map_definition.highway_instances
+                for gate in highway.gates
+                if gate.instance_id == gate_instance_id
+            ),
+            None,
+        )
+        if gate_instance is None:
+            return False
+        ordered_gate_ids = tuple(
+            gate.instance_id
+            for highway in self.map_definition.highway_instances
+            for gate in highway.gates
+        )
+        gate_index = ordered_gate_ids.index(gate_instance_id)
+        before_id = next(
+            (
+                candidate_id
+                for candidate_id in ordered_gate_ids[gate_index + 1:]
+                if self.target_manager.get(candidate_id) is not None
+            ),
+            None,
+        )
+        self._register_highway_gate(gate_instance, definition, before_id=before_id)
+        return True
+
+    def _register_highway_gate(
+        self, gate: Any, definition: Any, before_id: str | None = None
+    ) -> None:
+        if self.scene_root is None:
+            raise RuntimeError("Szenenwurzel fehlt für Highway-Gates")
+        passage_center = transform_local_point(
+            definition.passage_center, gate.position, gate.rotation_degrees
+        )
+        gate_node = self.scene_root.attachNewNode(f"highway-gate-{gate.instance_id}")
+        gate_node.setPos(*gate.position)
+        gate_node.setHpr(*gate.rotation_degrees)
+        load_obj_model(
+            self.loader, gate_node, definition.model_path,
+            f"{definition.name}-model",
+            diffuse_texture_path=definition.textures.get("diffuse"),
+        )
+        if before_id is None or before_id not in self.highway_gate_nodes:
+            self.highway_gate_nodes[gate.instance_id] = gate_node
+        else:
+            ordered_nodes: dict[str, NodePath] = {}
+            for instance_id, existing_node in self.highway_gate_nodes.items():
+                if instance_id == before_id:
+                    ordered_nodes[gate.instance_id] = gate_node
+                ordered_nodes[instance_id] = existing_node
+            self.highway_gate_nodes.clear()
+            self.highway_gate_nodes.update(ordered_nodes)
+        target = TargetObject(
+            id=gate.instance_id, name=definition.name, category="highway_gate",
+            position=passage_center, collision_radius=definition.passage_radius,
+            asset_id=definition.id, scene_node=gate_node,
+        )
+        self.target_manager.register(target, before_id=before_id)
+        damage = definition.configs["damage"]
+        recovery = definition.configs["recovery"]
+        self.damage_system.register(
+            gate.instance_id, damage["maximum_shield"], damage["maximum_hull"],
+            shield_regeneration_rate=recovery["shield_regeneration_rate"],
+            hull_regeneration_rate=recovery["hull_regeneration_rate"],
+            persistent=definition.persistent,
+        )
+        target.damage_state = self.damage_system.get(gate.instance_id)
 
     def _create_map_skybox(self, parent: NodePath) -> NodePath | None:
         texture_path = self.map_definition.skybox_path
@@ -1012,10 +1071,7 @@ class GameRuntime(ShowBase):
             state = self.damage_system.get(current_id)
             if node is None or state is None or node.isEmpty():
                 continue
-            if state.persistent and state.hull <= 0.0:
-                node.hide()
-            else:
-                node.show()
+            node.show()
 
     def _create_projectile_visual(
         self,
