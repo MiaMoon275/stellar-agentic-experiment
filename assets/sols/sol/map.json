@@ -16,8 +16,8 @@
     {
       "instance_id": "highway_test_loop",
       "gate_asset_id": "gate_placeholder",
-      "max_speed": 300.0,
-      "acceleration": 20.0,
+      "max_speed": 9000.0,
+      "acceleration": 200.0,
       "gates": [
         {
           "position": {"x": 0.0, "y": 120.0, "z": 8.0},

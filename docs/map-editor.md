@@ -12,7 +12,9 @@ At the end of an implementation package, update the editor only when that packag
 
 - Launch the editor from the repository root using the separate `editor.py` entry point. It must not require the player simulation, NPC runtime, combat loop or flight controls to run.
 - Reuse the game's Panda3D `ShowBase`, asset loading, model pipeline, lighting, skybox and relevant scene presentation. Keep authoritative map data separate from `NodePath` presentation and UI state.
-- Use Panda3D DirectGUI for editor UI. Tkinter remains limited to the standalone model viewer.
+- Build editor panels, menus, lists, dialogs and property controls with Tkinter. Panda3D owns only the 3D rendering viewport; do not use DirectGUI for editor controls.
+- Follow the integration pattern in `model-viewer.py`: create a Tk root and viewport frame, create the Panda3D window as an undecorated child of that frame, resize it with the frame, and advance Panda tasks from the Tk event loop. Keep the Tk main loop authoritative for editor UI and close both toolkits cleanly.
+- This is a tooling-specific exception. The game HUD and in-game windows continue to use Panda3D DirectGUI; Tkinter must not become a game runtime UI dependency.
 - Reuse the existing validated asset definitions and map rendering wherever they cover the supported editor content. Do not create a second object or navigation rules implementation.
 - The editor may preview current map presentation without instantiating unrelated gameplay systems. Preview-only gizmos, grids and route lines must remain editor presentation and must not be saved as game objects.
 

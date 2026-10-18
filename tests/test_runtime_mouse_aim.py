@@ -259,6 +259,37 @@ class RuntimeMouseAimTests(unittest.TestCase):
         self.assertFalse(self.runtime._fire_held)
         self.assertEqual(selected_points, [])
 
+    def test_highway_mouse_look_toggles_immediately_but_clicks_do_not_exit(self) -> None:
+        route = self.runtime.highway_routes[0]
+        self.runtime.flight_state.position = Vec3(0, 140, 8)
+        self.runtime.flight_state.velocity = Vec3(0, 0, 0)
+        self.runtime.flight_state.forward_speed = 0.0
+        selected_points = []
+        self.runtime._select_target_at = selected_points.append
+
+        self.runtime._set_left_mouse(True)
+        self.runtime._set_left_mouse(False)
+        self.assertFalse(self.runtime.highway_traversal.traversing)
+        self.update_flight()
+        self.assertTrue(self.runtime.highway_traversal.traversing)
+        self.assertEqual(len(selected_points), 1)
+
+        self.runtime._set_left_mouse(True)
+        self.runtime._set_left_mouse(False)
+        self.update_flight()
+        self.assertTrue(self.runtime.highway_traversal.traversing)
+
+        for _ in range(3):
+            self.runtime._set_left_mouse(True)
+            self.pointer.x += 10
+            self.update_flight()
+            self.assertFalse(self.runtime.highway_traversal.traversing)
+            self.runtime._set_left_mouse(False)
+            self.update_flight()
+            self.assertTrue(self.runtime.highway_traversal.traversing)
+        self.assertEqual(len(selected_points), 2)
+        self.assertEqual(route.instance_id, self.runtime.highway_traversal.state.route_id)
+
 
 if __name__ == "__main__":
     unittest.main()

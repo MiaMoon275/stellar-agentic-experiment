@@ -20,9 +20,9 @@
   ],
   "configs": {
     "flight": {
-      "maximum_normal_speed_mps": 800.0,
-      "maximum_travel_speed_mps": 3200.0,
-      "normal_acceleration_mps2": 400.0,
+      "maximum_normal_speed_mps": 80.0,
+      "maximum_travel_speed_mps": 320.0,
+      "normal_acceleration_mps2": 40.0,
       "travel_acceleration_mps2": 80.0,
       "normal_deceleration_mps2": 80.0,
       "travel_deceleration_mps2": 320.0,

@@ -56,11 +56,18 @@ from game.damage import DamageResult, DamageSystem
 from game.engine_effects import engine_effect_output, engine_plume_mesh
 from game.asset_loader import (
     MapDefinition,
+    highway_ship_access_allowed,
     load_asteroid_definition,
     load_highway_gate_definition,
     load_map_definition,
 )
 from game.highway_geometry import RouteGate, build_route, transform_local_point
+from game.highway_traversal import (
+    HighwayGate,
+    HighwayRoute,
+    HighwayTraversalController,
+    project_route,
+)
 from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
 from game.interaction import (
     camera_world_ray,
@@ -166,6 +173,8 @@ class GameRuntime(ShowBase):
         self.highway_gate_nodes: dict[str, NodePath] = {}
         self._highway_gate_definitions: dict[str, Any] = {}
         self.highway_route_nodes: dict[str, NodePath] = {}
+        self.highway_routes: tuple[HighwayRoute, ...] = ()
+        self.highway_traversal = HighwayTraversalController()
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
         self.test_world_root: NodePath | None = None
@@ -289,6 +298,8 @@ class GameRuntime(ShowBase):
         self.highway_gate_nodes.clear()
         self._highway_gate_definitions.clear()
         self.highway_route_nodes.clear()
+        self.highway_routes = ()
+        self.highway_traversal = HighwayTraversalController()
         self.model_texture_paths.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
         self.vfx = VisualEffectManager(self.scene_root)
@@ -414,6 +425,7 @@ class GameRuntime(ShowBase):
         if self.scene_root is None:
             raise RuntimeError("Szenenwurzel fehlt für Highways")
         definitions = {}
+        routes = []
         for highway in self.map_definition.highway_instances:
             definition = definitions.get(highway.gate_asset_id)
             if definition is None:
@@ -435,7 +447,29 @@ class GameRuntime(ShowBase):
                 curve_strength=highway.curve_strength,
                 additional_arcs=highway.additional_arcs,
             )
+            route_gate_states = tuple(
+                HighwayGate(
+                    gate.instance_id,
+                    project_route(samples, Vec3(*transform_local_point(
+                        definition.passage_center, gate.position, gate.rotation_degrees
+                    ))).distance,
+                    definition.configs["damage"]["maximum_hull"],
+                )
+                for gate in highway.gates
+            )
+            routes.append(HighwayRoute(
+                highway.instance_id,
+                samples,
+                route_gate_states,
+                definition.capture_radius,
+                highway.max_speed,
+                highway.acceleration,
+                highway_ship_access_allowed(
+                    self.project_root, definition.access, self.ship_assembly.ship_id
+                ),
+            ))
             self.highway_route_nodes[highway.instance_id] = build_highway_route_debug(self.scene_root, samples)
+        self.highway_routes = tuple(routes)
 
     def activate_highway_gate(self, gate_instance_id: str) -> bool:
         """Explicitly recreate a destroyed, non-persistent map gate at full health."""
@@ -739,7 +773,25 @@ class GameRuntime(ShowBase):
             mouse_aim_y=mouse_aim_y,
         )
         previous_velocity = Vec3(self.flight_state.velocity)
-        update_flight(self.flight_state, controls, dt, self.flight_config)
+        if (
+            not self.highway_traversal.traversing
+            and self.highway_traversal.state.exit_tangent is None
+        ):
+            update_flight(self.flight_state, controls, dt, self.flight_config)
+        gate_hulls = {
+            gate_id: (state.hull, state.maximum_hull)
+            for gate_id in self.highway_gate_nodes
+            if (state := self.damage_system.get(gate_id)) is not None
+        }
+        self.highway_traversal.update(
+            self.flight_state,
+            self.highway_routes,
+            dt,
+            mouse_look_active=self._left_mouse_dragged,
+            active_speed_limit=self.flight_state.speed_limit,
+            ship_collision_radius=self.ship_collision_radius,
+            gate_hulls=gate_hulls,
+        )
         if dt > 0.0:
             self._actual_acceleration = (self.flight_state.velocity - previous_velocity) / dt
         else:
