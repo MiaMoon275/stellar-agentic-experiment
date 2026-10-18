@@ -395,6 +395,32 @@ class WeaponSystemTests(unittest.TestCase):
         self.assertTrue(state.destroyed)
         self.assertEqual((state.energy, state.shield, state.hull), (0.0, 0.0, 0.0))
 
+    def test_persistent_instance_regenerates_hull_from_zero_without_destruction(self) -> None:
+        damage = DamageSystem()
+        damage.register(
+            "persistent_gate", 5.0, 2.0,
+            shield_regeneration_rate=1.0,
+            hull_regeneration_rate=0.5,
+            persistent=True,
+        )
+
+        damage.apply("persistent_gate", 5.0, 1.0)
+        destruction_hit = damage.apply("persistent_gate", 1.0, 10.0)
+
+        state = damage.get("persistent_gate")
+        self.assertFalse(destruction_hit.destroyed)
+        self.assertFalse(state.destroyed)
+        self.assertEqual(state.hull, 0.0)
+        damage.advance(2.0)
+        self.assertEqual(state.hull, 1.0)
+        self.assertEqual(state.shield, 0.0)
+        damage.advance(1.0)
+        self.assertEqual(state.shield, 0.0)
+        damage.advance(0.5)
+        self.assertEqual((state.hull, state.shield), (1.75, 0.5))
+        damage.advance(10.0)
+        self.assertEqual((state.hull, state.shield), (2.0, 5.0))
+
     def test_actual_triangles_block_rays_through_own_ship_geometry(self) -> None:
         triangles = (
             (Vec3(-1, 5, -1), Vec3(1, 5, -1), Vec3(0, 5, 1)),

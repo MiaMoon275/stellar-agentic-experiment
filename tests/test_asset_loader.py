@@ -136,6 +136,11 @@ class AssetLoaderTests(unittest.TestCase):
         gate = load_highway_gate_definition(root, "gate_placeholder")
         self.assertEqual(gate.metadata_passage_radius, 24.0)
         self.assertEqual((gate.capture_radius, gate.passage_radius), (25.0, 24.0))
+        self.assertTrue(gate.persistent)
+        self.assertEqual(
+            gate.configs["recovery"],
+            {"shield_regeneration_rate": 2.0, "hull_regeneration_rate": 1.0},
+        )
         self.assertTrue(highway_access_allowed(gate.access, "ship", "S"))
         self.assertFalse(highway_access_allowed(gate.access, "ship", "L"))
         self.assertFalse(highway_access_allowed(gate.access, "ship"))

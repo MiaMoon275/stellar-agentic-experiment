@@ -3,7 +3,7 @@
     "schema_version": 3,
     "name": "Highway Gate",
     "asset_type": "highway_gate",
-    "persistent": true,
+    "persistent": false,
     "model": "content/models/infrastructure/highway_gates/HighwayGate-Mk2/HighwayGate-Mk2.obj",
     "anchors": "content/models/infrastructure/highway_gates/HighwayGate-Mk2/HighwayGate-Mk2.anchors.json",
     "textures": {

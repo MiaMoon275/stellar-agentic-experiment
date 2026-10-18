@@ -1,11 +1,12 @@
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from panda3d.core import ClockObject, Point2, Vec3
 
-from game.asset_loader import load_asteroid_definition
+from game.asset_loader import load_asteroid_definition, load_highway_gate_definition
 from game.runtime import GameRuntime
 from game.weapons import ProjectileHit, ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
@@ -14,21 +15,133 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
     def test_highway_instances_register_independent_selectable_gates_and_route_line(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
+            runtime.vfx = None
             first = runtime.target_manager.get("highway_test_loop_gate_001")
             second = runtime.target_manager.get("highway_test_loop_gate_002")
             self.assertEqual(first.category, "highway_gate")
             self.assertEqual(first.asset_id, second.asset_id)
             self.assertIsNot(first.damage_state, second.damage_state)
+            self.assertEqual((first.damage_state.shield, first.damage_state.hull), (50.0, 100.0))
+            self.assertEqual((second.damage_state.shield, second.damage_state.hull), (50.0, 100.0))
+            self.assertEqual(first.damage_state.shield_regeneration_rate, 2.0)
+            self.assertEqual(first.damage_state.hull_regeneration_rate, 1.0)
+            self.assertTrue(first.damage_state.persistent)
             self.assertTrue(runtime.target_manager.select_target(first.id))
             self.assertEqual(runtime.target_manager.selected_id, first.id)
             hit = ProjectileHit(1, first.id, Vec3(*first.position), 10.0, 10.0, "effect", "energy", None)
-            self.assertIsNone(runtime._apply_projectile_hit(hit))
-            self.assertEqual(first.damage_state.hull, first.damage_state.maximum_hull)
+            result = runtime._apply_projectile_hit(hit)
+            self.assertEqual(result.component, "shield")
+            self.assertEqual((first.damage_state.shield, first.damage_state.hull), (40.0, 100.0))
+            self.assertEqual((second.damage_state.shield, second.damage_state.hull), (50.0, 100.0))
             self.assertFalse(runtime.highway_route_nodes["highway_test_loop"].isEmpty())
             self.assertEqual(
                 runtime.highway_route_nodes["highway_test_loop"].getName(),
                 "highway-route-sampled-centerline",
             )
+            runtime._assert_scene()
+        finally:
+            runtime.close_runtime()
+
+    def test_persistent_gate_damage_delay_recovery_visibility_and_route_retention(self) -> None:
+        runtime = GameRuntime(headless=True)
+        try:
+            runtime.vfx = None
+            first_id = "highway_test_loop_gate_001"
+            second_id = "highway_test_loop_gate_002"
+            target = runtime.target_manager.get(first_id)
+            other = runtime.target_manager.get(second_id)
+            state = runtime.damage_system.get(first_id)
+            other_state = runtime.damage_system.get(second_id)
+            gate_node = runtime.highway_gate_nodes[first_id]
+            route_node = runtime.highway_route_nodes["highway_test_loop"]
+            self.assertTrue(runtime.target_manager.select_target(first_id))
+
+            def apply_hit(shield_damage: float, hull_damage: float):
+                return runtime._apply_projectile_hit(
+                    ProjectileHit(
+                        1, first_id, Vec3(*target.position), shield_damage,
+                        hull_damage, "effect", "energy", None,
+                    )
+                )
+
+            self.assertEqual(apply_hit(12.0, 12.0).component, "shield")
+            self.assertEqual((state.shield, state.hull), (38.0, 100.0))
+            self.assertEqual(apply_hit(100.0, 100.0).component, "shield")
+            self.assertEqual((state.shield, state.hull), (0.0, 100.0))
+            self.assertEqual(apply_hit(100.0, 20.0).component, "hull")
+            self.assertEqual(state.hull, 80.0)
+            runtime._advance_damage(2.9)
+            self.assertAlmostEqual(state.shield, 0.0)
+            self.assertAlmostEqual(state.hull, 82.9)
+            self.assertAlmostEqual(state.shield_recovery_delay_remaining, 0.1)
+            runtime._advance_damage(0.1)
+            self.assertAlmostEqual(state.shield, 0.0)
+            self.assertAlmostEqual(state.hull, 83.0)
+            runtime._advance_damage(0.5)
+            self.assertAlmostEqual(state.shield, 1.0)
+            self.assertAlmostEqual(state.hull, 83.5)
+
+            apply_hit(100.0, 100.0)
+            destruction = apply_hit(100.0, 100.0)
+            self.assertFalse(destruction.destroyed)
+            self.assertEqual(state.hull, 0.0)
+            self.assertFalse(state.destroyed)
+            self.assertTrue(gate_node.isHidden())
+            self.assertIs(runtime.target_manager.get(first_id), target)
+            self.assertIs(runtime.damage_system.get(first_id), state)
+            self.assertEqual(runtime.target_manager.selected_id, first_id)
+            self.assertEqual(other_state.hull, other_state.maximum_hull)
+            self.assertTrue(runtime.target_manager.select_target(second_id))
+            self.assertTrue(runtime.target_manager.select_target(first_id))
+            self.assertFalse(route_node.isEmpty())
+
+            runtime._advance_damage(10.0)
+            self.assertEqual(state.hull, 10.0)
+            self.assertFalse(gate_node.isHidden())
+            runtime._advance_damage(1000.0)
+            self.assertEqual((state.shield, state.hull), (50.0, 100.0))
+            self.assertEqual((other_state.shield, other_state.hull), (50.0, 100.0))
+            self.assertFalse(route_node.isEmpty())
+        finally:
+            runtime.close_runtime()
+
+    def test_nonpersistent_gate_is_removed_without_changing_route_or_other_gates(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+        definition = load_highway_gate_definition(project_root, "gate_placeholder")
+        with patch(
+            "game.runtime.load_highway_gate_definition",
+            return_value=replace(definition, persistent=False),
+        ):
+            runtime = GameRuntime(headless=True)
+        try:
+            runtime.vfx = None
+            first_id = "highway_test_loop_gate_001"
+            second_id = "highway_test_loop_gate_002"
+            gate_node = runtime.highway_gate_nodes[first_id]
+            route_node = runtime.highway_route_nodes["highway_test_loop"]
+            target = runtime.target_manager.get(first_id)
+            self.assertFalse(target.damage_state.persistent)
+            self.assertTrue(runtime.target_manager.select_target(first_id))
+
+            def apply_hit(shield_damage: float, hull_damage: float):
+                return runtime._apply_projectile_hit(
+                    ProjectileHit(
+                        1, first_id, Vec3(*target.position), shield_damage,
+                        hull_damage, "effect", "energy", None,
+                    )
+                )
+
+            apply_hit(100.0, 100.0)
+            destruction = apply_hit(100.0, 100.0)
+
+            self.assertTrue(destruction.destroyed)
+            self.assertIsNone(runtime.target_manager.get(first_id))
+            self.assertIsNone(runtime.damage_system.get(first_id))
+            self.assertIsNone(runtime.target_manager.selected_id)
+            self.assertTrue(gate_node.isEmpty())
+            self.assertNotIn(first_id, runtime.highway_gate_nodes)
+            self.assertIsNotNone(runtime.target_manager.get(second_id))
+            self.assertFalse(route_node.isEmpty())
             runtime._assert_scene()
         finally:
             runtime.close_runtime()

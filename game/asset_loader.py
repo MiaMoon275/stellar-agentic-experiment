@@ -92,6 +92,7 @@ class HighwayGateDefinition:
     passage_center: tuple[float, float, float]
     capture_radius: float
     passage_radius: float
+    persistent: bool
 
 
 @dataclass(frozen=True)
@@ -527,7 +528,8 @@ def load_highway_gate_definition(
         gate_id, data["name"], definition_path, model_path, anchors_path,
         MappingProxyType(textures),
         MappingProxyType(materials),
-        _freeze(configs), _freeze(access), model_radius, passage_center, capture_radius, passage_radius,
+        _freeze(configs), _freeze(access), model_radius, passage_center, capture_radius,
+        passage_radius, persistent,
     )
 
 

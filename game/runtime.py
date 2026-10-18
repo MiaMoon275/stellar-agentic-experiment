@@ -437,8 +437,12 @@ class GameRuntime(ShowBase):
                 )
                 self.target_manager.register(target)
                 damage = definition.configs["damage"]
+                recovery = definition.configs["recovery"]
                 self.damage_system.register(
                     gate.instance_id, damage["maximum_shield"], damage["maximum_hull"],
+                    shield_regeneration_rate=recovery["shield_regeneration_rate"],
+                    hull_regeneration_rate=recovery["hull_regeneration_rate"],
+                    persistent=definition.persistent,
                 )
                 target.damage_state = self.damage_system.get(gate.instance_id)
             route_gates = tuple(
@@ -651,7 +655,7 @@ class GameRuntime(ShowBase):
             return task.cont
         frame_dt = max(ClockObject.getGlobalClock().getDt(), 0.0)
         dt = min(frame_dt, 0.1)
-        self.damage_system.advance(dt)
+        self._advance_damage(dt)
         screen_point = self._current_screen_point()
         pointer_pixels = self._current_pointer_pixels()
         if (
@@ -915,9 +919,6 @@ class GameRuntime(ShowBase):
         self._update_projectile_visuals()
 
     def _apply_projectile_hit(self, hit: ProjectileHit) -> DamageResult | None:
-        target = self.target_manager.get(hit.target_id)
-        if target is not None and target.category == "highway_gate":
-            return None
         result = self.damage_system.apply(
             hit.target_id,
             hit.shield_damage,
@@ -925,6 +926,7 @@ class GameRuntime(ShowBase):
         )
         if result is None:
             return None
+        self._sync_highway_gate_visibility(hit.target_id)
         if self.vfx is not None:
             if result.component == "shield" and result.shield_damage > 0.0:
                 self._spawn_impact_flash(hit.position, hit.visual, hit.visual.shield_impact)
@@ -979,6 +981,9 @@ class GameRuntime(ShowBase):
         )
 
     def _remove_destroyed_target(self, target_id: str) -> None:
+        state = self.damage_system.get(target_id)
+        if state is not None and state.persistent:
+            return
         registered_target = self.target_manager.get(target_id)
         if registered_target is not None:
             registered_target.destroyed = True
@@ -993,7 +998,24 @@ class GameRuntime(ShowBase):
                 target_node.hide()
             else:
                 self.asteroid_nodes.pop(target_id, None)
+                self.highway_gate_nodes.pop(target_id, None)
                 target_node.removeNode()
+
+    def _advance_damage(self, dt: float) -> None:
+        self.damage_system.advance(dt)
+        self._sync_highway_gate_visibility()
+
+    def _sync_highway_gate_visibility(self, gate_id: str | None = None) -> None:
+        gate_ids = (gate_id,) if gate_id is not None else tuple(self.highway_gate_nodes)
+        for current_id in gate_ids:
+            node = self.highway_gate_nodes.get(current_id)
+            state = self.damage_system.get(current_id)
+            if node is None or state is None or node.isEmpty():
+                continue
+            if state.persistent and state.hull <= 0.0:
+                node.hide()
+            else:
+                node.show()
 
     def _create_projectile_visual(
         self,
@@ -1512,12 +1534,16 @@ class GameRuntime(ShowBase):
             for highway in self.map_definition.highway_instances
             for gate in highway.gates
         )
-        expected_target_ids = ("player_ship_01", *asteroid_ids, *gate_ids)
+        active_gate_ids = tuple(
+            gate_id for gate_id in gate_ids
+            if self.target_manager.get(gate_id) is not None
+        )
+        expected_target_ids = ("player_ship_01", *asteroid_ids, *active_gate_ids)
         if tuple(target.id for target in self.target_manager.objects()) != expected_target_ids:
             raise AssertionError("Ziele stimmen nicht mit Spielerschiff und Map-Asteroiden überein")
         if tuple(self.asteroid_nodes) != asteroid_ids:
             raise AssertionError(f"Falsche Asteroiden-Instanzknoten: {tuple(self.asteroid_nodes)}")
-        if tuple(self.highway_gate_nodes) != gate_ids:
+        if tuple(self.highway_gate_nodes) != active_gate_ids:
             raise AssertionError(f"Falsche Highway-Gate-Instanzknoten: {tuple(self.highway_gate_nodes)}")
         if len(self.module_nodes) != 5 or tuple(self.module_nodes) != expected_ids:
             raise AssertionError(f"Falsche Modul-IDs: {tuple(self.module_nodes)}")

@@ -1,7 +1,7 @@
 # Navigation and Autopilot
 
 ## Scope and current status
-This document defines route planning and route execution boundaries. Pathfinding, autopilot and multi-map travel are not implemented. The asset loader supports schema-v3 highway instances; placed gates can be rendered/registered as targets, and a pure deterministic geometry module samples their route with transported frames. The `sol` startup map contains a four-gate test route: an approach gate ahead of the player followed by the three-gate vertical loop. No highway traversal or authorization runtime exists.
+This document defines route planning and route execution boundaries. Pathfinding, autopilot and multi-map travel are not implemented. The asset loader supports schema-v3 highway instances; placed gates are rendered/registered as targets, have instance-local weapon damage and recovery, and a pure deterministic geometry module samples their route with transported frames. The `sol` startup map contains a four-gate test route: an approach gate ahead of the player followed by the three-gate vertical loop. No highway traversal or authorization runtime exists.
 
 Navigation planning is shared by player-facing route requests and NPCs. It is independent of rendering and does not directly steer a ship.
 

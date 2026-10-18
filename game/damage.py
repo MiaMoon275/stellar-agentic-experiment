@@ -17,6 +17,8 @@ class DamageableState:
     maximum_energy: float | None = None
     energy_regeneration_rate: float | None = None
     shield_regeneration_rate: float | None = None
+    hull_regeneration_rate: float | None = None
+    persistent: bool = False
     shield_recovery_delay_remaining: float = 0.0
 
 
@@ -43,6 +45,8 @@ class DamageSystem:
         maximum_energy_units: float | None = None,
         energy_regeneration_rate: float | None = None,
         shield_regeneration_rate: float | None = None,
+        hull_regeneration_rate: float | None = None,
+        persistent: bool = False,
     ) -> None:
         if target_id in self._states:
             raise ValueError(f"Doppelter Schadensstatus: {target_id}")
@@ -69,6 +73,11 @@ class DamageSystem:
         shield_rate = _optional_nonnegative_finite(
             shield_regeneration_rate, "Schildwiederherstellung"
         )
+        hull_rate = _optional_nonnegative_finite(
+            hull_regeneration_rate, "Hüllenwiederherstellung"
+        )
+        if not isinstance(persistent, bool):
+            raise ValueError("persistent muss boolesch sein")
         self._states[target_id] = DamageableState(
             shield=shield_value,
             hull=hull_value,
@@ -78,6 +87,8 @@ class DamageSystem:
             maximum_energy=energy_capacity,
             energy_regeneration_rate=energy_rate,
             shield_regeneration_rate=shield_rate,
+            hull_regeneration_rate=hull_rate,
+            persistent=persistent,
         )
 
     def unregister(self, target_id: str) -> None:
@@ -111,6 +122,11 @@ class DamageSystem:
                 state.shield = min(
                     state.maximum_shield,
                     state.shield + state.shield_regeneration_rate * recovery_elapsed,
+                )
+            if state.hull_regeneration_rate is not None:
+                state.hull = min(
+                    state.maximum_hull,
+                    state.hull + state.hull_regeneration_rate * elapsed,
                 )
 
     def consume_energy(self, target_id: str, amount: float) -> bool:
@@ -146,7 +162,7 @@ class DamageSystem:
             applied_shield_damage = 0.0
             applied_hull_damage = min(state.hull, hull_amount)
             state.hull = max(0.0, state.hull - applied_hull_damage)
-        state.destroyed = state.hull <= 0.0
+        state.destroyed = state.hull <= 0.0 and not state.persistent
         if applied_shield_damage > 0.0 or applied_hull_damage > 0.0:
             state.shield_recovery_delay_remaining = 3.0
         return DamageResult(
