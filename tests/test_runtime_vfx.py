@@ -7,10 +7,32 @@ from panda3d.core import ClockObject, Point2, Vec3
 
 from game.asset_loader import load_asteroid_definition
 from game.runtime import GameRuntime
-from game.weapons import ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
+from game.weapons import ProjectileHit, ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
 
 class RuntimeVfxIntegrationTests(unittest.TestCase):
+    def test_highway_instances_register_independent_selectable_gates_and_route_line(self) -> None:
+        runtime = GameRuntime(headless=True)
+        try:
+            first = runtime.target_manager.get("highway_test_loop_gate_001")
+            second = runtime.target_manager.get("highway_test_loop_gate_002")
+            self.assertEqual(first.category, "highway_gate")
+            self.assertEqual(first.asset_id, second.asset_id)
+            self.assertIsNot(first.damage_state, second.damage_state)
+            self.assertTrue(runtime.target_manager.select_target(first.id))
+            self.assertEqual(runtime.target_manager.selected_id, first.id)
+            hit = ProjectileHit(1, first.id, Vec3(*first.position), 10.0, 10.0, "effect", "energy", None)
+            self.assertIsNone(runtime._apply_projectile_hit(hit))
+            self.assertEqual(first.damage_state.hull, first.damage_state.maximum_hull)
+            self.assertFalse(runtime.highway_route_nodes["highway_test_loop"].isEmpty())
+            self.assertEqual(
+                runtime.highway_route_nodes["highway_test_loop"].getName(),
+                "highway-route-sampled-centerline",
+            )
+            runtime._assert_scene()
+        finally:
+            runtime.close_runtime()
+
     def test_player_energy_spend_and_recovery_use_spawn_results_and_simulation_dt(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
@@ -82,11 +104,22 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
         finally:
             runtime.close_runtime()
 
-    def test_runtime_starts_in_empty_unbounded_map_with_loaded_skybox(self) -> None:
+    def test_runtime_starts_with_map_highway_loop_in_unbounded_sol(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
             self.assertEqual(runtime.map_definition.id, "sol")
             self.assertEqual(runtime.map_definition.galaxy_position, (0, 0))
+            self.assertEqual(runtime.map_definition.highway_instances[0].instance_id, "highway_test_loop")
+            self.assertEqual(
+                tuple(gate.instance_id for gate in runtime.map_definition.highway_instances[0].gates),
+                (
+                    "highway_test_loop_gate_001",
+                    "highway_test_loop_gate_002",
+                    "highway_test_loop_gate_003",
+                    "highway_test_loop_gate_004",
+                ),
+            )
+            self.assertEqual(runtime.map_definition.highway_instances[0].gates[0].position, (0.0, 120.0, 8.0))
             self.assertEqual(runtime.test_world_root, None)
             self.assertEqual(runtime.cube_ids, ())
             self.assertEqual(runtime.collision_obstacles, ())
@@ -94,10 +127,18 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             asteroid_ids = tuple(
                 instance.instance_id for instance in runtime.map_definition.asteroids
             )
+            highway_gate_ids = tuple(runtime.highway_gate_nodes)
             self.assertEqual(
                 tuple(target.id for target in runtime.target_manager.objects()),
-                ("player_ship_01", *asteroid_ids),
+                ("player_ship_01", *asteroid_ids, *highway_gate_ids),
             )
+            self.assertEqual(len(highway_gate_ids), 4)
+            self.assertEqual(tuple(runtime.highway_route_nodes), ("highway_test_loop",))
+            route_node = runtime.highway_route_nodes["highway_test_loop"]
+            self.assertEqual(route_node.getName(), "highway-route-sampled-centerline")
+            for gate_id in highway_gate_ids:
+                gate_node = runtime.highway_gate_nodes[gate_id]
+                self.assertFalse(gate_node.find("**/Highway Gate-model").isEmpty())
             self.assertEqual(len(asteroid_ids), 10)
             self.assertEqual(tuple(runtime.asteroid_nodes), asteroid_ids)
             asteroid_states = []

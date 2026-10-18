@@ -2,7 +2,8 @@ import unittest
 
 from panda3d.core import NodePath, PandaNode, Vec3
 
-from game.test_world import SCALE_CUBES, TEST_OBJECTS, WORLD_BOUNDS, build_test_world
+from game.highway_geometry import RouteGate, build_route
+from game.test_world import SCALE_CUBES, TEST_OBJECTS, WORLD_BOUNDS, build_highway_route_debug, build_test_world
 
 
 class TestWorldTests(unittest.TestCase):
@@ -27,6 +28,19 @@ class TestWorldTests(unittest.TestCase):
             object_node = world_root.find(f"**/placeholder-{item.id}")
             self.assertFalse(object_node.isEmpty(), item.id)
             self.assertEqual(object_node.getPos(world_root), Vec3(*item.position))
+
+    def test_highway_debug_route_draws_the_entire_sampled_curve(self) -> None:
+        parent = NodePath(PandaNode("debug-parent"))
+        samples = build_route((
+            RouteGate((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+            RouteGate((100.0, 0.0, 0.0), (180.0, 0.0, 0.0)),
+        ), samples_per_segment=8)
+        line = build_highway_route_debug(parent, samples)
+        self.assertEqual(line.getName(), "highway-route-sampled-centerline")
+        geom_node = line.node()
+        self.assertEqual(geom_node.getNumGeoms(), 1)
+        geom = geom_node.getGeom(0)
+        self.assertEqual(geom.getVertexData().getNumRows(), len(samples))
 
 
 if __name__ == "__main__":

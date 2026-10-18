@@ -1,7 +1,7 @@
 # Test World and Rendering
 
 ## Purpose
-The test world is a small, reproducible visual scene for isolated checks of asset integration, scale, flight and camera behavior. It is not the startup map; startup loads the empty, unbounded `sol` map. Target selection, weapons and a compact status HUD exist in the runtime; the full object-list/window GUI and the future predictive lead system remain incomplete.
+The test world is a small, reproducible visual scene for isolated checks of asset integration, scale, flight and camera behavior. It is separate from startup; the unbounded `sol` map now includes its own four-gate route (an approach gate followed by a three-gate vertical loop) for route-rendering checks. Target selection, weapons and a compact status HUD exist in the runtime; the full object-list/window GUI and the future predictive lead system remain incomplete.
 
 ## Scene contents
 - A dark, spatially readable space background; use a restrained skybox or equivalent environment.
@@ -12,6 +12,8 @@ The test world is a small, reproducible visual scene for isolated checks of asse
 - Stable IDs, appropriate collision radii and explicit categories for every test object.
 
 `game/test_world.py` builds the background, XY grid, axes, scale cubes and deterministic placeholder station/gate/enemy/neutral objects for explicit test-scene use. Its swept-sphere contacts and fixed 500 m XY / 300 m Z bounds are not applied to the active map runtime, whose flight is unbounded and has no test-world content. Existing flight constraint tests remain available independently.
+
+When a schema-v3 map includes highways, the runtime draws every deterministic route sample as one continuous, high-contrast centerline through the gate centers. Gate models/markers alone do not count as route visualization. The `sol` test loop uses this same route presentation without adding test-world bounds or collision constraints.
 
 ## Scale and space
 Anchor files declare meters, forward `+Y` and use the same coordinates as the ship OBJ. The game uses Z-up. The test scene uses a 500 m square reference grid and fixed scale-object positions. Its test boundary is X/Y `[-250,250] m`, Z `[-100,200] m`; it does not define map bounds. Do not treat the viewer camera zoom as world scale.

@@ -2,7 +2,7 @@
   "id": "sol",
   "name": "Sol",
   "asset_type": "map",
-  "schema_version": 2,
+  "schema_version": 3,
   "faction_id": null,
   "visible_by_default": true,
   "galaxy_position": {
@@ -12,7 +12,32 @@
   "fields": [],
   "stargates": [],
   "stations": [],
-  "highways": [],
+  "highways": [
+    {
+      "instance_id": "highway_test_loop",
+      "gate_asset_id": "gate_placeholder",
+      "max_speed": 300.0,
+      "acceleration": 20.0,
+      "gates": [
+        {
+          "position": {"x": 0.0, "y": 120.0, "z": 8.0},
+          "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0}
+        },
+        {
+          "position": {"x": 0.0, "y": 180.0, "z": 8.0},
+          "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0}
+        },
+        {
+          "position": {"x": 300.0, "y": 180.0, "z": 308.0},
+          "rotation_degrees": {"heading": 180.0, "pitch": 0.0, "roll": 180.0}
+        },
+        {
+          "position": {"x": 600.0, "y": 180.0, "z": 8.0},
+          "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0}
+        }
+      ]
+    }
+  ],
   "skybox": "content/textures/skyboxes/purple-glow.png",
   "asteroids": [
     {"instance_id": "asteroid_001", "asset_id": "asteroid_mk1", "position": {"x": 18, "y": 20, "z": 0}},

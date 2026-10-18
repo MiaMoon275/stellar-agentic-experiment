@@ -11,6 +11,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
 from typing import Any
 
+from game.scales import minimum_highway_passage_radius
+
 
 class AssetLoadError(ValueError):
     """Raised when a game asset definition or one of its resources is invalid."""
@@ -76,6 +78,39 @@ class MapAsteroidInstance:
 
 
 @dataclass(frozen=True)
+class HighwayGateDefinition:
+    id: str
+    name: str
+    definition_path: Path
+    model_path: Path
+    anchors_path: Path
+    textures: Mapping[str, Path]
+    materials: Mapping[str, Path]
+    configs: Mapping[str, Any]
+    access: Mapping[str, Any]
+    metadata_passage_radius: float
+    passage_center: tuple[float, float, float]
+    capture_radius: float
+    passage_radius: float
+
+
+@dataclass(frozen=True)
+class MapHighwayGateInstance:
+    instance_id: str
+    position: tuple[float, float, float]
+    rotation_degrees: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class MapHighwayInstance:
+    instance_id: str
+    gate_asset_id: str
+    max_speed: float
+    acceleration: float
+    gates: tuple[MapHighwayGateInstance, ...]
+
+
+@dataclass(frozen=True)
 class MapDefinition:
     id: str
     name: str
@@ -89,6 +124,7 @@ class MapDefinition:
     definition_path: Path
     skybox_path: Path | None
     asteroids: tuple[MapAsteroidInstance, ...] = ()
+    highway_instances: tuple[MapHighwayInstance, ...] = ()
 
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 _COMMON_FIELDS = {
@@ -284,9 +320,9 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
     if not isinstance(data, dict):
         raise AssetLoadError(f"Ungültige Map-Definition in {definition_path}: JSON-Objekt erwartet")
     schema_version = data.get("schema_version")
-    if type(schema_version) is not int or schema_version not in {1, 2}:
+    if type(schema_version) is not int or schema_version not in {1, 2, 3}:
         raise AssetLoadError(f"Nicht unterstützte schema_version in {definition_path}: {schema_version!r}")
-    required_fields = common_required_fields | ({"asteroids"} if schema_version == 2 else set())
+    required_fields = common_required_fields | ({"asteroids"} if schema_version >= 2 else set())
     allowed_fields = required_fields | {"skybox"}
     if not required_fields <= set(data) or set(data) - allowed_fields:
         raise AssetLoadError(f"Ungültige Map-Definition in {definition_path}: unerwartete oder fehlende Felder")
@@ -313,7 +349,7 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
         raise AssetLoadError(f"Ungültige galaxy_position in {definition_path}: endliche x/y-Werte erwartet")
 
     contents: dict[str, tuple[str, ...]] = {}
-    for content_field in ("fields", "stargates", "stations", "highways"):
+    for content_field in ("fields", "stargates", "stations"):
         values = data[content_field]
         if not isinstance(values, list) or any(
             not isinstance(value, str) or not _ID_PATTERN.fullmatch(value)
@@ -322,11 +358,35 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
             raise AssetLoadError(f"Ungültige {content_field} in {definition_path}: Liste von Asset-IDs erwartet")
         contents[content_field] = tuple(values)
 
+    if schema_version < 3:
+        values = data["highways"]
+        if not isinstance(values, list) or any(
+            not isinstance(value, str) or not _ID_PATTERN.fullmatch(value) for value in values
+        ):
+            raise AssetLoadError(f"Ungültige highways in {definition_path}: Liste von Asset-IDs erwartet")
+        contents["highways"] = tuple(values)
+        highway_instances = ()
+    else:
+        highway_instances = _load_map_highways(root, data["highways"], definition_path)
+        contents["highways"] = ()
+
     asteroids = (
         _load_map_asteroids(root, data["asteroids"], definition_path)
-        if schema_version == 2
+        if schema_version >= 2
         else ()
     )
+    highway_target_ids = [
+        gate.instance_id
+        for highway in highway_instances
+        for gate in highway.gates
+    ]
+    target_ids = (
+        [item.instance_id for item in asteroids]
+        + [highway.instance_id for highway in highway_instances]
+        + highway_target_ids
+    )
+    if len(target_ids) != len(set(target_ids)):
+        raise AssetLoadError(f"Doppelte map-lokale Instanz-ID in {definition_path}")
     skybox_path = (
         _resource_path(root, data["skybox"], "Skybox", definition_path)
         if "skybox" in data
@@ -345,7 +405,218 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
         definition_path=definition_path,
         skybox_path=skybox_path,
         asteroids=asteroids,
+        highway_instances=highway_instances,
     )
+
+
+def load_highway_gate_definition(
+    project_root: str | Path, gate_id: str
+) -> HighwayGateDefinition:
+    root = Path(project_root).expanduser().resolve()
+    if not isinstance(gate_id, str) or not _ID_PATTERN.fullmatch(gate_id):
+        raise AssetLoadError(f"Ungültige Highway-Gate-ID: {gate_id!r}")
+    definition_path = root / "assets" / "infrastructure" / "highway_gates" / gate_id / "highway.json"
+    if not definition_path.is_file():
+        raise AssetLoadError(f"Highway-Gate-Asset '{gate_id}' nicht gefunden: {definition_path}")
+    data = _read_json(definition_path)
+    required = {"id", "name", "asset_type", "schema_version", "model", "anchors", "textures", "materials", "access", "configs"}
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"persistent"}:
+        raise AssetLoadError(f"Ungültige Highway-Gate-Definition in {definition_path}: unerwartete oder fehlende Felder")
+    if (data["id"] != gate_id or data["asset_type"] != "highway_gate"
+            or type(data["schema_version"]) is not int or data["schema_version"] != 3):
+        raise AssetLoadError(f"Ungültige ID, asset_type oder schema_version in {definition_path}")
+    persistent = data.get("persistent", False)
+    if not isinstance(data["name"], str) or not data["name"].strip() or not isinstance(persistent, bool):
+        raise AssetLoadError(f"Ungültiger Name oder persistent-Wert in {definition_path}")
+    model_path = _resource_path(root, data["model"], "Modell", definition_path)
+    if model_path.suffix.lower() != ".obj":
+        raise AssetLoadError(f"Highway-Gate-Modell muss ein OBJ sein in {definition_path}")
+    anchors_path = _resource_path(root, data["anchors"], "Anker-Metadaten", definition_path)
+    metadata = _read_json(anchors_path)
+    if (
+        not isinstance(metadata, dict)
+        or not {"schema", "type", "class", "passage_radius", "units", "forward", "anchors"} <= set(metadata)
+        or metadata.get("schema") != "modelweaver.anchors.v1"
+        or metadata.get("type") != "highway_gate"
+        or not isinstance(metadata.get("class"), str)
+        or metadata.get("units") != "m"
+        or metadata.get("forward") != "+Y"
+        or not _is_finite_number(metadata.get("passage_radius"))
+        or metadata["passage_radius"] <= 0.0
+    ):
+        raise AssetLoadError(f"Ungültige highway_gate Anchor-Metadaten in {anchors_path}")
+    raw_anchors = metadata.get("anchors")
+    if not isinstance(raw_anchors, list):
+        raise AssetLoadError(f"Ungültige highway_gate Anchor-Liste in {anchors_path}")
+    for anchor in raw_anchors:
+        if (
+            not isinstance(anchor, dict)
+            or not {"name", "type", "class", "position", "forward", "up"} <= set(anchor)
+            or not isinstance(anchor["name"], str)
+            or not isinstance(anchor["type"], str)
+            or not isinstance(anchor["class"], str)
+            or any(
+                not isinstance(anchor[field], list)
+                or len(anchor[field]) != 3
+                or any(not _is_finite_number(component) for component in anchor[field])
+                for field in ("position", "forward", "up")
+            )
+        ):
+            raise AssetLoadError(f"Ungültiger Anchor-Eintrag in {anchors_path}")
+    path_centers = [anchor for anchor in raw_anchors if isinstance(anchor, dict) and anchor.get("type") == "path_center"]
+    if len(path_centers) > 1:
+        raise AssetLoadError(f"Mehrere path_center-Anker in {anchors_path}")
+    passage_center = (0.0, 0.0, 0.0)
+    if path_centers:
+        raw_center = path_centers[0].get("position")
+        if (not isinstance(raw_center, list) or len(raw_center) != 3
+                or any(not _is_finite_number(value) for value in raw_center)):
+            raise AssetLoadError(f"Ungültiger path_center-Anker in {anchors_path}")
+        passage_center = tuple(raw_center)
+    configs = data["configs"]
+    config_fields = {"capture_radius", "passage_radius", "damage", "recovery"}
+    if not isinstance(configs, dict) or set(configs) - config_fields or not {"damage", "recovery"} <= set(configs):
+        raise AssetLoadError(f"Ungültige configs in {definition_path}")
+    for field in ("capture_radius", "passage_radius"):
+        if field in configs and (not _is_finite_number(configs[field]) or configs[field] <= 0.0):
+            raise AssetLoadError(f"Ungültiger configs.{field} in {definition_path}: positiver endlicher Wert erwartet")
+    model_radius = metadata["passage_radius"]
+    capture_radius = configs.get("capture_radius", model_radius)
+    passage_radius = configs.get("passage_radius", model_radius)
+    if passage_radius > model_radius:
+        raise AssetLoadError(f"configs.passage_radius überschreitet Metadatenradius in {definition_path}")
+    if passage_radius < minimum_highway_passage_radius():
+        raise AssetLoadError(f"Effektiver passage_radius unterschreitet die Medium-Kollisionshülle in {definition_path}")
+    damage = configs["damage"]
+    if not isinstance(damage, dict) or set(damage) != {"maximum_shield", "maximum_hull"}:
+        raise AssetLoadError(f"Ungültige configs.damage in {definition_path}")
+    if (not _is_finite_number(damage["maximum_shield"]) or damage["maximum_shield"] < 0.0
+            or not _is_finite_number(damage["maximum_hull"]) or damage["maximum_hull"] <= 0.0):
+        raise AssetLoadError(f"Ungültige damage-Maxima in {definition_path}")
+    recovery = configs["recovery"]
+    recovery_fields = {"shield_regeneration_rate", "hull_regeneration_rate"}
+    if not isinstance(recovery, dict) or set(recovery) != recovery_fields or any(
+        not _is_finite_number(recovery[field]) or recovery[field] < 0.0 for field in recovery_fields
+    ):
+        raise AssetLoadError(f"Ungültige configs.recovery in {definition_path}")
+    if persistent and recovery["hull_regeneration_rate"] <= 0.0:
+        raise AssetLoadError(f"persistent Highway-Gates benötigen positive hull_regeneration_rate in {definition_path}")
+    access = data["access"]
+    if (not isinstance(access, dict) or "allowed_types" not in access
+            or not isinstance(access["allowed_types"], list) or not access["allowed_types"]
+            or any(not isinstance(item, str) or not item.strip() for item in access["allowed_types"])
+            or any(item != "ship" for item in access["allowed_types"])):
+        raise AssetLoadError(f"Ungültige access-Regel in {definition_path}")
+    if "ship" in access["allowed_types"] and (
+        not isinstance(access.get("ship_classes"), list) or not access["ship_classes"]
+        or any(not isinstance(item, str) or not item.strip() for item in access["ship_classes"])
+    ):
+        raise AssetLoadError(f"Ship-Zugriff benötigt ship_classes in {definition_path}")
+    if set(access) - {"allowed_types", "ship_classes"}:
+        raise AssetLoadError(f"Unbekannte access-Felder in {definition_path}")
+    textures = _load_resource_map(root, data["textures"], "Textur", definition_path)
+    materials = _load_resource_map(root, data["materials"], "Material", definition_path)
+    if not any(path.suffix.lower() == ".png" for path in textures.values()):
+        raise AssetLoadError(f"Highway-Gates benötigen eine PNG-Texturreferenz in {definition_path}")
+    if not any(path.suffix.lower() == ".mtl" for path in materials.values()):
+        raise AssetLoadError(f"Highway-Gates benötigen eine MTL-Materialreferenz in {definition_path}")
+    return HighwayGateDefinition(
+        gate_id, data["name"], definition_path, model_path, anchors_path,
+        MappingProxyType(textures),
+        MappingProxyType(materials),
+        _freeze(configs), _freeze(access), model_radius, passage_center, capture_radius, passage_radius,
+    )
+
+
+def _load_map_highways(root: Path, values: Any, definition_path: Path) -> tuple[MapHighwayInstance, ...]:
+    if not isinstance(values, list):
+        raise AssetLoadError(f"Ungültige highways in {definition_path}: Instanzliste erwartet")
+    instances = []
+    seen_ids: set[str] = set()
+    loaded_assets: set[str] = set()
+    for highway_index, value in enumerate(values):
+        context = f"{definition_path}: highways[{highway_index}]"
+        required = {"instance_id", "gate_asset_id", "max_speed", "acceleration", "gates"}
+        if not isinstance(value, dict) or set(value) != required:
+            raise AssetLoadError(f"Ungültige Highway-Instanz in {context}")
+        instance_id = value["instance_id"]
+        asset_id = value["gate_asset_id"]
+        if not isinstance(instance_id, str) or not _ID_PATTERN.fullmatch(instance_id) or instance_id in seen_ids:
+            raise AssetLoadError(f"Ungültige oder doppelte Highway-instance_id in {context}")
+        if not isinstance(asset_id, str) or not _ID_PATTERN.fullmatch(asset_id):
+            raise AssetLoadError(f"Ungültige gate_asset_id in {context}")
+        for field in ("max_speed", "acceleration"):
+            if not _is_finite_number(value[field]) or value[field] <= 0.0:
+                raise AssetLoadError(f"Ungültiger positiver Wert {field} in {context}")
+        raw_gates = value["gates"]
+        if not isinstance(raw_gates, list) or len(raw_gates) < 2:
+            raise AssetLoadError(f"Highway benötigt mindestens zwei Gates in {context}")
+        gates = []
+        previous_position = None
+        for gate_index, gate in enumerate(raw_gates):
+            gate_context = f"{context}: gates[{gate_index}]"
+            if not isinstance(gate, dict) or set(gate) != {"position", "rotation_degrees"}:
+                raise AssetLoadError(f"Ungültige Gate-Instanz in {gate_context}")
+            position = gate["position"]
+            rotation = gate["rotation_degrees"]
+            if not isinstance(position, dict) or set(position) != {"x", "y", "z"} or any(
+                not _is_finite_number(position[axis]) for axis in ("x", "y", "z")
+            ):
+                raise AssetLoadError(f"Ungültige Gate-Position in {gate_context}")
+            if not isinstance(rotation, dict) or set(rotation) != {"heading", "pitch", "roll"} or any(
+                not _is_finite_number(rotation[axis]) for axis in ("heading", "pitch", "roll")
+            ):
+                raise AssetLoadError(f"Ungültige Gate-Rotation in {gate_context}")
+            point = (position["x"], position["y"], position["z"])
+            if previous_position is not None and point == previous_position:
+                raise AssetLoadError(f"Aufeinanderfolgende Gate-Zentren müssen verschieden sein in {gate_context}")
+            previous_position = point
+            gates.append(MapHighwayGateInstance(
+                f"{instance_id}_gate_{gate_index + 1:03d}", point,
+                (rotation["heading"], rotation["pitch"], rotation["roll"]),
+            ))
+        if asset_id not in loaded_assets:
+            load_highway_gate_definition(root, asset_id)
+            loaded_assets.add(asset_id)
+        seen_ids.add(instance_id)
+        instances.append(MapHighwayInstance(instance_id, asset_id, value["max_speed"], value["acceleration"], tuple(gates)))
+    return tuple(instances)
+
+
+def highway_access_allowed(access: Mapping[str, Any] | None, object_type: str, object_class: str | None = None) -> bool:
+    """Check authored access without initiating route traversal or selection side effects."""
+    if not isinstance(access, Mapping):
+        return False
+    allowed_types = access.get("allowed_types")
+    if not isinstance(allowed_types, (list, tuple)) or object_type not in allowed_types:
+        return False
+    if object_type == "ship":
+        classes = access.get("ship_classes")
+        return isinstance(classes, (list, tuple)) and object_class is not None and object_class in classes
+    return False
+
+
+def highway_ship_access_allowed(
+    project_root: str | Path,
+    access: Mapping[str, Any] | None,
+    ship_asset_id: str,
+) -> bool:
+    """Evaluate ship access using only its top-level anchor-document class."""
+    if not isinstance(access, Mapping):
+        return False
+    allowed_types = access.get("allowed_types")
+    if not isinstance(allowed_types, (list, tuple)) or "ship" not in allowed_types:
+        return False
+    ship = load_asset_definition(project_root, ship_asset_id, "ship")
+    if ship.anchors_path is None:
+        return False
+    metadata = _read_json(ship.anchors_path)
+    if not isinstance(metadata, dict) or metadata.get("schema") != "modelweaver.anchors.v1":
+        return False
+    ship_class = metadata.get("class")
+    if not isinstance(ship_class, str) or not ship_class:
+        return False
+    return highway_access_allowed(access, "ship", ship_class)
 
 
 def load_asteroid_definition(project_root: str | Path, asteroid_id: str) -> AsteroidDefinition:

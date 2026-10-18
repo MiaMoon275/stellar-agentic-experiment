@@ -19,6 +19,8 @@ from panda3d.core import (
     Vec4,
 )
 
+from game.highway_geometry import RouteSample
+
 
 GRID_SPACING_METERS = 10
 GRID_MAJOR_SPACING_METERS = 50
@@ -90,6 +92,23 @@ def build_test_world(parent: NodePath) -> tuple[NodePath, tuple[str, ...]]:
         placeholder.setName(f"placeholder-{object_spec.id}")
         placeholder.setPos(*object_spec.position)
     return world_root, tuple(spec[0] for spec in SCALE_CUBES)
+
+
+def build_highway_route_debug(parent: NodePath, samples: tuple[RouteSample, ...]) -> NodePath:
+    """Draw every adjacent route sample as one continuous, high-contrast line."""
+    if len(samples) < 2:
+        raise ValueError("A visible highway route requires at least two samples")
+    lines = LineSegs("highway-route-sampled-centerline")
+    lines.setThickness(5.0)
+    lines.setColor(Vec4(1.0, 0.78, 0.12, 1.0))
+    lines.moveTo(*samples[0].position)
+    for sample in samples[1:]:
+        lines.drawTo(*sample.position)
+    route = parent.attachNewNode(lines.create())
+    route.setName("highway-route-sampled-centerline")
+    route.setLightOff(1)
+    route.setDepthWrite(False)
+    return route
 
 
 def _make_gate(parent: NodePath, object_spec: TestWorldObject) -> NodePath:

@@ -1,4 +1,6 @@
 import json
+import shutil
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,12 +9,43 @@ from game.asset_loader import (
     AssetLoadError,
     load_asset_definition,
     load_asteroid_definition,
+    load_highway_gate_definition,
+    highway_access_allowed,
+    highway_ship_access_allowed,
     load_map_definition,
     load_weapon_effect_definition,
 )
 
 
 class AssetLoaderTests(unittest.TestCase):
+    @staticmethod
+    def _copy_gate_fixture(root: Path) -> tuple[Path, Path]:
+        source_root = Path(__file__).resolve().parents[1]
+        source_dir = source_root / "assets/infrastructure/highway_gates/gate_placeholder"
+        asset_dir = root / "assets/infrastructure/highway_gates/gate_placeholder"
+        asset_dir.mkdir(parents=True)
+        shutil.copy2(source_dir / "highway.json", asset_dir / "highway.json")
+        asset = json.loads((asset_dir / "highway.json").read_text(encoding="utf-8"))
+        for resource in (asset["model"], asset["anchors"], *asset["textures"].values(), *asset["materials"].values()):
+            destination = root / resource
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_root / resource, destination)
+        return asset_dir / "highway.json", root / asset["anchors"]
+
+    @staticmethod
+    def _copy_gate_fixture(root: Path) -> tuple[Path, Path]:
+        source_root = Path(__file__).resolve().parents[1]
+        source_dir = source_root / "assets/infrastructure/highway_gates/gate_placeholder"
+        destination_dir = root / "assets/infrastructure/highway_gates/gate_placeholder"
+        destination_dir.mkdir(parents=True)
+        shutil.copy2(source_dir / "highway.json", destination_dir / "highway.json")
+        definition = json.loads((destination_dir / "highway.json").read_text(encoding="utf-8"))
+        for resource in (definition["model"], definition["anchors"], *definition["textures"].values(), *definition["materials"].values()):
+            target = root / resource
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_root / resource, target)
+        return destination_dir / "highway.json", root / definition["anchors"]
+
     @staticmethod
     def _write_weapon_asset(root: Path, configs: dict) -> None:
         definition_path = root / "assets/ships/modules/test_weapon/module.json"
@@ -73,7 +106,7 @@ class AssetLoaderTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_start_map_loads_empty_contents_and_skybox(self) -> None:
+    def test_start_map_loads_schema_v3_test_highway_and_skybox(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
 
         map_definition = load_map_definition(project_root, "sol")
@@ -84,10 +117,146 @@ class AssetLoaderTests(unittest.TestCase):
             (map_definition.fields, map_definition.stargates, map_definition.stations, map_definition.highways),
             ((), (), (), ()),
         )
+        self.assertEqual(len(map_definition.highway_instances), 1)
+        highway = map_definition.highway_instances[0]
+        self.assertEqual(highway.instance_id, "highway_test_loop")
+        self.assertEqual(len(highway.gates), 4)
+        self.assertEqual(highway.gates[0].position, (0.0, 120.0, 8.0))
+        self.assertEqual(highway.gates[1].position, (0.0, 180.0, 8.0))
+        self.assertEqual(highway.gates[2].rotation_degrees, (180.0, 0.0, 180.0))
+        self.assertEqual(highway.gates[3].position, (600.0, 180.0, 8.0))
         self.assertEqual(
             map_definition.skybox_path,
             project_root / "content/textures/skyboxes/purple-glow.png",
         )
+
+    def test_highway_gate_asset_metadata_overrides_and_access(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        gate = load_highway_gate_definition(root, "gate_placeholder")
+        self.assertEqual(gate.metadata_passage_radius, 24.0)
+        self.assertEqual((gate.capture_radius, gate.passage_radius), (25.0, 24.0))
+        self.assertTrue(highway_access_allowed(gate.access, "ship", "S"))
+        self.assertFalse(highway_access_allowed(gate.access, "ship", "L"))
+        self.assertFalse(highway_access_allowed(gate.access, "ship"))
+        self.assertFalse(highway_access_allowed(None, "ship", "S"))
+        project_root = Path(__file__).resolve().parents[1]
+        self.assertTrue(highway_ship_access_allowed(
+            project_root, {"allowed_types": ["ship"], "ship_classes": ["S"]}, "interceptor_mk1"
+        ))
+        self.assertFalse(highway_ship_access_allowed(
+            project_root, {"allowed_types": ["ship"], "ship_classes": ["M"]}, "interceptor_mk1"
+        ))
+
+    def test_gate_loader_checks_references_but_does_not_parse_mesh_geometry(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            asset_path, metadata_path = self._copy_gate_fixture(root)
+            asset = json.loads(asset_path.read_text(encoding="utf-8"))
+            asset["anchors"] = "content/models/missing.anchors.json"
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "Anker-Metadaten fehlt"):
+                load_highway_gate_definition(root, "gate_placeholder")
+            asset["anchors"] = "content/models/infrastructure/highway_gates/HighwayGate-Mk2/HighwayGate-Mk2.anchors.json"
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            metadata_path = root / asset["anchors"]
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            metadata.pop("passage_radius")
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "Anchor-Metadaten"):
+                load_highway_gate_definition(root, "gate_placeholder")
+            metadata["passage_radius"] = 24.0
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            mesh_path = root / asset["model"]
+            mesh_path.write_text("not an OBJ mesh, but the file exists", encoding="utf-8")
+            self.assertEqual(load_highway_gate_definition(root, "gate_placeholder").passage_radius, 24.0)
+
+    def test_gate_radius_fallbacks_are_independent_and_invalid_values_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            asset_path, metadata_path = self._copy_gate_fixture(root)
+            asset = json.loads(asset_path.read_text(encoding="utf-8"))
+            asset["configs"].pop("passage_radius")
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            gate = load_highway_gate_definition(root, "gate_placeholder")
+            self.assertEqual((gate.capture_radius, gate.passage_radius), (25.0, 24.0))
+            asset["configs"].pop("capture_radius")
+            asset["configs"]["passage_radius"] = 24.0
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            gate = load_highway_gate_definition(root, "gate_placeholder")
+            self.assertEqual((gate.capture_radius, gate.passage_radius), (24.0, 24.0))
+            asset["configs"]["capture_radius"] = 26.0
+            asset["configs"]["passage_radius"] = 25.0
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "überschreitet"):
+                load_highway_gate_definition(root, "gate_placeholder")
+            asset["configs"]["capture_radius"] = 0.0
+            asset["configs"]["passage_radius"] = 24.0
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "capture_radius"):
+                load_highway_gate_definition(root, "gate_placeholder")
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            metadata["passage_radius"] = 0.0
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "Anchor-Metadaten"):
+                load_highway_gate_definition(root, "gate_placeholder")
+
+    def test_gate_requires_typed_access_and_persistent_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            asset_path, _ = self._copy_gate_fixture(root)
+            asset = json.loads(asset_path.read_text(encoding="utf-8"))
+            asset["access"] = {"allowed_types": ["ship"]}
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "ship_classes"):
+                load_highway_gate_definition(root, "gate_placeholder")
+            asset["access"] = {"allowed_types": ["station"]}
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "access"):
+                load_highway_gate_definition(root, "gate_placeholder")
+            asset["access"] = {"allowed_types": ["ship"], "ship_classes": ["S", "M"]}
+            asset["configs"]["recovery"]["hull_regeneration_rate"] = 0.0
+            asset_path.write_text(json.dumps(asset), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "hull_regeneration_rate"):
+                load_highway_gate_definition(root, "gate_placeholder")
+
+    def test_map_v3_loads_derived_gate_ids_and_validates_highway_instances(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            map_path = root / "assets/sols/test_map/map.json"
+            map_path.parent.mkdir(parents=True)
+            definition = {
+                "id": "test_map", "name": "Test", "asset_type": "map", "schema_version": 3,
+                "faction_id": None, "visible_by_default": True,
+                "galaxy_position": {"x": 0, "y": 0}, "fields": [], "stargates": [], "stations": [],
+                "asteroids": [], "highways": [{
+                    "instance_id": "highway_alpha", "gate_asset_id": "gate_placeholder",
+                    "max_speed": 300.0, "acceleration": 20.0,
+                    "gates": [
+                        {"position": {"x": 0, "y": 0, "z": 0}, "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0}},
+                        {"position": {"x": 100, "y": 0, "z": 0}, "rotation_degrees": {"heading": 180, "pitch": 0, "roll": 0}},
+                    ],
+                }],
+            }
+            self._copy_gate_fixture(root)
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            loaded = load_map_definition(root, "test_map")
+            self.assertEqual(loaded.highways, ())
+            self.assertEqual(loaded.highway_instances[0].gates[0].instance_id, "highway_alpha_gate_001")
+            self.assertEqual(loaded.highway_instances[0].gates[1].instance_id, "highway_alpha_gate_002")
+            definition["highways"][0]["max_speed"] = 0
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "max_speed"):
+                load_map_definition(root, "test_map")
+            definition["highways"][0]["max_speed"] = 300.0
+            definition["highways"][0]["acceleration"] = None
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "acceleration"):
+                load_map_definition(root, "test_map")
+            definition["highways"][0]["acceleration"] = 20.0
+            definition["highways"][0]["gate_asset_id"] = "missing_gate"
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "nicht gefunden"):
+                load_map_definition(root, "test_map")
 
     def test_asteroid_asset_and_map_instances_load_with_real_resources(self) -> None:
         project_root = Path(__file__).resolve().parents[1]

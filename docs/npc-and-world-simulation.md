@@ -1,7 +1,7 @@
 # NPC and World Simulation
 
 ## Scope and status
-NPCs, a populated multi-system world, NPC persistence and background simulation are planned prototype capabilities. They are not implemented. The repository has placeholder test-world objects, an empty `sol` start map, target registration, player flight/weapons/damage, and static asset conventions; it has no NPC actor model, NPC AI, route simulation, world persistence or event processor.
+NPCs, a populated multi-system world, NPC persistence and background simulation are planned prototype capabilities. They are not implemented. The repository has placeholder test-world objects, a `sol` start map with a three-gate Highway geometry test, target registration, player flight/weapons/damage, and static asset conventions; it has no NPC actor model, NPC AI, highway traversal, world persistence or event processor.
 
 The initial world plan is approximately 10-30 star systems, extensible with further maps. Activity varies by region, including trade centers, borders, mining regions and remote systems. Intended NPC roles include traders, patrols, combatants, miners, stations, convoys, police/military, pirates and rescue/help missions. This is a design target, not a current content count or guaranteed population density.
 

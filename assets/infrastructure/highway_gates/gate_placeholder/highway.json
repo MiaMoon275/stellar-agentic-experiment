@@ -1,5 +1,5 @@
 {
-    "id": "default_highway_gate",
+    "id": "gate_placeholder",
     "schema_version": 3,
     "name": "Highway Gate",
     "asset_type": "highway_gate",

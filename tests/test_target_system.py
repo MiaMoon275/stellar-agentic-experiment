@@ -27,6 +27,22 @@ class TargetManagerTests(unittest.TestCase):
         self.assertTrue(manager.select_target("ship_instance_02"))
         self.assertEqual(manager.current_target().instance_id, "ship_instance_02")
 
+    def test_highway_gate_selection_is_independent_of_access_and_instance_state(self) -> None:
+        from game.asset_loader import highway_access_allowed
+
+        manager = TargetManager()
+        first = TargetObject("highway_a_gate_001", "Gate", "highway_gate", (0, 0, 0), 24, asset_id="gate_asset")
+        second = TargetObject("highway_b_gate_001", "Gate", "highway_gate", (10, 0, 0), 24, asset_id="gate_asset")
+        manager.register(first)
+        manager.register(second)
+        self.assertTrue(manager.select_target(first.id))
+        self.assertFalse(highway_access_allowed({"allowed_types": ["ship"], "ship_classes": ["M"]}, "ship", "S"))
+        self.assertEqual(manager.selected_id, first.id)
+        self.assertTrue(manager.select_target(second.id))
+        first.active = False
+        self.assertTrue(second.active)
+        self.assertEqual(second.position, (10, 0, 0))
+
     def test_noninteractive_inactive_and_removed_objects_cannot_remain_targets(self) -> None:
         manager = TargetManager()
         manager.register(TargetObject("decor", "Decor", "neutral", (0, 1, 0), 1, interactive=False))

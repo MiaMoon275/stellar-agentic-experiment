@@ -57,8 +57,10 @@ from game.engine_effects import engine_effect_output, engine_plume_mesh
 from game.asset_loader import (
     MapDefinition,
     load_asteroid_definition,
+    load_highway_gate_definition,
     load_map_definition,
 )
+from game.highway_geometry import RouteGate, build_route, transform_local_point
 from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
 from game.interaction import (
     camera_world_ray,
@@ -69,6 +71,7 @@ from game.interaction import (
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.target_system import TargetManager, TargetObject
+from game.test_world import build_highway_route_debug
 from game.targeting import (
     MountInterceptInput,
     ShooterLaunchState,
@@ -160,6 +163,8 @@ class GameRuntime(ShowBase):
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
         self.asteroid_nodes: dict[str, NodePath] = {}
+        self.highway_gate_nodes: dict[str, NodePath] = {}
+        self.highway_route_nodes: dict[str, NodePath] = {}
         self.model_texture_paths: dict[str, Path] = {}
         self.cube_ids: tuple[str, ...] = ()
         self.test_world_root: NodePath | None = None
@@ -280,6 +285,8 @@ class GameRuntime(ShowBase):
             self.scene_root.removeNode()
         self.module_nodes.clear()
         self.asteroid_nodes.clear()
+        self.highway_gate_nodes.clear()
+        self.highway_route_nodes.clear()
         self.model_texture_paths.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
         self.vfx = VisualEffectManager(self.scene_root)
@@ -344,6 +351,7 @@ class GameRuntime(ShowBase):
         )
         player_target.damage_state = self.damage_system.get("player_ship_01")
         self._build_map_asteroids()
+        self._build_map_highways()
         if self.follow_camera is not None:
             self.follow_camera.reset(self.flight_state)
         self._sync_skybox_to_camera()
@@ -399,6 +407,49 @@ class GameRuntime(ShowBase):
             )
             self.target_manager.register(target)
             target.damage_state = self.damage_system.get(instance.instance_id)
+
+    def _build_map_highways(self) -> None:
+        if self.scene_root is None:
+            raise RuntimeError("Szenenwurzel fehlt für Highways")
+        definitions = {}
+        for highway in self.map_definition.highway_instances:
+            definition = definitions.get(highway.gate_asset_id)
+            if definition is None:
+                definition = load_highway_gate_definition(self.project_root, highway.gate_asset_id)
+                definitions[highway.gate_asset_id] = definition
+            diffuse_texture = definition.textures.get("diffuse")
+            for gate in highway.gates:
+                passage_center = transform_local_point(
+                    definition.passage_center, gate.position, gate.rotation_degrees
+                )
+                gate_node = self.scene_root.attachNewNode(f"highway-gate-{gate.instance_id}")
+                gate_node.setPos(*gate.position)
+                gate_node.setHpr(*gate.rotation_degrees)
+                model, center, texture_path = load_obj_model(
+                    self.loader, gate_node, definition.model_path,
+                    f"{definition.name}-model", diffuse_texture_path=diffuse_texture,
+                )
+                self.highway_gate_nodes[gate.instance_id] = gate_node
+                target = TargetObject(
+                    id=gate.instance_id, name=definition.name, category="highway_gate",
+                    position=passage_center, collision_radius=definition.passage_radius,
+                    asset_id=definition.id, scene_node=gate_node,
+                )
+                self.target_manager.register(target)
+                damage = definition.configs["damage"]
+                self.damage_system.register(
+                    gate.instance_id, damage["maximum_shield"], damage["maximum_hull"],
+                )
+                target.damage_state = self.damage_system.get(gate.instance_id)
+            route_gates = tuple(
+                RouteGate(
+                    transform_local_point(definition.passage_center, gate.position, gate.rotation_degrees),
+                    gate.rotation_degrees,
+                )
+                for gate in highway.gates
+            )
+            samples = build_route(route_gates)
+            self.highway_route_nodes[highway.instance_id] = build_highway_route_debug(self.scene_root, samples)
 
     def _create_map_skybox(self, parent: NodePath) -> NodePath | None:
         texture_path = self.map_definition.skybox_path
@@ -859,6 +910,9 @@ class GameRuntime(ShowBase):
         self._update_projectile_visuals()
 
     def _apply_projectile_hit(self, hit: ProjectileHit) -> DamageResult | None:
+        target = self.target_manager.get(hit.target_id)
+        if target is not None and target.category == "highway_gate":
+            return None
         result = self.damage_system.apply(
             hit.target_id,
             hit.shield_damage,
@@ -1448,11 +1502,18 @@ class GameRuntime(ShowBase):
         if self.skybox.getTexture() is None or self.map_definition.skybox_path is None:
             raise AssertionError("Die Map-Skybox besitzt keine geladene Textur")
         asteroid_ids = tuple(instance.instance_id for instance in self.map_definition.asteroids)
-        expected_target_ids = ("player_ship_01", *asteroid_ids)
+        gate_ids = tuple(
+            gate.instance_id
+            for highway in self.map_definition.highway_instances
+            for gate in highway.gates
+        )
+        expected_target_ids = ("player_ship_01", *asteroid_ids, *gate_ids)
         if tuple(target.id for target in self.target_manager.objects()) != expected_target_ids:
             raise AssertionError("Ziele stimmen nicht mit Spielerschiff und Map-Asteroiden überein")
         if tuple(self.asteroid_nodes) != asteroid_ids:
             raise AssertionError(f"Falsche Asteroiden-Instanzknoten: {tuple(self.asteroid_nodes)}")
+        if tuple(self.highway_gate_nodes) != gate_ids:
+            raise AssertionError(f"Falsche Highway-Gate-Instanzknoten: {tuple(self.highway_gate_nodes)}")
         if len(self.module_nodes) != 5 or tuple(self.module_nodes) != expected_ids:
             raise AssertionError(f"Falsche Modul-IDs: {tuple(self.module_nodes)}")
         if len(set(self.module_nodes)) != 5:

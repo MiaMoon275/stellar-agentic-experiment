@@ -1,7 +1,7 @@
 # Navigation and Autopilot
 
 ## Scope and current status
-This document defines future route planning and route execution boundaries. The current repository has no pathfinding, autopilot, station/gate/highway world-content runtime, or multi-map travel. `assets/sols/sol/map.json` is the only map definition and its content lists are empty. The map loader validates lists of IDs but does not load or simulate those content types.
+This document defines route planning and route execution boundaries. Pathfinding, autopilot and multi-map travel are not implemented. The asset loader supports schema-v3 highway instances; placed gates can be rendered/registered as targets, and a pure deterministic geometry module samples their route with transported frames. The `sol` startup map contains a four-gate test route: an approach gate ahead of the player followed by the three-gate vertical loop. No highway traversal or authorization runtime exists.
 
 Navigation planning is shared by player-facing route requests and NPCs. It is independent of rendering and does not directly steer a ship.
 

@@ -23,7 +23,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** All five anchors checked visually/automatically, textures visible and resource mapping documented.
 
 ## P3 - Test world and collisions
-- **Status:** The deterministic test-world builder and independent flight-constraint tests remain available for isolated checks. Startup loads the empty `sol` map and does not add test objects, test-world bounds or test-world collisions.
+- **Status:** The deterministic test-world builder and independent flight-constraint tests remain available for isolated checks. Startup loads the unbounded `sol` map, which now includes one map-authored highway loop; it does not add test-world objects, bounds or collision constraints.
 - **Goal:** Build a fixed spatial test environment.
 - **Prerequisites:** P2.
 - **Systems:** World setup, test objects, collision, bounds, debug axes.
@@ -110,11 +110,11 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Planned tests:** Focused weapon, engine-effect, runtime-VFX and loader tests; `python -B -m unittest discover -s tests -v`; `python -B main.py --validate`; visible desktop checks of reticle alignment, plume scaling, rotation and module cleanup.
 - **Definition of done:** Automated checks and headless validation pass, visible behavior is reviewed, docs state any remaining unsupported effect families, and the package is closed by review round 3 at the latest. This package does not claim beam, kinetic, rocket, shield-surface or explosion gameplay absent authoritative events and corresponding schemas.
 
-## P12 - Content root and empty starting map
-- **Status:** Implemented. Project models, sounds and textures are under `content/`; startup loads `assets/sols/sol/map.json` and renders its `content/textures/skyboxes/purple-glow.png` skybox.
-- **Goal:** Start the player in an empty, unbounded map at galaxy position `(0, 0)`.
+## P12 - Content root and starting map
+- **Status:** Implemented; the later P19 geometry test advanced `sol` to schema v3 and added one highway loop. Project models, sounds and textures are under `content/`; startup still loads the map asset and configured skybox.
+- **Goal:** Start the player in an unbounded map at galaxy position `(0, 0)`.
 - **Systems:** Map asset loading, startup scene construction, resource paths and skybox rendering.
-- **Acceptance:** All map content lists are empty; the map is unowned; the player ship and gameplay systems remain; startup adds no test-world collisions or bounds; map and skybox paths are validated.
+- **Acceptance:** The map is unowned; the player ship and gameplay systems remain; startup adds no test-world collisions or bounds; map and skybox paths are validated. Map content is staged separately by later packages.
 - **Verification:** Focused asset-loader and runtime integration checks, full unittest discovery and `python -B main.py --validate`.
 - **Definition of done:** The map asset is loaded rather than duplicated in runtime constants, skybox rendering follows the JSON resource, project-owned resource references use `content/`, and test-world construction remains separate.
 
@@ -184,7 +184,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Flight steering, cursor, HUD and P17 target results agree in automated and visible checks; report any desktop-only limitations; close by review round 3.
 
 ## P19 - Multi-system assets and pathfinding
-- **Status:** Planned; existing `sol` is the only empty map. Review counter: 0/3.
+- **Status:** First Highway geometry step implemented: gate-asset validation, schema-v3 highway instances, pure deterministic route samples/frames and selectable placed gate instances. `sol` contains one approach gate followed by the authored three-gate loop. Path planning and traversal remain planned; formal P19 review counter: 0/3.
 - **Goal:** Add versioned system content and estimated-travel-time route planning across gates/highways with intermediate stops and obstacle-aware flyable routes.
 - **Owner:** Panda3D Architecture & Integration Engineer; agree the world-rule data contract with Ship & Gameplay before implementation.
 - **Relevant documents:** [Asset Systems](asset-system.md), [Navigation and Autopilot](navigation-and-autopilot.md), [Architecture](architecture.md), [Test World and Rendering](test-world-and-rendering.md).
@@ -208,7 +208,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 ### Next implementation sequence: Highway system
 Implement this Highway slice sequentially within P19 and P20; these are ordered work steps, not additional package IDs. Keep the first playable slice to one map, one one-way Highway and the player ship. NPCs can consume the shared traversal behavior after the player path is accepted.
 
-1. **Gate assets and route geometry (P19):** Add schema-v3 highway instances and highway-gate asset loading/validation, including model-anchor metadata with top-level `passage_radius`, optional asset-level capture/passage overrides with independent model-radius fallbacks, damage/recovery configuration, access policy and gate transforms. Validate metadata references and numeric limits, including effective passage radius no greater than metadata radius; do not inspect mesh geometry in the loader. Register each placed gate as a selectable target with a unique instance ID. Keep frame/support/decorative geometry outside the usable passage as a model/render acceptance requirement. Derive the required minimum radius from the maximum Medium collision envelope and required clear gap so three ships fit abreast. Generate a deterministic 3D route through every gate, tangent-continuous at each gate and capable of internal curve subdivisions or circular arcs where required; construct its rotation-minimizing orientation frame. Verify radius fallback/override, access denial, passage clearance, target registration/selection, gate-center interpolation, tangents, the two-gate hairpin, the specified three-gate loop with inverted Gate 2, roll, steep curves and loops with pure tests, then render a simple test route.
+1. **Gate assets and route geometry (P19, implemented):** Schema-v3 highway instances and highway-gate asset loading/validation use model-anchor metadata, independent radius fallbacks, damage/recovery configuration and access policy. The loader validates references/numeric values and derives Medium-envelope clearance without inspecting mesh geometry. Placed gates register as independently selectable targets; pure deterministic curves use transformed `+Y` tangents, exact semicircles for the documented opposed-tangent cases, Hermite segments otherwise, and parallel-transport frames with smoothly interpolated roll. Test/debug presentation draws every sample as one continuous centerline. Focused loader, hairpin, inverted vertical-loop, target and headless runtime tests cover this step. Actual frame/support clearance remains a separate visual/model acceptance requirement; highway traversal and gate damage/recovery simulation remain unimplemented.
 2. **Gate integrity (P19):** Create independent shield/hull state for each placed gate; apply normal damage and recovery rules, weapon-only damage, `persistent` behavior and zero-hull visibility. Retain route samples when a persistent gate is hidden or a non-persistent gate is destroyed. Verify independent state, regeneration, zero-hull handling and route availability.
 3. **Player Highway traversal (P20):** Enter within the asset capture radius by projecting onto the nearest route point without teleportation; preserve tangential velocity and remove lateral offset. Bind entry/exit to mouse-look state, align orientation over 3 seconds, and on exit continue straight while linearly reducing speed to the active ship maximum over 3 seconds. Verify repeatable toggling while staying inside the capture radius and inspect movement/orientation visually.
 4. **Damaged-gate interruption and acceptance (P20):** Eject shortly after the last fully repaired gate, at one ship-collision radius along the route capped at half the next-gate spacing. Reject re-entry until the next downstream full-hull gate or full repair of the same gate. Test direct-weapon-only gate damage, shield/hull regeneration, persistence, ejection, re-entry and speed transitions; complete visible acceptance for a straight route and a loop.
