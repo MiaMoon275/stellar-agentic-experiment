@@ -2,7 +2,7 @@
   "id": "sol",
   "name": "Sol",
   "asset_type": "map",
-  "schema_version": 3,
+  "schema_version": 1,
   "faction_id": null,
   "visible_by_default": true,
   "galaxy_position": {
@@ -13,43 +13,264 @@
   "fields": [],
   "stargates": [],
   "stations": [],
+  "asteroids": [
+    {
+      "instance_id": "asteroid_001",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": 18,
+        "y": 20,
+        "z": 0
+      }
+    },
+    {
+      "instance_id": "asteroid_002",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": -22,
+        "y": 30,
+        "z": 8
+      }
+    },
+    {
+      "instance_id": "asteroid_003",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": 35,
+        "y": 42,
+        "z": -8
+      }
+    },
+    {
+      "instance_id": "asteroid_004",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": -40,
+        "y": 48,
+        "z": -5
+      }
+    },
+    {
+      "instance_id": "asteroid_005",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": 12,
+        "y": 62,
+        "z": 17
+      }
+    },
+    {
+      "instance_id": "asteroid_006",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": -18,
+        "y": 72,
+        "z": -14
+      }
+    },
+    {
+      "instance_id": "asteroid_007",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": 52,
+        "y": 78,
+        "z": 4
+      }
+    },
+    {
+      "instance_id": "asteroid_008",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": -55,
+        "y": 84,
+        "z": 12
+      }
+    },
+    {
+      "instance_id": "asteroid_009",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": 25,
+        "y": 96,
+        "z": -20
+      }
+    },
+    {
+      "instance_id": "asteroid_010",
+      "asset_id": "asteroid_mk1",
+      "position": {
+        "x": -30,
+        "y": 105,
+        "z": 22
+      }
+    }
+  ],
   "highways": [
     {
       "instance_id": "highway_test_loop",
       "gate_asset_id": "gate_placeholder",
       "max_speed": 800.0,
       "acceleration": 20.0,
+      "gate_straight_length": 6.5,
+      "curve_strength": 1.0,
+      "additional_arcs": 0,
       "gates": [
         {
-          "position": {"x": 0.0, "y": 120.0, "z": 8.0},
-          "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0}
+          "instance_id": "highway_test_loop_gate_001",
+          "position": {
+            "x": 0.0,
+            "y": 120.0,
+            "z": 8.0
+          },
+          "rotation_degrees": {
+            "heading": 0.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
         },
         {
-          "position": {"x": 0.0, "y": 180.0, "z": 8.0},
-          "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0}
+          "instance_id": "highway_test_loop_gate_002",
+          "position": {
+            "x": 150.0,
+            "y": 327.6445007324219,
+            "z": 8.0
+          },
+          "rotation_degrees": {
+            "heading": -90.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
         },
         {
-          "position": {"x": 300.0, "y": 180.0, "z": 308.0},
-          "rotation_degrees": {"heading": 180.0, "pitch": 0.0, "roll": 180.0}
+          "instance_id": "highway_test_loop_gate_003",
+          "position": {
+            "x": 293.1553039550781,
+            "y": 180.0,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": 180.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
         },
         {
-          "position": {"x": 600.0, "y": 180.0, "z": 8.0},
-          "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0}
+          "instance_id": "highway_test_loop_gate_005",
+          "position": {
+            "x": 420.4330139160156,
+            "y": 23.266830444335938,
+            "z": 8.0
+          },
+          "rotation_degrees": {
+            "heading": -90.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        },
+        {
+          "instance_id": "highway_test_loop_gate_004",
+          "position": {
+            "x": 545.4483642578125,
+            "y": 180.0,
+            "z": 8.0
+          },
+          "rotation_degrees": {
+            "heading": 0.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "instance_id": "highway_001",
+      "gate_asset_id": "gate_placeholder",
+      "max_speed": 800.0,
+      "acceleration": 20.0,
+      "gate_straight_length": 6.5,
+      "curve_strength": 1.0,
+      "additional_arcs": 0,
+      "gates": [
+        {
+          "instance_id": "highway_001_gate_001",
+          "position": {
+            "x": 600.0,
+            "y": 180.0,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": 180.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        },
+        {
+          "instance_id": "highway_001_gate_002",
+          "position": {
+            "x": 420.4330139160156,
+            "y": -28.59543228149414,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": 90.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        },
+        {
+          "instance_id": "highway_001_gate_003",
+          "position": {
+            "x": 240.0,
+            "y": 180.0,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": 0.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        },
+        {
+          "instance_id": "highway_001_gate_004",
+          "position": {
+            "x": 150.0,
+            "y": 266.0,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": 90.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        },
+        {
+          "instance_id": "highway_001_gate_005",
+          "position": {
+            "x": 54.30189895629883,
+            "y": 120.0,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": 180.0,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        },
+        {
+          "instance_id": "highway_001_gate_006",
+          "position": {
+            "x": 0.0,
+            "y": 100.0,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": 180.0,
+            "pitch": 180.0,
+            "roll": 0.0
+          }
         }
       ]
     }
   ],
-  "skybox": "content/textures/skyboxes/purple-glow.png",
-  "asteroids": [
-    {"instance_id": "asteroid_001", "asset_id": "asteroid_mk1", "position": {"x": 18, "y": 20, "z": 0}},
-    {"instance_id": "asteroid_002", "asset_id": "asteroid_mk1", "position": {"x": -22, "y": 30, "z": 8}},
-    {"instance_id": "asteroid_003", "asset_id": "asteroid_mk1", "position": {"x": 35, "y": 42, "z": -8}},
-    {"instance_id": "asteroid_004", "asset_id": "asteroid_mk1", "position": {"x": -40, "y": 48, "z": -5}},
-    {"instance_id": "asteroid_005", "asset_id": "asteroid_mk1", "position": {"x": 12, "y": 62, "z": 17}},
-    {"instance_id": "asteroid_006", "asset_id": "asteroid_mk1", "position": {"x": -18, "y": 72, "z": -14}},
-    {"instance_id": "asteroid_007", "asset_id": "asteroid_mk1", "position": {"x": 52, "y": 78, "z": 4}},
-    {"instance_id": "asteroid_008", "asset_id": "asteroid_mk1", "position": {"x": -55, "y": 84, "z": 12}},
-    {"instance_id": "asteroid_009", "asset_id": "asteroid_mk1", "position": {"x": 25, "y": 96, "z": -20}},
-    {"instance_id": "asteroid_010", "asset_id": "asteroid_mk1", "position": {"x": -30, "y": 105, "z": 22}}
-  ]
+  "skybox": "content/textures/skyboxes/purple-glow.png"
 }

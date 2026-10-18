@@ -78,7 +78,7 @@ from game.interaction import (
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.target_system import TargetManager, TargetObject
-from game.test_world import build_highway_route_debug
+from game.map_presentation import build_route_visualization, create_equirectangular_skybox
 from game.targeting import (
     MountInterceptInput,
     ShooterLaunchState,
@@ -316,7 +316,9 @@ class GameRuntime(ShowBase):
         self._left_press_pixels = None
         self._actual_acceleration = Vec3(0, 0, 0)
         self._install_lighting(self.scene_root)
-        self.skybox = self._create_map_skybox(self.scene_root)
+        self.skybox = create_equirectangular_skybox(
+            self.loader, self.scene_root, self.map_definition.skybox_path
+        )
         self.target_manager = TargetManager()
         self.damage_system = DamageSystem()
         self.weapon_system = WeaponSystem()
@@ -468,7 +470,9 @@ class GameRuntime(ShowBase):
                     self.project_root, definition.access, self.ship_assembly.ship_id
                 ),
             ))
-            self.highway_route_nodes[highway.instance_id] = build_highway_route_debug(self.scene_root, samples)
+            self.highway_route_nodes[highway.instance_id] = build_route_visualization(
+                self.scene_root, samples
+            )
         self.highway_routes = tuple(routes)
 
     def activate_highway_gate(self, gate_instance_id: str) -> bool:
@@ -552,61 +556,6 @@ class GameRuntime(ShowBase):
             persistent=definition.persistent,
         )
         target.damage_state = self.damage_system.get(gate.instance_id)
-
-    def _create_map_skybox(self, parent: NodePath) -> NodePath | None:
-        texture_path = self.map_definition.skybox_path
-        if texture_path is None:
-            return None
-        texture = self.loader.loadTexture(Filename.fromOsSpecific(str(texture_path)))
-        if texture is None:
-            raise ModelLoadError(f"Skybox-Textur konnte nicht geladen werden: {texture_path}")
-        texture.setWrapU(Texture.WMRepeat)
-        texture.setMinfilter(Texture.FTLinearMipmapLinear)
-        texture.setMagfilter(Texture.FTLinear)
-
-        rings = 32
-        segments = 64
-        vertex_data = GeomVertexData(
-            "map-skybox", GeomVertexFormat.getV3t2(), Geom.UHStatic
-        )
-        vertex_writer = GeomVertexWriter(vertex_data, "vertex")
-        texcoord_writer = GeomVertexWriter(vertex_data, "texcoord")
-        for ring in range(rings + 1):
-            latitude = -math.pi * 0.5 + math.pi * ring / rings
-            ring_radius = math.cos(latitude)
-            for segment in range(segments + 1):
-                longitude = 2.0 * math.pi * segment / segments
-                vertex_writer.addData3(
-                    ring_radius * math.sin(longitude),
-                    ring_radius * math.cos(longitude),
-                    math.sin(latitude),
-                )
-                texcoord_writer.addData2(segment / segments, ring / rings)
-
-        triangles = GeomTriangles(Geom.UHStatic)
-        for ring in range(rings):
-            for segment in range(segments):
-                lower_left = ring * (segments + 1) + segment
-                lower_right = lower_left + 1
-                upper_left = lower_left + segments + 1
-                upper_right = upper_left + 1
-                triangles.addVertices(lower_left, upper_left, lower_right)
-                triangles.addVertices(lower_right, upper_left, upper_right)
-        triangles.closePrimitive()
-        geometry = Geom(vertex_data)
-        geometry.addPrimitive(triangles)
-        geometry_node = GeomNode("map-skybox")
-        geometry_node.addGeom(geometry)
-        skybox = parent.attachNewNode(geometry_node)
-        skybox.setName("map-skybox")
-        skybox.setScale(10000.0)
-        skybox.setTexture(texture, 1)
-        skybox.setTwoSided(True)
-        skybox.setLightOff(1)
-        skybox.setDepthTest(False)
-        skybox.setDepthWrite(False)
-        skybox.setBin("background", 0)
-        return skybox
 
     def _sync_skybox_to_camera(self) -> None:
         if self.skybox is not None and self.camera is not None:

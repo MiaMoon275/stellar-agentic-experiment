@@ -12,6 +12,7 @@ from types import MappingProxyType
 from typing import Any
 
 from game.scales import default_highway_gate_straight_length, minimum_highway_passage_radius
+from game.map_schema import MapDocument, MapSchemaError, parse_map_document
 
 
 class AssetLoadError(ValueError):
@@ -307,7 +308,7 @@ def load_asset_definition(
 
 
 def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
-    """Load a versioned map and resolve its optional skybox and asteroid instances."""
+    """Load a schema-v1 map and resolve its referenced assets and resources."""
     root = Path(project_root).expanduser().resolve()
     if not isinstance(map_id, str) or not _ID_PATTERN.fullmatch(map_id):
         raise AssetLoadError(f"Ungültige Map-ID: {map_id!r}")
@@ -315,105 +316,63 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
     definition_path = root / "assets" / "sols" / map_id / "map.json"
     if not definition_path.is_file():
         raise AssetLoadError(f"Map '{map_id}' nicht gefunden: {definition_path}")
-    data = _read_json(definition_path)
-    common_required_fields = {
-        "id", "name", "asset_type", "schema_version", "faction_id",
-        "visible_by_default", "galaxy_position", "fields", "stargates",
-        "stations", "highways",
-    }
-    if not isinstance(data, dict):
-        raise AssetLoadError(f"Ungültige Map-Definition in {definition_path}: JSON-Objekt erwartet")
-    schema_version = data.get("schema_version")
-    if type(schema_version) is not int or schema_version not in {1, 2, 3}:
-        raise AssetLoadError(f"Nicht unterstützte schema_version in {definition_path}: {schema_version!r}")
-    required_fields = common_required_fields | ({"asteroids"} if schema_version >= 2 else set())
-    allowed_fields = required_fields | {"skybox"}
-    if not required_fields <= set(data) or set(data) - allowed_fields:
-        raise AssetLoadError(f"Ungültige Map-Definition in {definition_path}: unerwartete oder fehlende Felder")
-    if data["id"] != map_id:
-        raise AssetLoadError(f"Map-ID in {definition_path} ist {data['id']!r}, erwartet {map_id!r}")
-    if data["asset_type"] != "map":
-        raise AssetLoadError(f"Ungültiger asset_type in {definition_path}: 'map' erwartet")
-    if not isinstance(data["name"], str) or not data["name"].strip():
-        raise AssetLoadError(f"Ungültiger Anzeigename in {definition_path}")
-    faction_id = data["faction_id"]
-    if faction_id is not None and (
-        not isinstance(faction_id, str) or not _ID_PATTERN.fullmatch(faction_id)
-    ):
-        raise AssetLoadError(f"Ungültige faction_id in {definition_path}")
-    if not isinstance(data["visible_by_default"], bool):
-        raise AssetLoadError(f"Ungültiges visible_by_default in {definition_path}: Boolean erwartet")
+    try:
+        document = parse_map_document(_read_json(definition_path), expected_id=map_id)
+    except MapSchemaError as error:
+        raise AssetLoadError(f"Ungültige Map-Definition in {definition_path}: {error}") from error
 
-    galaxy_position = data["galaxy_position"]
-    if (
-        not isinstance(galaxy_position, dict)
-        or set(galaxy_position) not in ({"x", "y"}, {"x", "y", "z"})
-        or any(type(galaxy_position[axis]) is not int for axis in ("x", "y"))
-        or ("z" in galaxy_position and type(galaxy_position["z"]) is not int)
-    ):
-        raise AssetLoadError(
-            f"Ungültige galaxy_position in {definition_path}: ganzzahlige x/y/z-Werte erwartet"
+    skybox_path = validate_map_document_assets(root, document)
+
+    asteroids = tuple(
+        MapAsteroidInstance(item.instance_id, item.asset_id, item.position)
+        for item in document.asteroids
+    )
+    highway_instances = tuple(
+        MapHighwayInstance(
+            highway.instance_id,
+            highway.gate_asset_id,
+            highway.max_speed,
+            highway.acceleration,
+            tuple(
+                MapHighwayGateInstance(gate.instance_id, gate.position, gate.rotation_degrees)
+                for gate in highway.gates
+            ),
+            highway.gate_straight_length,
+            highway.curve_strength,
+            highway.additional_arcs,
         )
-
-    contents: dict[str, tuple[str, ...]] = {}
-    for content_field in ("fields", "stargates", "stations"):
-        values = data[content_field]
-        if not isinstance(values, list) or any(
-            not isinstance(value, str) or not _ID_PATTERN.fullmatch(value)
-            for value in values
-        ):
-            raise AssetLoadError(f"Ungültige {content_field} in {definition_path}: Liste von Asset-IDs erwartet")
-        contents[content_field] = tuple(values)
-
-    if schema_version < 3:
-        values = data["highways"]
-        if not isinstance(values, list) or any(
-            not isinstance(value, str) or not _ID_PATTERN.fullmatch(value) for value in values
-        ):
-            raise AssetLoadError(f"Ungültige highways in {definition_path}: Liste von Asset-IDs erwartet")
-        contents["highways"] = tuple(values)
-        highway_instances = ()
-    else:
-        highway_instances = _load_map_highways(root, data["highways"], definition_path)
-        contents["highways"] = ()
-
-    asteroids = (
-        _load_map_asteroids(root, data["asteroids"], definition_path)
-        if schema_version >= 2
-        else ()
-    )
-    highway_target_ids = [
-        gate.instance_id
-        for highway in highway_instances
-        for gate in highway.gates
-    ]
-    target_ids = (
-        [item.instance_id for item in asteroids]
-        + [highway.instance_id for highway in highway_instances]
-        + highway_target_ids
-    )
-    if len(target_ids) != len(set(target_ids)):
-        raise AssetLoadError(f"Doppelte map-lokale Instanz-ID in {definition_path}")
-    skybox_path = (
-        _resource_path(root, data["skybox"], "Skybox", definition_path)
-        if "skybox" in data
-        else None
+        for highway in document.highways
     )
     return MapDefinition(
-        id=map_id,
-        name=data["name"],
-        faction_id=faction_id,
-        visible_by_default=data["visible_by_default"],
-        galaxy_position=(galaxy_position["x"], galaxy_position["y"], galaxy_position.get("z", 0)),
-        fields=contents["fields"],
-        stargates=contents["stargates"],
-        stations=contents["stations"],
-        highways=contents["highways"],
+        id=document.id,
+        name=document.name,
+        faction_id=document.faction_id,
+        visible_by_default=document.visible_by_default,
+        galaxy_position=document.galaxy_position,
+        fields=document.fields,
+        stargates=document.stargates,
+        stations=document.stations,
+        highways=(),
         definition_path=definition_path,
         skybox_path=skybox_path,
         asteroids=asteroids,
         highway_instances=highway_instances,
     )
+
+
+def validate_map_document_assets(
+    project_root: str | Path, document: MapDocument
+) -> Path | None:
+    """Resolve and validate resources referenced by renderer-independent map data."""
+    root = Path(project_root).expanduser().resolve()
+    context = root / "assets" / "sols" / document.id / "map.json"
+    for asset_id in {instance.asset_id for instance in document.asteroids}:
+        load_asteroid_definition(root, asset_id)
+    for asset_id in {highway.gate_asset_id for highway in document.highways}:
+        load_highway_gate_definition(root, asset_id)
+    if document.skybox is None:
+        return None
+    return _resource_path(root, document.skybox, "Skybox", context)
 
 
 def load_highway_gate_definition(
@@ -536,75 +495,6 @@ def load_highway_gate_definition(
     )
 
 
-def _load_map_highways(root: Path, values: Any, definition_path: Path) -> tuple[MapHighwayInstance, ...]:
-    if not isinstance(values, list):
-        raise AssetLoadError(f"Ungültige highways in {definition_path}: Instanzliste erwartet")
-    instances = []
-    seen_ids: set[str] = set()
-    loaded_assets: set[str] = set()
-    for highway_index, value in enumerate(values):
-        context = f"{definition_path}: highways[{highway_index}]"
-        required = {"instance_id", "gate_asset_id", "max_speed", "acceleration", "gates"}
-        optional = {"gate_straight_length", "curve_strength", "additional_arcs"}
-        if (not isinstance(value, dict) or not required <= set(value)
-            or set(value) - required - optional):
-            raise AssetLoadError(f"Ungültige Highway-Instanz in {context}")
-        instance_id = value["instance_id"]
-        asset_id = value["gate_asset_id"]
-        if not isinstance(instance_id, str) or not _ID_PATTERN.fullmatch(instance_id) or instance_id in seen_ids:
-            raise AssetLoadError(f"Ungültige oder doppelte Highway-instance_id in {context}")
-        if not isinstance(asset_id, str) or not _ID_PATTERN.fullmatch(asset_id):
-            raise AssetLoadError(f"Ungültige gate_asset_id in {context}")
-        for field in ("max_speed", "acceleration"):
-            if not _is_finite_number(value[field]) or value[field] <= 0.0:
-                raise AssetLoadError(f"Ungültiger positiver Wert {field} in {context}")
-        gate_straight_length = value.get("gate_straight_length", default_highway_gate_straight_length())
-        curve_strength = value.get("curve_strength", 1.0)
-        additional_arcs = value.get("additional_arcs", 0)
-        if not _is_finite_number(gate_straight_length) or gate_straight_length <= 0.0:
-            raise AssetLoadError(f"Ungültiger positiver Wert gate_straight_length in {context}")
-        if not _is_finite_number(curve_strength) or curve_strength <= 0.0:
-            raise AssetLoadError(f"Ungültiger positiver Wert curve_strength in {context}")
-        if type(additional_arcs) is not int or additional_arcs < 0:
-            raise AssetLoadError(f"Ungültiger nichtnegativer Ganzzahlwert additional_arcs in {context}")
-        raw_gates = value["gates"]
-        if not isinstance(raw_gates, list) or len(raw_gates) < 2:
-            raise AssetLoadError(f"Highway benötigt mindestens zwei Gates in {context}")
-        gates = []
-        previous_position = None
-        for gate_index, gate in enumerate(raw_gates):
-            gate_context = f"{context}: gates[{gate_index}]"
-            if not isinstance(gate, dict) or set(gate) != {"position", "rotation_degrees"}:
-                raise AssetLoadError(f"Ungültige Gate-Instanz in {gate_context}")
-            position = gate["position"]
-            rotation = gate["rotation_degrees"]
-            if not isinstance(position, dict) or set(position) != {"x", "y", "z"} or any(
-                not _is_finite_number(position[axis]) for axis in ("x", "y", "z")
-            ):
-                raise AssetLoadError(f"Ungültige Gate-Position in {gate_context}")
-            if not isinstance(rotation, dict) or set(rotation) != {"heading", "pitch", "roll"} or any(
-                not _is_finite_number(rotation[axis]) for axis in ("heading", "pitch", "roll")
-            ):
-                raise AssetLoadError(f"Ungültige Gate-Rotation in {gate_context}")
-            point = (position["x"], position["y"], position["z"])
-            if previous_position is not None and point == previous_position:
-                raise AssetLoadError(f"Aufeinanderfolgende Gate-Zentren müssen verschieden sein in {gate_context}")
-            previous_position = point
-            gates.append(MapHighwayGateInstance(
-                f"{instance_id}_gate_{gate_index + 1:03d}", point,
-                (rotation["heading"], rotation["pitch"], rotation["roll"]),
-            ))
-        if asset_id not in loaded_assets:
-            load_highway_gate_definition(root, asset_id)
-            loaded_assets.add(asset_id)
-        seen_ids.add(instance_id)
-        instances.append(MapHighwayInstance(
-            instance_id, asset_id, value["max_speed"], value["acceleration"], tuple(gates),
-            gate_straight_length, curve_strength, additional_arcs,
-        ))
-    return tuple(instances)
-
-
 def highway_access_allowed(access: Mapping[str, Any] | None, object_type: str, object_class: str | None = None) -> bool:
     """Check authored access without initiating route traversal or selection side effects."""
     if not isinstance(access, Mapping):
@@ -709,51 +599,6 @@ def load_asteroid_definition(project_root: str | Path, asteroid_id: str) -> Aste
         materials=MappingProxyType(materials),
         configs=_freeze(configs),
     )
-
-
-def _load_map_asteroids(
-    root: Path,
-    values: Any,
-    definition_path: Path,
-) -> tuple[MapAsteroidInstance, ...]:
-    if not isinstance(values, list):
-        raise AssetLoadError(f"Ungültige asteroids in {definition_path}: Instanzliste erwartet")
-    instances: list[MapAsteroidInstance] = []
-    seen_instance_ids: set[str] = set()
-    loaded_assets: set[str] = set()
-    for index, value in enumerate(values):
-        context = f"{definition_path}: asteroids[{index}]"
-        if not isinstance(value, dict) or set(value) != {"instance_id", "asset_id", "position"}:
-            raise AssetLoadError(
-                f"Ungültige Asteroiden-Instanz in {context}: instance_id, asset_id und position erwartet"
-            )
-        instance_id = value["instance_id"]
-        if not isinstance(instance_id, str) or not _ID_PATTERN.fullmatch(instance_id):
-            raise AssetLoadError(f"Ungültige instance_id in {context}: {instance_id!r}")
-        if instance_id in seen_instance_ids:
-            raise AssetLoadError(f"Doppelte Asteroiden-instance_id '{instance_id}' in {definition_path}")
-        asset_id = value["asset_id"]
-        if not isinstance(asset_id, str) or not _ID_PATTERN.fullmatch(asset_id):
-            raise AssetLoadError(f"Ungültige asset_id in {context}: {asset_id!r}")
-        position = value["position"]
-        if (
-            not isinstance(position, dict)
-            or set(position) != {"x", "y", "z"}
-            or any(not _is_finite_number(position[axis]) for axis in ("x", "y", "z"))
-        ):
-            raise AssetLoadError(f"Ungültige Asteroidenposition in {context}: endliche x/y/z-Meterwerte erwartet")
-        if asset_id not in loaded_assets:
-            load_asteroid_definition(root, asset_id)
-            loaded_assets.add(asset_id)
-        seen_instance_ids.add(instance_id)
-        instances.append(
-            MapAsteroidInstance(
-                instance_id=instance_id,
-                asset_id=asset_id,
-                position=(position["x"], position["y"], position["z"]),
-            )
-        )
-    return tuple(instances)
 
 
 def _load_resource_map(

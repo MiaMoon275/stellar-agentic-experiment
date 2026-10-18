@@ -1,7 +1,7 @@
 # Navigation and Autopilot
 
 ## Scope and current status
-This document defines route planning and route execution boundaries. Pathfinding, general autopilot and multi-map travel are not implemented. The asset loader supports schema-v3 highway instances; placed gates are rendered/registered as targets, have instance-local weapon damage and recovery, and a pure deterministic geometry module samples their route with transported frames. The player can traverse the `sol` four-gate test route through the renderer-independent `game/highway_traversal.py` controller. NPCs can later consume the same movement boundary, but no NPC runtime or general interaction-authority service exists.
+This document defines route planning and route execution boundaries. Pathfinding, general autopilot and multi-map travel are not implemented. The asset loader supports schema-v1 highway instances with explicit stable gate IDs; placed gates are rendered/registered as targets, have instance-local weapon damage and recovery, and a pure deterministic geometry module samples their route with transported frames. The player can traverse the `sol` four-gate test route through the renderer-independent `game/highway_traversal.py` controller. NPCs can later consume the same movement boundary, but no NPC runtime or general interaction-authority service exists.
 
 Navigation planning is shared by player-facing route requests and NPCs. It is independent of rendering and does not directly steer a ship.
 
@@ -67,7 +67,6 @@ Docking, gate travel and highway entry must be requested only for the correspond
 The renderer-independent navigation responsibility is a proposed `game/navigation.py`; route execution is a proposed `game/autopilot.py`. Neither exists today. Existing `game/interaction.py` implements camera-ray target selection, not general world interactions; it should not silently acquire docking/gate behavior without an explicit interface. Map and asset ownership remains with `game/asset_loader.py` and the versioned definitions described in [Asset Systems](asset-system.md).
 
 ## Open decisions
-- Schema-v3 migration behavior and map discovery.
 - Numeric jump-speed tuning and the visibility-derived distance used for destination spawn/old-map unload.
 - Concrete general-purpose obstacle safety-clearance values, station approach corridors and arrival tolerances.
 - How a route is refreshed after a blocked/changed edge.

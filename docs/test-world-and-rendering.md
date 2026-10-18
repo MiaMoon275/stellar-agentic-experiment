@@ -13,7 +13,7 @@ The test world is a small, reproducible visual scene for isolated checks of asse
 
 `game/test_world.py` builds the background, XY grid, axes, scale cubes and deterministic placeholder station/gate/enemy/neutral objects for explicit test-scene use. Its swept-sphere contacts and fixed 500 m XY / 300 m Z bounds are not applied to the active map runtime, whose flight is unbounded and has no test-world content. Existing flight constraint tests remain available independently.
 
-When a schema-v3 map includes highways, the runtime draws every deterministic route sample as one continuous, high-contrast centerline through the gate centers. Gate models/markers alone do not count as route visualization. The `sol` test loop uses this same route presentation without adding test-world bounds or collision constraints.
+When a schema-v1 map includes highways, the runtime draws every deterministic route sample as one continuous, high-contrast centerline through the gate centers. Gate models/markers alone do not count as route visualization. The `sol` test loop uses this same route presentation without adding test-world bounds or collision constraints.
 
 ## Scale and space
 Anchor files declare meters, forward `+Y` and use the same coordinates as the ship OBJ. The game uses Z-up. The test scene uses a 500 m square reference grid and fixed scale-object positions. Its test boundary is X/Y `[-250,250] m`, Z `[-100,200] m`; it does not define map bounds. Do not treat the viewer camera zoom as world scale.

@@ -1,0 +1,101 @@
+import copy
+import unittest
+
+from game.map_schema import (
+    MapSchemaError,
+    parse_map_document,
+    serialize_map_document,
+)
+
+
+class MapSchemaTests(unittest.TestCase):
+    @staticmethod
+    def _map_data() -> dict:
+        return {
+            "id": "sol",
+            "name": "Sol",
+            "asset_type": "map",
+            "schema_version": 1,
+            "faction_id": None,
+            "visible_by_default": True,
+            "galaxy_position": {"x": 0, "y": 0, "z": 1},
+            "fields": [],
+            "stargates": [],
+            "stations": [],
+            "asteroids": [
+                {
+                    "instance_id": "asteroid_a",
+                    "asset_id": "asteroid_mk1",
+                    "position": {"x": 1.0, "y": 2.0, "z": 3.0},
+                }
+            ],
+            "highways": [
+                {
+                    "instance_id": "highway_a",
+                    "gate_asset_id": "gate_placeholder",
+                    "max_speed": 800.0,
+                    "acceleration": 20.0,
+                    "gates": [
+                        {
+                            "instance_id": "gate_a",
+                            "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+                            "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0},
+                        },
+                        {
+                            "instance_id": "gate_b",
+                            "position": {"x": 100.0, "y": 0.0, "z": 0.0},
+                            "rotation_degrees": {"heading": 180.0, "pitch": 0.0, "roll": 0.0},
+                        },
+                    ],
+                }
+            ],
+            "skybox": "content/textures/skyboxes/purple-glow.png",
+        }
+
+    def test_parse_and_serialize_preserve_stable_instance_ids(self) -> None:
+        document = parse_map_document(self._map_data(), expected_id="sol")
+        serialized = serialize_map_document(document)
+        reloaded = parse_map_document(serialized)
+
+        self.assertEqual(reloaded, document)
+        self.assertEqual(reloaded.highways[0].gates[0].instance_id, "gate_a")
+        self.assertEqual(reloaded.galaxy_position, (0, 0, 1))
+
+    def test_gate_ids_do_not_depend_on_route_order(self) -> None:
+        data = self._map_data()
+        data["highways"][0]["gates"].reverse()
+
+        document = parse_map_document(data)
+
+        self.assertEqual(
+            tuple(gate.instance_id for gate in document.highways[0].gates),
+            ("gate_b", "gate_a"),
+        )
+
+    def test_rejects_legacy_schema_and_non_integer_xyz(self) -> None:
+        data = self._map_data()
+        data["schema_version"] = 3
+        with self.assertRaisesRegex(MapSchemaError, "schema_version"):
+            parse_map_document(data)
+
+        data = self._map_data()
+        data["galaxy_position"]["z"] = 1.5
+        with self.assertRaisesRegex(MapSchemaError, "galaxy_position"):
+            parse_map_document(data)
+
+    def test_rejects_duplicate_ids_and_invalid_route_geometry(self) -> None:
+        data = self._map_data()
+        data["highways"][0]["gates"][0]["instance_id"] = "asteroid_a"
+        with self.assertRaisesRegex(MapSchemaError, "Doppelte map-lokale Instanz-ID"):
+            parse_map_document(data)
+
+        data = self._map_data()
+        data["highways"][0]["gates"][1]["position"] = copy.deepcopy(
+            data["highways"][0]["gates"][0]["position"]
+        )
+        with self.assertRaisesRegex(MapSchemaError, "Geometrie"):
+            parse_map_document(data)
+
+
+if __name__ == "__main__":
+    unittest.main()

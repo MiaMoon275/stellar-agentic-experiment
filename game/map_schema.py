@@ -1,0 +1,287 @@
+"""Renderer-independent map document types, validation, and JSON conversion."""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from game.highway_geometry import RouteGate, build_route
+from game.scales import default_highway_gate_straight_length
+
+
+MAP_SCHEMA_VERSION = 1
+_ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
+
+
+class MapSchemaError(ValueError):
+    """A map document does not satisfy the authoritative map schema."""
+
+
+@dataclass(frozen=True)
+class MapAsteroid:
+    instance_id: str
+    asset_id: str
+    position: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class MapHighwayGate:
+    instance_id: str
+    position: tuple[float, float, float]
+    rotation_degrees: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class MapHighway:
+    instance_id: str
+    gate_asset_id: str
+    max_speed: float
+    acceleration: float
+    gates: tuple[MapHighwayGate, ...]
+    gate_straight_length: float
+    curve_strength: float
+    additional_arcs: int
+
+
+@dataclass(frozen=True)
+class MapDocument:
+    id: str
+    name: str
+    faction_id: str | None
+    visible_by_default: bool
+    galaxy_position: tuple[int, int, int]
+    fields: tuple[str, ...]
+    stargates: tuple[str, ...]
+    stations: tuple[str, ...]
+    asteroids: tuple[MapAsteroid, ...]
+    highways: tuple[MapHighway, ...]
+    skybox: str | None = None
+
+
+def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocument:
+    """Validate and parse a schema-v1 map without resolving external resources."""
+    if not isinstance(value, dict):
+        raise MapSchemaError("Map muss ein JSON-Objekt sein")
+    required = {
+        "id", "name", "asset_type", "schema_version", "faction_id",
+        "visible_by_default", "galaxy_position", "fields", "stargates",
+        "stations", "asteroids", "highways",
+    }
+    allowed = required | {"skybox"}
+    if not required <= set(value) or set(value) - allowed:
+        raise MapSchemaError("Map enthält unerwartete oder fehlende Felder")
+    map_id = value["id"]
+    if not _valid_id(map_id) or (expected_id is not None and map_id != expected_id):
+        raise MapSchemaError(f"Ungültige oder unerwartete Map-ID: {map_id!r}")
+    if value["asset_type"] != "map":
+        raise MapSchemaError("asset_type muss 'map' sein")
+    if type(value["schema_version"]) is not int or value["schema_version"] != MAP_SCHEMA_VERSION:
+        raise MapSchemaError(
+            f"Nicht unterstützte schema_version: {value['schema_version']!r}"
+        )
+    name = value["name"]
+    if not isinstance(name, str) or not name.strip():
+        raise MapSchemaError("Map-Name darf nicht leer sein")
+    faction_id = value["faction_id"]
+    if faction_id is not None and not _valid_id(faction_id):
+        raise MapSchemaError(f"Ungültige faction_id: {faction_id!r}")
+    if not isinstance(value["visible_by_default"], bool):
+        raise MapSchemaError("visible_by_default muss ein Boolean sein")
+
+    galaxy_position = value["galaxy_position"]
+    if (
+        not isinstance(galaxy_position, dict)
+        or set(galaxy_position) != {"x", "y", "z"}
+        or any(type(galaxy_position[axis]) is not int for axis in ("x", "y", "z"))
+    ):
+        raise MapSchemaError("galaxy_position benötigt ganzzahlige x-, y- und z-Werte")
+
+    references = {
+        field: _parse_id_list(value[field], field)
+        for field in ("fields", "stargates", "stations")
+    }
+    instances: set[str] = set()
+    asteroids = _parse_asteroids(value["asteroids"], instances)
+    highways = _parse_highways(value["highways"], instances)
+    skybox = value.get("skybox")
+    if skybox is not None and (not isinstance(skybox, str) or not skybox.strip()):
+        raise MapSchemaError("skybox muss ein nichtleerer Ressourcenpfad sein")
+
+    return MapDocument(
+        id=map_id,
+        name=name,
+        faction_id=faction_id,
+        visible_by_default=value["visible_by_default"],
+        galaxy_position=tuple(galaxy_position[axis] for axis in ("x", "y", "z")),
+        fields=references["fields"],
+        stargates=references["stargates"],
+        stations=references["stations"],
+        asteroids=asteroids,
+        highways=highways,
+        skybox=skybox,
+    )
+
+
+def serialize_map_document(document: MapDocument) -> dict[str, Any]:
+    """Convert validated map data into the canonical schema-v1 JSON shape."""
+    result: dict[str, Any] = {
+        "id": document.id,
+        "name": document.name,
+        "asset_type": "map",
+        "schema_version": MAP_SCHEMA_VERSION,
+        "faction_id": document.faction_id,
+        "visible_by_default": document.visible_by_default,
+        "galaxy_position": dict(zip(("x", "y", "z"), document.galaxy_position)),
+        "fields": list(document.fields),
+        "stargates": list(document.stargates),
+        "stations": list(document.stations),
+        "asteroids": [
+            {
+                "instance_id": item.instance_id,
+                "asset_id": item.asset_id,
+                "position": dict(zip(("x", "y", "z"), item.position)),
+            }
+            for item in document.asteroids
+        ],
+        "highways": [
+            {
+                "instance_id": highway.instance_id,
+                "gate_asset_id": highway.gate_asset_id,
+                "max_speed": highway.max_speed,
+                "acceleration": highway.acceleration,
+                "gate_straight_length": highway.gate_straight_length,
+                "curve_strength": highway.curve_strength,
+                "additional_arcs": highway.additional_arcs,
+                "gates": [
+                    {
+                        "instance_id": gate.instance_id,
+                        "position": dict(zip(("x", "y", "z"), gate.position)),
+                        "rotation_degrees": dict(zip(
+                            ("heading", "pitch", "roll"), gate.rotation_degrees
+                        )),
+                    }
+                    for gate in highway.gates
+                ],
+            }
+            for highway in document.highways
+        ],
+    }
+    if document.skybox is not None:
+        result["skybox"] = document.skybox
+    return result
+
+
+def _parse_asteroids(values: Any, instance_ids: set[str]) -> tuple[MapAsteroid, ...]:
+    if not isinstance(values, list):
+        raise MapSchemaError("asteroids muss eine Liste sein")
+    asteroids = []
+    for index, value in enumerate(values):
+        context = f"asteroids[{index}]"
+        if not isinstance(value, dict) or set(value) != {"instance_id", "asset_id", "position"}:
+            raise MapSchemaError(f"Ungültige Asteroiden-Instanz in {context}")
+        instance_id = _claim_instance_id(value["instance_id"], instance_ids, context)
+        asset_id = _require_id(value["asset_id"], f"{context}.asset_id")
+        position = _parse_vector(value["position"], ("x", "y", "z"), f"{context}.position")
+        asteroids.append(MapAsteroid(instance_id, asset_id, position))
+    return tuple(asteroids)
+
+
+def _parse_highways(values: Any, instance_ids: set[str]) -> tuple[MapHighway, ...]:
+    if not isinstance(values, list):
+        raise MapSchemaError("highways muss eine Liste sein")
+    highways = []
+    for index, value in enumerate(values):
+        context = f"highways[{index}]"
+        required = {"instance_id", "gate_asset_id", "max_speed", "acceleration", "gates"}
+        optional = {"gate_straight_length", "curve_strength", "additional_arcs"}
+        if not isinstance(value, dict) or not required <= set(value) or set(value) - required - optional:
+            raise MapSchemaError(f"Ungültige Highway-Instanz in {context}")
+        highway_id = _claim_instance_id(value["instance_id"], instance_ids, context)
+        gate_asset_id = _require_id(value["gate_asset_id"], f"{context}.gate_asset_id")
+        max_speed = _positive_number(value["max_speed"], f"{context}.max_speed")
+        acceleration = _positive_number(value["acceleration"], f"{context}.acceleration")
+        straight_length = value.get("gate_straight_length", default_highway_gate_straight_length())
+        straight_length = _positive_number(straight_length, f"{context}.gate_straight_length")
+        curve_strength = _positive_number(value.get("curve_strength", 1.0), f"{context}.curve_strength")
+        additional_arcs = value.get("additional_arcs", 0)
+        if type(additional_arcs) is not int or additional_arcs < 0:
+            raise MapSchemaError(f"{context}.additional_arcs muss eine nichtnegative Ganzzahl sein")
+        raw_gates = value["gates"]
+        if not isinstance(raw_gates, list) or len(raw_gates) < 2:
+            raise MapSchemaError(f"Highway benötigt mindestens zwei Gates in {context}")
+        gates = []
+        for gate_index, raw_gate in enumerate(raw_gates):
+            gate_context = f"{context}.gates[{gate_index}]"
+            if not isinstance(raw_gate, dict) or set(raw_gate) != {
+                "instance_id", "position", "rotation_degrees"
+            }:
+                raise MapSchemaError(f"Ungültige Gate-Instanz in {gate_context}")
+            gate_id = _claim_instance_id(raw_gate["instance_id"], instance_ids, gate_context)
+            position = _parse_vector(raw_gate["position"], ("x", "y", "z"), f"{gate_context}.position")
+            rotation = _parse_vector(
+                raw_gate["rotation_degrees"], ("heading", "pitch", "roll"),
+                f"{gate_context}.rotation_degrees",
+            )
+            gates.append(MapHighwayGate(gate_id, position, rotation))
+        try:
+            build_route(
+                tuple(RouteGate(gate.position, gate.rotation_degrees) for gate in gates),
+                gate_straight_length=straight_length,
+                curve_strength=curve_strength,
+                additional_arcs=additional_arcs,
+            )
+        except ValueError as error:
+            raise MapSchemaError(f"Ungültige Highway-Geometrie in {context}: {error}") from error
+        highways.append(MapHighway(
+            highway_id, gate_asset_id, max_speed, acceleration, tuple(gates),
+            straight_length, curve_strength, additional_arcs,
+        ))
+    return tuple(highways)
+
+
+def _parse_id_list(values: Any, field: str) -> tuple[str, ...]:
+    if not isinstance(values, list):
+        raise MapSchemaError(f"{field} muss eine Liste von Asset-IDs sein")
+    result = tuple(_require_id(value, field) for value in values)
+    if len(result) != len(set(result)):
+        raise MapSchemaError(f"{field} enthält doppelte IDs")
+    return result
+
+
+def _parse_vector(values: Any, fields: tuple[str, str, str], context: str) -> tuple[float, float, float]:
+    if not isinstance(values, dict) or set(values) != set(fields):
+        raise MapSchemaError(f"{context} benötigt genau {', '.join(fields)}")
+    result = tuple(values[field] for field in fields)
+    if any(not _is_finite_number(value) for value in result):
+        raise MapSchemaError(f"{context} benötigt endliche Zahlen")
+    return result
+
+
+def _claim_instance_id(value: Any, instance_ids: set[str], context: str) -> str:
+    instance_id = _require_id(value, f"{context}.instance_id")
+    if instance_id in instance_ids:
+        raise MapSchemaError(f"Doppelte map-lokale Instanz-ID '{instance_id}' in {context}")
+    instance_ids.add(instance_id)
+    return instance_id
+
+
+def _require_id(value: Any, context: str) -> str:
+    if not _valid_id(value):
+        raise MapSchemaError(f"Ungültige ID in {context}: {value!r}")
+    return value
+
+
+def _valid_id(value: Any) -> bool:
+    return isinstance(value, str) and _ID_PATTERN.fullmatch(value) is not None
+
+
+def _positive_number(value: Any, context: str) -> float:
+    if not _is_finite_number(value) or value <= 0.0:
+        raise MapSchemaError(f"{context} muss eine positive endliche Zahl sein")
+    return value
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)

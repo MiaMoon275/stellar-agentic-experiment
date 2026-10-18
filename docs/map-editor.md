@@ -49,6 +49,8 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - Show the current map's supported objects in a selectable hierarchy. Selection through the hierarchy and viewport refers to the same stable map-local object identity.
 - Provide a top-down starting view, fixed orthographic-style views and a free camera. Camera motion is independent of object transformations.
 - Expose supported object positions and rotations numerically and in the viewport. Save transforms in the coordinate space defined by the relevant game data. Offer scale only when the game definition supports it.
+- For selected asteroid and Highway Gate instances, show a free XYZ translation gizmo in the viewport; axis drags update the shared edit state and are undoable. Keep numeric transform fields available as an alternative.
+- In a map view, `W`, `A`, `S` and `D` pan the camera in the current view plane. Camera movement acts on the view/target only, never on selected object transforms; text-entry focus suppresses these shortcuts.
 - Provide viewport grid, snapping, selection focus and visibility controls when applicable. Editor-only visual aids are not persisted into map data.
 - The initial editable object scope includes asteroid instances and Highway data/instances. Unsupported object classes must not be fabricated or represented as editable gameplay data.
 
@@ -58,7 +60,7 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - Support creating, editing and deleting a Highway. Support creating and deleting individual Highway Gates and editing Highway properties and gate transforms/order.
 - Expose the existing Highway properties: `max_speed`, `acceleration`, `gate_straight_length`, `curve_strength` and `additional_arcs`, subject to the game's loader validation and defaults.
 - Recompute and display the route immediately after a gate position, rotation, order or route-setting change. The line is an editor visualization of the actual route geometry, not extra map geometry.
-- Keep gate identity independent from route order. The editor-compatible map schema must assign each gate a unique, stable map-local ID; inserting, deleting or reordering another gate must not silently change IDs. The current schema-v3 loader derives IDs from list indices; this is a current implementation detail that must not be carried into the incompatible editor schema.
+- Keep gate identity independent from route order. The schema-v1 map format assigns each gate a unique, stable map-local ID; inserting, deleting or reordering another gate does not change IDs. The former schema-v3 loader derived IDs from list indices; those generated IDs are not part of the current contract.
 - Highway Gate assets remain reusable definitions referenced by map instances. Editing a gate instance must not silently mutate the shared gate asset.
 
 ## Stargates
@@ -86,13 +88,13 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 
 ## Map schema transition
 
-The current game loader supports map schemas v1-v3. The editor's map format is a new, incompatible baseline and starts at `schema_version: 1`; backward compatibility with the old map schemas is not required. Before the editor uses the new format, migrate the existing `sol` map and update the loader and relevant tests together. Do not introduce parallel legacy and editor formats or silently reinterpret old fields.
+The current project has migrated to the editor's incompatible `schema_version: 1` baseline; the former map schemas v1-v3 are no longer accepted. Do not introduce parallel legacy and editor formats or silently reinterpret old fields.
 
 The editor schema keeps `galaxy_position` as the field name with integer XYZ grid coordinates and XY-only occupancy. It represents editable map instances with stable IDs, including individual Highway Gates; Stargate instances also require unique stable IDs when their editor extension is implemented. Each subsequent schema version must be introduced deliberately when its data contract changes.
 
 ## Current status and acceptance
 
-No Map Editor is currently implemented. The existing `sol` map is schema v3, has `galaxy_position: (0, 0, 0)`, ten asteroid instances, one four-gate Highway and an equirectangular skybox. Existing schemas and index-derived Highway Gate IDs describe the current runtime only; they are not the editor's compatibility contract. The editor will live under `map-editor/` and use shared game-owned data/domain APIs; its renderer and UI remain tool-specific.
+An initial Map Editor implementation now exists under `map-editor/`. It loads and edits the migrated `sol` map, supports Galaxy and 3D map views, asteroid and Highway/Gate edits, asset metadata, undo/redo, safe save/reload, and runs without starting gameplay. The `sol` map is schema v1 with integer XYZ grid coordinates, ten asteroid instances, one four-gate Highway with explicit stable gate IDs, and an equirectangular skybox. Full visible desktop acceptance across editing, resizing, camera and rendering workflows remains outstanding.
 
 The editor is ready for its initial release when:
 
