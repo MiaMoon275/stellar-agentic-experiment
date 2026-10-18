@@ -257,7 +257,7 @@ class HighwayTraversalController:
                 integrate_position=True,
             )
             return
-        self.state.distance = max(0.0, next_distance)
+        self.state.distance = next_distance
         projection = project_route(route.samples, self.state.distance)
         offset, lateral_velocity = _converging_lateral(self.state)
         right = projection.tangent.cross(projection.up)
@@ -390,7 +390,27 @@ def project_route(
     if not samples:
         raise ValueError("Cannot project onto an empty route")
     if isinstance(point_or_distance, (int, float)):
-        distance = max(0.0, min(float(point_or_distance), samples[-1].distance))
+        distance = float(point_or_distance)
+        if distance < samples[0].distance:
+            first = samples[0]
+            offset = distance - first.distance
+            return RouteProjection(
+                Vec3(*first.position) + Vec3(*first.tangent) * offset,
+                Vec3(*first.tangent),
+                Vec3(*first.up),
+                distance,
+                0.0,
+            )
+        if distance > samples[-1].distance:
+            last = samples[-1]
+            offset = distance - last.distance
+            return RouteProjection(
+                Vec3(*last.position) + Vec3(*last.tangent) * offset,
+                Vec3(*last.tangent),
+                Vec3(*last.up),
+                distance,
+                0.0,
+            )
         distances = [item.distance for item in samples]
         index = max(0, min(len(samples) - 2, bisect_right(distances, distance) - 1))
         left, right = samples[index], samples[index + 1]
@@ -410,6 +430,30 @@ def project_route(
         route_distance = left.distance + (right.distance - left.distance) * fraction
         candidate = _interpolate_projection(
             left, right, fraction, route_distance, (point - projected).length()
+        )
+        if nearest is None or candidate.distance_from_route < nearest.distance_from_route:
+            nearest = candidate
+    first = samples[0]
+    first_position = Vec3(*first.position)
+    first_tangent = Vec3(*first.tangent)
+    first_offset = (point - first_position).dot(first_tangent)
+    if first_offset < 0.0:
+        projected = first_position + first_tangent * first_offset
+        candidate = RouteProjection(
+            projected, first_tangent, Vec3(*first.up),
+            first.distance + first_offset, (point - projected).length(),
+        )
+        if nearest is None or candidate.distance_from_route < nearest.distance_from_route:
+            nearest = candidate
+    last = samples[-1]
+    last_position = Vec3(*last.position)
+    last_tangent = Vec3(*last.tangent)
+    last_offset = (point - last_position).dot(last_tangent)
+    if last_offset > 0.0:
+        projected = last_position + last_tangent * last_offset
+        candidate = RouteProjection(
+            projected, last_tangent, Vec3(*last.up),
+            last.distance + last_offset, (point - projected).length(),
         )
         if nearest is None or candidate.distance_from_route < nearest.distance_from_route:
             nearest = candidate

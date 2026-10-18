@@ -74,6 +74,41 @@ class HighwayTraversalTests(unittest.TestCase):
         self.assertAlmostEqual(flight.velocity.dot(Vec3(0, 1, 0)), 40.0)
         self.assertEqual(controller.state.entry_speed, 40.0)
 
+    def test_start_gate_entry_before_first_sample_continues_without_forward_snap(self) -> None:
+        samples = (
+            RouteSample((0.0, 113.5, 8.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 0.0),
+            RouteSample((0.0, 120.0, 8.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 6.5),
+            RouteSample((0.0, 200.0, 8.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 86.5),
+        )
+        route = HighwayRoute(
+            "start-gate",
+            samples,
+            (HighwayGate("start", 6.5, 100.0), HighwayGate("next", 86.5, 100.0)),
+            25.0,
+            300.0,
+            20.0,
+        )
+        projection = project_route(samples, Vec3(0, 95.0, 8.0))
+        self.assertAlmostEqual(projection.distance, -18.5)
+        self.assertEqual(projection.position, Vec3(0, 95.0, 8.0))
+
+        controller = HighwayTraversalController()
+        flight = FlightState(
+            position=Vec3(0, 95.0, 8.0),
+            velocity=Vec3(0, 40.0, 0),
+            forward_speed=40.0,
+        )
+        initial_position = Vec3(flight.position)
+        hulls = {"start": (100.0, 100.0), "next": (100.0, 100.0)}
+        self.update(controller, flight, route, 0.0, hulls=hulls)
+        self.assertTrue(controller.traversing)
+        self.assertEqual(flight.position, initial_position)
+
+        self.update(controller, flight, route, 0.1, hulls=hulls)
+
+        self.assertAlmostEqual(flight.position.y - initial_position.y, 4.2, places=3)
+        self.assertLess(flight.position.y, 100.0)
+
     def test_entry_requires_ship_forward_within_45_degrees_of_local_route_tangent(self) -> None:
         route = self.route()
         controller = HighwayTraversalController()
