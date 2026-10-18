@@ -3,6 +3,8 @@
 ## Zentrale Laufzeitobjekte
 `TargetManager` ist die einzige Quelle für registrierte interaktive Instanzen und die aktuelle Auswahl. Die Instanz-ID ist eindeutig; `asset_id` darf bei mehreren Instanzen desselben Assets gleich sein. Ein `TargetObject` hält Anzeigename, Kategorie, Position, Kollisionsradius, Interaktivität, Targetability, Fraktion, Aktivitäts-/Zerstörungsstatus, Scene-Node-Referenz und optional den Laufzeit-Schadensstatus. `interactive` bleibt für Interaktion und Trefferregeln erhalten; `targetable` bestimmt separat, ob die Instanz als ausgewähltes/gelocktes Ziel erworben werden kann (Standard: `True`). Das eigene Spielerschiff ist `targetable=False`, bleibt aber interaktiv. Testwürfel werden nicht registriert.
 
+Jedes platzierte Highway Gate wird als eigene interaktive, targetable Weltinstanz mit stabiler Instanz-ID und Kategorie `highway_gate` registriert. Der gemeinsame TargetManager muss es über 3D-Ray-Auswahl und die direkte ID-Auswahl erwerben können. Routenverfügbarkeit ist ein separater Zustand: ein beschädigtes Gate bleibt auswählbar, auch wenn es keine Durchfahrt erlaubt. Auswahl allein startet keine Highway-Einfahrt und erteilt keine Interaktionsfreigabe. Ein persistent bei null Hülle verborgenes Gate bleibt als Laufzeitinstanz erhalten; eine spätere ID-basierte Objektliste kann es weiterhin aufführen.
+
 Schilde und Hülle sind Laufzeitwerte in `DamageSystem`, nicht in der gemeinsam genutzten Assetdefinition. Der Ziel-Datensatz referenziert bei Schaden geeigneten Objekten deren Status. Die `configs.damage`-Maximalwerte des `interceptor_mk1` werden beim Erzeugen der Spielerinstanz geladen; Platzhalterwerte sind ausdrücklich Testdaten.
 
 ## 3D-Auswahl
