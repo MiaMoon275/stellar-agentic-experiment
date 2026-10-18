@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
 from typing import Any
 
-from game.scales import minimum_highway_passage_radius
+from game.scales import default_highway_gate_straight_length, minimum_highway_passage_radius
 
 
 class AssetLoadError(ValueError):
@@ -108,6 +108,9 @@ class MapHighwayInstance:
     max_speed: float
     acceleration: float
     gates: tuple[MapHighwayGateInstance, ...]
+    gate_straight_length: float
+    curve_strength: float
+    additional_arcs: int
 
 
 @dataclass(frozen=True)
@@ -537,7 +540,9 @@ def _load_map_highways(root: Path, values: Any, definition_path: Path) -> tuple[
     for highway_index, value in enumerate(values):
         context = f"{definition_path}: highways[{highway_index}]"
         required = {"instance_id", "gate_asset_id", "max_speed", "acceleration", "gates"}
-        if not isinstance(value, dict) or set(value) != required:
+        optional = {"gate_straight_length", "curve_strength", "additional_arcs"}
+        if (not isinstance(value, dict) or not required <= set(value)
+            or set(value) - required - optional):
             raise AssetLoadError(f"Ungültige Highway-Instanz in {context}")
         instance_id = value["instance_id"]
         asset_id = value["gate_asset_id"]
@@ -548,6 +553,15 @@ def _load_map_highways(root: Path, values: Any, definition_path: Path) -> tuple[
         for field in ("max_speed", "acceleration"):
             if not _is_finite_number(value[field]) or value[field] <= 0.0:
                 raise AssetLoadError(f"Ungültiger positiver Wert {field} in {context}")
+        gate_straight_length = value.get("gate_straight_length", default_highway_gate_straight_length())
+        curve_strength = value.get("curve_strength", 1.0)
+        additional_arcs = value.get("additional_arcs", 0)
+        if not _is_finite_number(gate_straight_length) or gate_straight_length <= 0.0:
+            raise AssetLoadError(f"Ungültiger positiver Wert gate_straight_length in {context}")
+        if not _is_finite_number(curve_strength) or curve_strength <= 0.0:
+            raise AssetLoadError(f"Ungültiger positiver Wert curve_strength in {context}")
+        if type(additional_arcs) is not int or additional_arcs < 0:
+            raise AssetLoadError(f"Ungültiger nichtnegativer Ganzzahlwert additional_arcs in {context}")
         raw_gates = value["gates"]
         if not isinstance(raw_gates, list) or len(raw_gates) < 2:
             raise AssetLoadError(f"Highway benötigt mindestens zwei Gates in {context}")
@@ -579,7 +593,10 @@ def _load_map_highways(root: Path, values: Any, definition_path: Path) -> tuple[
             load_highway_gate_definition(root, asset_id)
             loaded_assets.add(asset_id)
         seen_ids.add(instance_id)
-        instances.append(MapHighwayInstance(instance_id, asset_id, value["max_speed"], value["acceleration"], tuple(gates)))
+        instances.append(MapHighwayInstance(
+            instance_id, asset_id, value["max_speed"], value["acceleration"], tuple(gates),
+            gate_straight_length, curve_strength, additional_arcs,
+        ))
     return tuple(instances)
 
 

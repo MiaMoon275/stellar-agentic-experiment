@@ -184,7 +184,7 @@ Packages follow verified assets and system dependencies. Integrate them sequenti
 - **Definition of done:** Flight steering, cursor, HUD and P17 target results agree in automated and visible checks; report any desktop-only limitations; close by review round 3.
 
 ## P19 - Multi-system assets and pathfinding
-- **Status:** First Highway geometry step implemented: gate-asset validation, schema-v3 highway instances, pure deterministic route samples/frames and selectable placed gate instances. `sol` contains one approach gate followed by the authored three-gate loop. Path planning and traversal remain planned; formal P19 review counter: 0/3.
+- **Status:** First Highway geometry step implemented: gate-asset validation, schema-v3 highway instances, pure deterministic route samples/frames, per-highway straight-corridor/curve-shape settings and selectable placed gate instances. `sol` contains one approach gate followed by the authored three-gate loop. Path planning and traversal remain planned; formal P19 review counter: 0/3.
 - **Goal:** Add versioned system content and estimated-travel-time route planning across gates/highways with intermediate stops and obstacle-aware flyable routes.
 - **Owner:** Panda3D Architecture & Integration Engineer; agree the world-rule data contract with Ship & Gameplay before implementation.
 - **Relevant documents:** [Asset Systems](asset-system.md), [Navigation and Autopilot](navigation-and-autopilot.md), [Architecture](architecture.md), [Test World and Rendering](test-world-and-rendering.md).

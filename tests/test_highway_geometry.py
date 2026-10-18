@@ -59,6 +59,41 @@ class HighwayGeometryTests(unittest.TestCase):
             expected = gate_forward(gate.rotation_degrees)
             self.assertGreater(sum(a * b for a, b in zip(sample.tangent, expected)), 0.99)
 
+    def test_straight_gate_corridors_extend_on_both_sides_with_authored_tangents(self) -> None:
+        gates = (
+            RouteGate((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+            RouteGate((100.0, 100.0, 0.0), (0.0, 0.0, 0.0)),
+        )
+        straight_length = 8.0
+        samples = build_route(gates, gate_straight_length=straight_length)
+        for point in (
+            (0.0, -straight_length, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, straight_length, 0.0),
+            (100.0, 100.0 - straight_length, 0.0),
+            (100.0, 100.0, 0.0),
+            (100.0, 100.0 + straight_length, 0.0),
+        ):
+            sample = next(item for item in samples if item.position == point)
+            self.assertAlmostEqual(sample.tangent[1], 1.0, places=6)
+            self.assertAlmostEqual(sample.tangent[0], 0.0, places=6)
+
+    def test_curve_strength_and_additional_arcs_change_only_the_intergate_curve(self) -> None:
+        gates = (
+            RouteGate((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+            RouteGate((100.0, 100.0, 0.0), (0.0, 0.0, 0.0)),
+        )
+        baseline = build_route(gates)
+        stronger = build_route(gates, curve_strength=1.5)
+        arced = build_route(gates, additional_arcs=1)
+        self.assertNotEqual(baseline[16].position, stronger[16].position)
+        self.assertNotEqual(baseline[16].position, arced[32].position)
+        self.assertEqual(arced, build_route(gates, additional_arcs=1))
+        self.assertEqual(arced[0].position, gates[0].position)
+        self.assertEqual(arced[-1].position, gates[-1].position)
+        self.assertAlmostEqual(arced[0].tangent[1], 1.0, places=6)
+        self.assertAlmostEqual(arced[-1].tangent[1], 1.0, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

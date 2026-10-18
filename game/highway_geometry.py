@@ -23,45 +23,53 @@ class RouteSample:
     distance: float
 
 
-def build_route(gates: tuple[RouteGate, ...] | list[RouteGate], samples_per_segment: int = 64) -> tuple[RouteSample, ...]:
-    """Sample an open Hermite route and parallel-transport a roll-aware frame."""
+def build_route(
+    gates: tuple[RouteGate, ...] | list[RouteGate],
+    samples_per_segment: int = 64,
+    *,
+    gate_straight_length: float = 0.0,
+    curve_strength: float = 1.0,
+    additional_arcs: int = 0,
+) -> tuple[RouteSample, ...]:
+    """Sample an open route with straight gate corridors and transported frames."""
     if len(gates) < 2:
         raise ValueError("A highway route requires at least two gates")
     if type(samples_per_segment) is not int or samples_per_segment < 2:
         raise ValueError("samples_per_segment must be an integer of at least two")
+    if not math.isfinite(gate_straight_length) or gate_straight_length < 0.0:
+        raise ValueError("gate_straight_length must be finite and nonnegative")
+    if not math.isfinite(curve_strength) or curve_strength <= 0.0:
+        raise ValueError("curve_strength must be finite and positive")
+    if type(additional_arcs) is not int or additional_arcs < 0:
+        raise ValueError("additional_arcs must be a nonnegative integer")
     if any(_distance(left.position, right.position) <= 0.0 for left, right in zip(gates, gates[1:])):
         raise ValueError("Consecutive highway gate centers must differ")
     centers = [gate.position for gate in gates]
     tangents = [_gate_forward(gate.rotation_degrees) for gate in gates]
-    derivatives = []
-    for index, tangent in enumerate(tangents):
-        neighbors = []
-        if index:
-            neighbors.append(_distance(centers[index - 1], centers[index]))
-        if index + 1 < len(centers):
-            neighbors.append(_distance(centers[index], centers[index + 1]))
-        derivatives.append(_scale(tangent, sum(neighbors) / len(neighbors)))
+    first_start = _sub(centers[0], _scale(tangents[0], gate_straight_length))
+    raw: list[tuple[Vector3, Vector3, float]] = [(first_start, tangents[0], 0.0)]
 
-    raw: list[tuple[Vector3, Vector3, float]] = []
-    for segment in range(len(gates) - 1):
-        start = centers[segment]
-        end = centers[segment + 1]
-        start_tangent = tangents[segment]
-        end_tangent = tangents[segment + 1]
-        chord = _sub(end, start)
-        if (
-            _dot(start_tangent, end_tangent) < -0.999999
-            and abs(_dot(_normalize(chord), start_tangent)) < 1e-6
-        ):
-            arc = _semicircle_samples(start, end, start_tangent, samples_per_segment)
-            raw.extend((point, tangent, segment + fraction) for point, tangent, fraction in arc)
-            continue
-        for step in range(samples_per_segment + (segment == len(gates) - 2)):
-            t = step / samples_per_segment
-            position, derivative = _hermite(start, end, derivatives[segment], derivatives[segment + 1], t)
-            if _length(derivative) <= 1e-12:
-                derivative = _sub(end, start)
-            raw.append((position, _normalize(derivative), segment + t))
+    def append_straight(start: Vector3, end: Vector3, tangent: Vector3, route_t: float) -> None:
+        if _distance(start, end) <= 1e-12:
+            return
+        for step in range(1, samples_per_segment + 1):
+            fraction = step / samples_per_segment
+            position = _add(start, _scale(_sub(end, start), fraction))
+            raw.append((position, tangent, route_t))
+
+    current = first_start
+    for index, (center, tangent) in enumerate(zip(centers, tangents)):
+        gate_exit = _add(center, _scale(tangent, gate_straight_length))
+        append_straight(current, center, tangent, float(index))
+        append_straight(center, gate_exit, tangent, float(index))
+        current = gate_exit
+        if index + 1 < len(gates):
+            next_entry = _sub(centers[index + 1], _scale(tangents[index + 1], gate_straight_length))
+            raw.extend(_curve_segment_samples(
+                current, next_entry, tangent, tangents[index + 1], index,
+                samples_per_segment, curve_strength, additional_arcs,
+            ))
+            current = next_entry
 
     frame_ups: list[Vector3] = []
     previous_tangent: Vector3 | None = None
@@ -102,6 +110,71 @@ def build_route(gates: tuple[RouteGate, ...] | list[RouteGate], samples_per_segm
         samples.append(RouteSample(position, tangent, _normalize(up), distance))
         previous_position = position
     return tuple(samples)
+
+
+def _curve_segment_samples(
+    start: Vector3,
+    end: Vector3,
+    start_tangent: Vector3,
+    end_tangent: Vector3,
+    segment: int,
+    samples_per_segment: int,
+    curve_strength: float,
+    additional_arcs: int,
+) -> list[tuple[Vector3, Vector3, float]]:
+    chord = _sub(end, start)
+    chord_length = _length(chord)
+    if chord_length <= 1e-12:
+        if _dot(start_tangent, end_tangent) > 1.0 - 1e-9:
+            return []
+        raise ValueError("Straight gate corridors leave no room for a tangent-continuous curve")
+    chord_direction = _scale(chord, 1.0 / chord_length)
+    if (
+        curve_strength == 1.0
+        and additional_arcs == 0
+        and _dot(start_tangent, end_tangent) < -0.999999
+        and abs(_dot(chord_direction, start_tangent)) < 1e-6
+    ):
+        return [
+            (point, tangent, segment + fraction)
+            for point, tangent, fraction in _semicircle_samples(start, end, start_tangent, samples_per_segment)
+        ][1:]
+
+    handle_length = chord_length * curve_strength
+    start_handle = _scale(start_tangent, handle_length)
+    end_handle = _scale(end_tangent, handle_length)
+    lateral = _curve_lateral(chord_direction, start_tangent, end_tangent)
+    sample_count = samples_per_segment * (additional_arcs + 1)
+    result = []
+    amplitude = chord_length * 0.5 * curve_strength
+    for step in range(1, sample_count + 1):
+        t = step / sample_count
+        position, derivative = _hermite(start, end, start_handle, end_handle, t)
+        if additional_arcs:
+            angle = 2.0 * math.pi * additional_arcs * t
+            envelope = math.sin(math.pi * t) ** 2
+            envelope_derivative = math.pi * math.sin(2.0 * math.pi * t)
+            offset = envelope * math.sin(angle)
+            offset_derivative = envelope_derivative * math.sin(angle) + envelope * math.cos(angle) * (2.0 * math.pi * additional_arcs)
+            position = _add(position, _scale(lateral, amplitude * offset))
+            derivative = _add(derivative, _scale(lateral, amplitude * offset_derivative))
+        if _length(derivative) <= 1e-12:
+            derivative = chord
+        result.append((position, _normalize(derivative), segment + t))
+    return result
+
+
+def _curve_lateral(chord_direction: Vector3, start_tangent: Vector3, end_tangent: Vector3) -> Vector3:
+    for tangent in (start_tangent, end_tangent):
+        projected = _sub(tangent, _scale(chord_direction, _dot(tangent, chord_direction)))
+        if _length(projected) > 1e-9:
+            return _normalize(projected)
+    reference = (0.0, 0.0, 1.0)
+    projected = _sub(reference, _scale(chord_direction, _dot(reference, chord_direction)))
+    if _length(projected) <= 1e-9:
+        reference = (1.0, 0.0, 0.0)
+        projected = _sub(reference, _scale(chord_direction, _dot(reference, chord_direction)))
+    return _normalize(projected)
 
 
 def gate_forward(rotation_degrees: tuple[float, float, float]) -> Vector3:

@@ -15,3 +15,9 @@ def minimum_highway_passage_radius() -> float:
     medium_width = SHIP_CLASS_ENVELOPES_M["M"][1]
     clear_gap = medium_width / 4.0
     return 1.5 * medium_width + 2.0 * clear_gap
+
+
+def default_highway_gate_straight_length() -> float:
+    """Keep a full Medium ship length centered on the gate plane while straight."""
+    medium_depth = SHIP_CLASS_ENVELOPES_M["M"][0]
+    return medium_depth / 2.0

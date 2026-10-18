@@ -15,6 +15,7 @@ from game.asset_loader import (
     load_map_definition,
     load_weapon_effect_definition,
 )
+from game.scales import default_highway_gate_straight_length
 
 
 class AssetLoaderTests(unittest.TestCase):
@@ -243,6 +244,38 @@ class AssetLoaderTests(unittest.TestCase):
             self.assertEqual(loaded.highways, ())
             self.assertEqual(loaded.highway_instances[0].gates[0].instance_id, "highway_alpha_gate_001")
             self.assertEqual(loaded.highway_instances[0].gates[1].instance_id, "highway_alpha_gate_002")
+            self.assertEqual(
+                loaded.highway_instances[0].gate_straight_length,
+                default_highway_gate_straight_length(),
+            )
+            self.assertEqual(loaded.highway_instances[0].curve_strength, 1.0)
+            self.assertEqual(loaded.highway_instances[0].additional_arcs, 0)
+            definition["highways"][0].update({
+                "gate_straight_length": 9.0,
+                "curve_strength": 1.5,
+                "additional_arcs": 2,
+            })
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            configured = load_map_definition(root, "test_map").highway_instances[0]
+            self.assertEqual(configured.gate_straight_length, 9.0)
+            self.assertEqual(configured.curve_strength, 1.5)
+            self.assertEqual(configured.additional_arcs, 2)
+            for field, invalid in (
+                ("gate_straight_length", 0.0),
+                ("curve_strength", 0.0),
+                ("additional_arcs", -1),
+                ("additional_arcs", True),
+            ):
+                with self.subTest(field=field, invalid=invalid):
+                    definition["highways"][0][field] = invalid
+                    map_path.write_text(json.dumps(definition), encoding="utf-8")
+                    with self.assertRaises(AssetLoadError):
+                        load_map_definition(root, "test_map")
+                    definition["highways"][0][field] = {
+                        "gate_straight_length": 9.0,
+                        "curve_strength": 1.5,
+                        "additional_arcs": 2,
+                    }[field]
             definition["highways"][0]["max_speed"] = 0
             map_path.write_text(json.dumps(definition), encoding="utf-8")
             with self.assertRaisesRegex(AssetLoadError, "max_speed"):

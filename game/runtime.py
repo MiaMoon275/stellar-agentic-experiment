@@ -448,7 +448,12 @@ class GameRuntime(ShowBase):
                 )
                 for gate in highway.gates
             )
-            samples = build_route(route_gates)
+            samples = build_route(
+                route_gates,
+                gate_straight_length=highway.gate_straight_length,
+                curve_strength=highway.curve_strength,
+                additional_arcs=highway.additional_arcs,
+            )
             self.highway_route_nodes[highway.instance_id] = build_highway_route_debug(self.scene_root, samples)
 
     def _create_map_skybox(self, parent: NodePath) -> NodePath | None:
