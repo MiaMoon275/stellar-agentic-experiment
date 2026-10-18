@@ -26,7 +26,7 @@ There is no current economy or mission code. Possible future boundaries are a re
 ## Open decisions
 - Goods/resource identity, units, quality, storage and mixed-cargo capacity rules.
 - Market ownership, price/quantity changes, replenishment/production and trade profitability criteria.
-- Transport and operating costs, risk representation and how these affect route choice (initial navigation route cost remains distance only).
+- Transport and operating costs, risk representation and how these affect route choice; initial route ranking uses estimated travel time but does not yet include economic or risk costs.
 - Mining resource distribution, extraction time/yield, refining recipes and station compatibility.
 - Mission/order authoring, assignment, cancellation, failure, reward and recovery rules.
 - Persistence and consistency model for inventories, markets, orders and background time advancement.
