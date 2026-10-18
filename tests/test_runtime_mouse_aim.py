@@ -284,6 +284,10 @@ class RuntimeMouseAimTests(unittest.TestCase):
             self.pointer.x += 10
             self.update_flight()
             self.assertFalse(self.runtime.highway_traversal.traversing)
+            orientation_at_exit = self.runtime.flight_state.orientation
+            self.update_flight()
+            self.assertFalse(self.runtime.highway_traversal.traversing)
+            self.assertNotEqual(self.runtime.flight_state.orientation, orientation_at_exit)
             self.runtime._set_left_mouse(False)
             self.update_flight()
             self.assertTrue(self.runtime.highway_traversal.traversing)

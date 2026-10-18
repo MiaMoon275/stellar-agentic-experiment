@@ -15,7 +15,6 @@ from game.highway_geometry import RouteSample
 
 CONVERGENCE_SECONDS = 3.0
 OVERSPEED_DECELERATION_SECONDS = 3.0
-EXIT_DECELERATION_SECONDS = 3.0
 
 
 @dataclass(frozen=True)
@@ -89,8 +88,10 @@ class HighwayTraversalController:
         active_speed_limit: float,
         ship_collision_radius: float,
         gate_hulls: Mapping[str, tuple[float, float]],
+        emergency_stop_seconds: float = 1.0,
     ) -> None:
         elapsed = max(0.0, float(dt))
+        was_traversing = self.traversing
         self._gate_hulls = gate_hulls
         route_by_id = {route.instance_id: route for route in routes}
         if self.state.route_id is not None:
@@ -108,7 +109,9 @@ class HighwayTraversalController:
                         active_speed_limit,
                     )
                 else:
-                    self._advance_route(flight, route, elapsed)
+                    self._advance_route(
+                        flight, route, elapsed, emergency_stop_seconds
+                    )
                     return
 
         if not mouse_look_active and self._try_enter(
@@ -116,7 +119,13 @@ class HighwayTraversalController:
         ):
             return
         if self.state.exit_tangent is not None:
-            self._advance_exit(flight, elapsed)
+            self._advance_exit(
+                flight,
+                elapsed,
+                active_speed_limit,
+                emergency_stop_seconds,
+                integrate_position=was_traversing,
+            )
 
     def _try_enter(
         self,
@@ -132,6 +141,12 @@ class HighwayTraversalController:
             if projection.distance_from_route <= route.capture_radius:
                 candidates.append((projection.distance_from_route, route.instance_id, route, projection))
         for _offset, _route_id, route, projection in sorted(candidates):
+            ship_forward = flight.orientation.xform(Vec3(0, 1, 0))
+            if ship_forward.lengthSquared() <= 1e-12:
+                continue
+            ship_forward.normalize()
+            if ship_forward.dot(projection.tangent) + 1e-6 < math.cos(math.radians(45.0)):
+                continue
             if not self._reentry_allowed(route, projection, gate_hulls):
                 continue
             tangent = projection.tangent
@@ -208,7 +223,13 @@ class HighwayTraversalController:
             and not _gate_is_full(gate_hulls.get(gate.instance_id))
         ), None)
 
-    def _advance_route(self, flight: FlightState, route: HighwayRoute, dt: float) -> None:
+    def _advance_route(
+        self,
+        flight: FlightState,
+        route: HighwayRoute,
+        dt: float,
+        emergency_stop_seconds: float,
+    ) -> None:
         old_position = Vec3(flight.position)
         self.state.convergence_elapsed = min(
             CONVERGENCE_SECONDS, self.state.convergence_elapsed + dt
@@ -228,7 +249,13 @@ class HighwayTraversalController:
                 0.0 if speed <= 1e-9
                 else (route.length - previous_distance) / speed
             )
-            self._advance_exit(flight, max(0.0, dt - travel_time))
+            self._advance_exit(
+                flight,
+                max(0.0, dt - travel_time),
+                flight.speed_limit,
+                emergency_stop_seconds,
+                integrate_position=True,
+            )
             return
         self.state.distance = max(0.0, next_distance)
         projection = project_route(route.samples, self.state.distance)
@@ -300,25 +327,53 @@ class HighwayTraversalController:
         flight.forward_speed = speed
         flight.strafe_velocity = Vec3(0, 0, 0)
 
-    def _advance_exit(self, flight: FlightState, dt: float) -> None:
+    def _advance_exit(
+        self,
+        flight: FlightState,
+        dt: float,
+        active_speed_limit: float,
+        emergency_stop_seconds: float,
+        *,
+        integrate_position: bool,
+    ) -> None:
         tangent = self.state.exit_tangent
         if tangent is None:
             return
         old_position = Vec3(flight.position)
-        self.state.exit_elapsed = min(EXIT_DECELERATION_SECONDS, self.state.exit_elapsed + dt)
-        if self.state.exit_speed > self.state.exit_speed_limit:
-            fraction = self.state.exit_elapsed / EXIT_DECELERATION_SECONDS
-            speed = self.state.exit_speed + (
-                self.state.exit_speed_limit - self.state.exit_speed
-            ) * fraction
-        else:
-            speed = self.state.exit_speed
-        flight.velocity = tangent * speed
-        flight.forward_speed = speed
-        flight.strafe_velocity = Vec3(0, 0, 0)
-        flight.position = old_position + flight.velocity * dt
-        flight.displacement = flight.position - old_position
-        if self.state.exit_elapsed >= EXIT_DECELERATION_SECONDS:
+        self.state.exit_speed_limit = max(0.0, active_speed_limit)
+        current_speed = flight.velocity.length()
+        if self.state.exit_speed <= self.state.exit_speed_limit or current_speed <= self.state.exit_speed_limit:
+            if integrate_position:
+                flight.position += flight.velocity * dt
+                flight.displacement = flight.velocity * dt
+            self.state.exit_tangent = None
+            return
+        elapsed_before = self.state.exit_elapsed
+        self.state.exit_elapsed += dt
+        braking_seconds = max(1e-6, emergency_stop_seconds)
+        deceleration = self.state.exit_speed / braking_seconds
+        target_speed = max(
+            self.state.exit_speed_limit,
+            self.state.exit_speed - deceleration * self.state.exit_elapsed,
+        )
+        if current_speed > target_speed:
+            flight.velocity *= target_speed / current_speed
+            local_velocity = flight.orientation.conjugate().xform(flight.velocity)
+            flight.forward_speed = local_velocity.y
+            flight.strafe_velocity = Vec3(local_velocity.x, 0.0, local_velocity.z)
+        if integrate_position:
+            speed_before = max(
+                self.state.exit_speed_limit,
+                self.state.exit_speed - deceleration * elapsed_before,
+            )
+            average_speed = (speed_before + target_speed) * 0.5
+            flight.position = old_position + tangent * average_speed * dt
+            flight.displacement = flight.position - old_position
+        elif dt > 0.0:
+            corrected_displacement = flight.velocity * dt
+            flight.position += corrected_displacement - flight.displacement
+            flight.displacement = corrected_displacement
+        if flight.velocity.length() <= self.state.exit_speed_limit + 1e-6:
             self.state.exit_tangent = None
 
     def _clear_route(self) -> None:

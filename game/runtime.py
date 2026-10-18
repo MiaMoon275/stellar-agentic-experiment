@@ -773,10 +773,7 @@ class GameRuntime(ShowBase):
             mouse_aim_y=mouse_aim_y,
         )
         previous_velocity = Vec3(self.flight_state.velocity)
-        if (
-            not self.highway_traversal.traversing
-            and self.highway_traversal.state.exit_tangent is None
-        ):
+        if not self.highway_traversal.traversing:
             update_flight(self.flight_state, controls, dt, self.flight_config)
         gate_hulls = {
             gate_id: (state.hull, state.maximum_hull)
@@ -791,6 +788,7 @@ class GameRuntime(ShowBase):
             active_speed_limit=self.flight_state.speed_limit,
             ship_collision_radius=self.ship_collision_radius,
             gate_hulls=gate_hulls,
+            emergency_stop_seconds=self.flight_config.emergency_stop_seconds,
         )
         if dt > 0.0:
             self._actual_acceleration = (self.flight_state.velocity - previous_velocity) / dt

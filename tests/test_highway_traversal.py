@@ -74,6 +74,52 @@ class HighwayTraversalTests(unittest.TestCase):
         self.assertAlmostEqual(flight.velocity.dot(Vec3(0, 1, 0)), 40.0)
         self.assertEqual(controller.state.entry_speed, 40.0)
 
+    def test_entry_requires_ship_forward_within_45_degrees_of_local_route_tangent(self) -> None:
+        route = self.route()
+        controller = HighwayTraversalController()
+        backward_orientation = LQuaternionf()
+        backward_orientation.setFromAxisAngle(180.0, Vec3(0, 0, 1))
+        flight = FlightState(
+            position=Vec3(0, 200, 0),
+            velocity=Vec3(0, 40, 0),
+            orientation=backward_orientation,
+        )
+
+        self.update(controller, flight, route, 0.0)
+
+        self.assertFalse(controller.traversing)
+        flight.orientation = LQuaternionf()
+        flight.orientation.setFromAxisAngle(45.0, Vec3(0, 0, 1))
+        self.update(controller, flight, route, 0.0)
+        self.assertTrue(controller.traversing)
+
+        outside_controller = HighwayTraversalController()
+        outside_flight = FlightState(
+            position=Vec3(0, 200, 0), velocity=Vec3(0, 40, 0)
+        )
+        outside_flight.orientation.setFromAxisAngle(46.0, Vec3(0, 0, 1))
+        self.update(outside_controller, outside_flight, route, 0.0)
+        self.assertFalse(outside_controller.traversing)
+
+    def test_entry_alignment_uses_local_tangent_on_a_steep_route(self) -> None:
+        samples = (
+            RouteSample((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0), 0.0),
+            RouteSample((0.0, 0.0, 1000.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0), 1000.0),
+        )
+        route = HighwayRoute("steep", samples, (), 10.0, 100.0, 10.0)
+        orientation = LQuaternionf()
+        orientation.setFromAxisAngle(90.0, Vec3(1, 0, 0))
+        flight = FlightState(
+            position=Vec3(0, 0, 200),
+            velocity=Vec3(0, 0, 40),
+            orientation=orientation,
+        )
+        controller = HighwayTraversalController()
+
+        self.update(controller, flight, route, 0.0)
+
+        self.assertTrue(controller.traversing)
+
     def test_lateral_offset_and_velocity_converge_with_route_orientation_in_three_seconds(self) -> None:
         route = self.route()
         controller = HighwayTraversalController()
@@ -145,16 +191,44 @@ class HighwayTraversalTests(unittest.TestCase):
         self.update(controller, flight, route, 0.0)
         start = Vec3(flight.position)
 
-        self.update(controller, flight, route, 1.5, mouse_look=True, active_limit=80.0)
+        self.update(controller, flight, route, 0.1, mouse_look=True, active_limit=80.0)
 
         self.assertFalse(controller.traversing)
-        self.assertAlmostEqual(flight.forward_speed, 120.0)
+        self.assertAlmostEqual(flight.forward_speed, 144.0)
         self.assertAlmostEqual(flight.position.x, start.x)
         self.assertGreater(flight.position.y, start.y)
         self.assertAlmostEqual(flight.velocity.x, 0.0)
         self.assertAlmostEqual(flight.velocity.z, 0.0)
-        self.update(controller, flight, route, 1.5, mouse_look=True, active_limit=80.0)
+        self.update(controller, flight, route, 0.4, mouse_look=True, active_limit=80.0)
         self.assertAlmostEqual(flight.forward_speed, 80.0)
+
+    def test_end_gate_exit_releases_traversal_and_carries_speed_correction(self) -> None:
+        route = self.route(max_speed=300.0, acceleration=0.0)
+        controller = HighwayTraversalController()
+        flight = FlightState(
+            position=Vec3(0, 900, 0), velocity=Vec3(0, 200, 0), forward_speed=200.0
+        )
+        self.update(controller, flight, route, 0.0)
+
+        self.update(controller, flight, route, 1.0, active_limit=80.0)
+
+        self.assertFalse(controller.traversing)
+        self.assertAlmostEqual(flight.position.y, 1075.0, places=3)
+        self.assertAlmostEqual(flight.forward_speed, 100.0)
+        self.assertIsNotNone(controller.state.exit_tangent)
+
+    def test_exit_does_not_accelerate_when_already_below_ship_maximum(self) -> None:
+        route = self.route(max_speed=300.0, acceleration=0.0)
+        controller = HighwayTraversalController()
+        flight = FlightState(position=Vec3(0, 200, 0), velocity=Vec3(0, 40, 0), forward_speed=40.0)
+        self.update(controller, flight, route, 0.0)
+
+        self.update(controller, flight, route, 0.1, mouse_look=True, active_limit=80.0)
+
+        self.assertFalse(controller.traversing)
+        self.assertAlmostEqual(flight.forward_speed, 40.0)
+        self.assertIsNone(controller.state.exit_tangent)
+        self.assertGreater(flight.position.y, 200.0)
 
     def test_damaged_gate_ejects_at_exact_preceding_gate_offset_and_blocks_recapture(self) -> None:
         route = self.route()
