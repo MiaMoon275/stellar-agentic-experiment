@@ -60,7 +60,7 @@ flowchart TD
 - **Planned, not present:** moving-target velocity providers and lead consumers, multi-system path planning and autopilot, general interaction authorization, NPC AI and persistent/background world simulation, economy and quests, Django/backend integration, and multiplayer server/networking. NPCs can later use the shared highway traversal controller, but no NPC runtime exists. The current runtime lead is limited to explicitly stationary asteroid targets.
 - **Not yet decided:** balanced combat tunings, weapon-level scaling, cargo units beyond the current abstract capacity measure, and later gameplay systems. Energy/recovery rates and the three-second shield delay are prototype rules/configuration, not approved balance tuning.
 
-The viewer uses Tkinter for its interface and embeds a Panda3D render window. The planned standalone Map Editor uses the same UI/rendering split; the game HUD and in-game windows use Panda3D DirectGUI.
+The viewer uses Tkinter for its interface and embeds a Panda3D render window. The planned standalone Map Editor lives under `map-editor/` and starts from `map-editor/editor.py`; it uses the same UI/rendering split, imports reusable game-owned data/domain APIs, and does not start the game runtime. The game HUD and in-game windows use Panda3D DirectGUI. Shared renderer-independent rules and data contracts may be narrowly refactored for runtime, editor and future server consumers; multiplayer technology remains undecided.
 
 ## Recommended development order
 1. Verify asset paths, OBJ/texture rendering, axes and anchor integration.

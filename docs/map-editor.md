@@ -2,7 +2,7 @@
 
 ## Purpose and authority
 
-The Map Editor is a standalone authoring application for the game's galaxy and map data. Its entry point is `editor.py`. It must reflect the current implemented game systems, not create editor-only substitutes for missing gameplay systems.
+The Map Editor is a standalone authoring application for the game's galaxy and map data. Its project directory is `map-editor/`, with `map-editor/editor.py` as its entry point when launched from the repository root. It must reflect the current implemented game systems, not create editor-only substitutes for missing gameplay systems.
 
 This document defines the editor's product scope and authoring rules. The domain documents remain authoritative for gameplay data and behavior. A design in this document does not mean that its editor or game feature is implemented. When requirements conflict, resolve them in [Decisions and Open Questions](decisions-and-open-questions.md) before implementation.
 
@@ -10,12 +10,15 @@ At the end of an implementation package, update the editor only when that packag
 
 ## Architecture
 
-- Launch the editor from the repository root using the separate `editor.py` entry point. It must not require the player simulation, NPC runtime, combat loop or flight controls to run.
+- Launch the editor from the repository root using `python map-editor/editor.py`. Editor-specific UI, selection, history and viewport orchestration live under `map-editor/`; shared domain/data functionality remains in its owning project modules. Resolve the project root from the entry-point location, not from an assumed working directory.
+- The editor must not import or instantiate the game runtime, player simulation, NPC runtime, combat loop or flight controls. It calls only the shared game functions it needs for map/asset discovery, validation, metadata and route geometry, and reads/writes the central project assets and map files in place.
 - Reuse the game's Panda3D `ShowBase`, asset loading, model pipeline, lighting, skybox and relevant scene presentation. Keep authoritative map data separate from `NodePath` presentation and UI state.
 - Build editor panels, menus, lists, dialogs and property controls with Tkinter. Panda3D owns only the 3D rendering viewport; do not use DirectGUI for editor controls.
 - Follow the integration pattern in `model-viewer.py`: create a Tk root and viewport frame, create the Panda3D window as an undecorated child of that frame, resize it with the frame, and advance Panda tasks from the Tk event loop. Keep the Tk main loop authoritative for editor UI and close both toolkits cleanly.
 - This is a tooling-specific exception. The game HUD and in-game windows continue to use Panda3D DirectGUI; Tkinter must not become a game runtime UI dependency.
 - Reuse the existing validated asset definitions and map rendering wherever they cover the supported editor content. Do not create a second object or navigation rules implementation.
+- Before building editor workflows, prepare the smallest shared APIs needed by more than one consumer. Keep map schemas, validation and deterministic game rules independent of Tkinter, `ShowBase`, `NodePath` and process-global runtime state; separate these from file/resource I/O and renderer-specific presentation. The runtime and editor use the same authoritative definitions and calculations. A future server may reuse the domain/data APIs without depending on editor UI or Panda3D presentation; this does not select multiplayer technology.
+- Existing renderer-independent functionality such as `game/highway_geometry.py` should be reused as-is unless a concrete consumer need exposes a boundary that requires refactoring. Do not refactor unrelated systems or create speculative general-purpose frameworks.
 - The editor may preview current map presentation without instantiating unrelated gameplay systems. Preview-only gizmos, grids and route lines must remain editor presentation and must not be saved as game objects.
 
 ## Feature boundary
@@ -89,11 +92,11 @@ The editor schema keeps `galaxy_position` as the field name with integer XYZ gri
 
 ## Current status and acceptance
 
-No Map Editor is currently implemented. The existing `sol` map is schema v3, has `galaxy_position: (0, 0, 0)`, ten asteroid instances, one four-gate Highway and an equirectangular skybox. Existing schemas and index-derived Highway Gate IDs describe the current runtime only; they are not the editor's compatibility contract.
+No Map Editor is currently implemented. The existing `sol` map is schema v3, has `galaxy_position: (0, 0, 0)`, ten asteroid instances, one four-gate Highway and an equirectangular skybox. Existing schemas and index-derived Highway Gate IDs describe the current runtime only; they are not the editor's compatibility contract. The editor will live under `map-editor/` and use shared game-owned data/domain APIs; its renderer and UI remain tool-specific.
 
 The editor is ready for its initial release when:
 
-- `editor.py` opens without starting gameplay and can discover, create, edit, save and delete maps.
+- `python map-editor/editor.py` opens without starting gameplay and can discover, create, edit, save and delete maps.
 - Galaxy positions are integer XYZ grid cells at the same scale; duplicate XY occupancy is rejected regardless of z, and map movement persists.
 - Skyboxes are selectable per map and preview through the game's current rendering path.
 - The 3D editor can inspect and edit supported asteroid instances and create, edit and delete Highways and their Gates.
