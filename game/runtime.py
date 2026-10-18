@@ -1621,7 +1621,7 @@ class GameRuntime(ShowBase):
     def _assert_scene(self) -> None:
         assembly: ShipAssembly = resolve_interceptor_assembly(self.project_root)
         expected_ids = tuple(module.anchor_id for module in assembly.modules)
-        if self.map_definition.id != START_MAP_ID or self.map_definition.galaxy_position != (0, 0):
+        if self.map_definition.id != START_MAP_ID or self.map_definition.galaxy_position != (0, 0, 0):
             raise AssertionError("Start-Map-ID oder Galaxy-Position weicht von der geladenen Map ab")
         if any((self.map_definition.fields, self.map_definition.stargates,
                 self.map_definition.stations, self.map_definition.highways)):

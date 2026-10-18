@@ -112,7 +112,7 @@ class AssetLoaderTests(unittest.TestCase):
 
         map_definition = load_map_definition(project_root, "sol")
 
-        self.assertEqual(map_definition.galaxy_position, (0, 0))
+        self.assertEqual(map_definition.galaxy_position, (0, 0, 0))
         self.assertIsNone(map_definition.faction_id)
         self.assertEqual(
             (map_definition.fields, map_definition.stargates, map_definition.stations, map_definition.highways),
@@ -336,8 +336,20 @@ class AssetLoaderTests(unittest.TestCase):
                 "highways": [],
             }
             map_path.write_text(json.dumps(definition), encoding="utf-8")
-            self.assertEqual(load_map_definition(root, "test_map").asteroids, ())
+            loaded_map = load_map_definition(root, "test_map")
+            self.assertEqual(loaded_map.asteroids, ())
+            self.assertEqual(loaded_map.galaxy_position, (0, 0, 0))
 
+            definition["galaxy_position"] = {"x": 2, "y": -3, "z": 4}
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            self.assertEqual(load_map_definition(root, "test_map").galaxy_position, (2, -3, 4))
+
+            definition["galaxy_position"] = {"x": 2, "y": -3, "z": 4.5}
+            map_path.write_text(json.dumps(definition), encoding="utf-8")
+            with self.assertRaisesRegex(AssetLoadError, "galaxy_position"):
+                load_map_definition(root, "test_map")
+
+            definition["galaxy_position"] = {"x": 0, "y": 0}
             definition["schema_version"] = 2
             definition["asteroids"] = [
                 {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 0, "y": 0, "z": 0}},

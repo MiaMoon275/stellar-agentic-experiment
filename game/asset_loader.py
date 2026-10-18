@@ -120,7 +120,7 @@ class MapDefinition:
     name: str
     faction_id: str | None
     visible_by_default: bool
-    galaxy_position: tuple[float, float]
+    galaxy_position: tuple[int, int, int]
     fields: tuple[str, ...]
     stargates: tuple[str, ...]
     stations: tuple[str, ...]
@@ -347,10 +347,13 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
     galaxy_position = data["galaxy_position"]
     if (
         not isinstance(galaxy_position, dict)
-        or set(galaxy_position) != {"x", "y"}
-        or any(not _is_finite_number(galaxy_position[axis]) for axis in ("x", "y"))
+        or set(galaxy_position) not in ({"x", "y"}, {"x", "y", "z"})
+        or any(type(galaxy_position[axis]) is not int for axis in ("x", "y"))
+        or ("z" in galaxy_position and type(galaxy_position["z"]) is not int)
     ):
-        raise AssetLoadError(f"Ungültige galaxy_position in {definition_path}: endliche x/y-Werte erwartet")
+        raise AssetLoadError(
+            f"Ungültige galaxy_position in {definition_path}: ganzzahlige x/y/z-Werte erwartet"
+        )
 
     contents: dict[str, tuple[str, ...]] = {}
     for content_field in ("fields", "stargates", "stations"):
@@ -401,7 +404,7 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
         name=data["name"],
         faction_id=faction_id,
         visible_by_default=data["visible_by_default"],
-        galaxy_position=(galaxy_position["x"], galaxy_position["y"]),
+        galaxy_position=(galaxy_position["x"], galaxy_position["y"], galaxy_position.get("z", 0)),
         fields=contents["fields"],
         stargates=contents["stargates"],
         stations=contents["stations"],

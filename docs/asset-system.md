@@ -23,11 +23,11 @@ The player has a separate, mutable reputation value for each faction. Actions ma
 Player alignment is a separate optional state identifying the faction the player actively associates with. It is not derived from reputation. Reputation thresholds and their benefits are configurable rules. Possible benefits include displaying a faction title, NPC protection in hostile territory, discounts and access to faction-exclusive goods. The scale, thresholds, relationship vocabulary and exact effects remain to be specified before implementation.
 
 ## Maps and star systems
-A map is a scene, usually a star system, and owns static references to its contents. `galaxy_position` is a 2D location in galaxy-map space; it is independent of positions measured in the map's 3D world.
+A map is a scene, usually a star system, and owns static references to its contents. `galaxy_position` stores integer XYZ grid coordinates, independent of positions measured in the map's 3D world. Galaxy-cell occupancy is keyed only by `(x, y)`; two maps cannot share that pair even when their z coordinates differ. The Galaxy view may be rendered in 2D while retaining z for spatial geometry and gate orientation. The current runtime loader accepts both integer XYZ and legacy integer XY positions (interpreting omitted z as 0); the planned editor schema requires XYZ.
 
 Required map fields are `id`, `asset_type`, `name`, integer `schema_version`, `faction_id`, `visible_by_default`, `galaxy_position`, `fields`, `stargates`, `stations` and `highways`. In schemas v1 and v2, all four content fields are ordered lists of asset IDs. Schema v3 retains ID lists for `fields`, `stargates` and `stations`, and represents `highways` as ordered map-local instances. Empty lists are valid. The map's `faction_id` identifies its controlling faction or is `null` when unowned. Optional `skybox` is a project-relative resource path; when present it must resolve to a file and is rendered as an equirectangular environment texture. Map schema v2 may also provide fixed asteroid instances; the runtime loads their models and registers their targets and instance-local damage.
 
-The first start map has stable ID `sol` and definition path `assets/sols/sol/map.json`. Map schema v1 remains valid for existing maps with no `asteroids` field. Schema v2 adds a required `asteroids` ordered list of fixed instances; each entry requires a unique map-local `instance_id`, a typed reusable `asset_id`, and finite `{x, y, z}` `position` values in meters. V2 retains the v1 representation of `fields`, `stargates`, `stations` and `highways`. Schema v3 adds highway instances while preserving the preceding schemas. Asteroid IDs identify runtime instances, while `asset_id` identifies the shared immutable definition. The current `sol` map has no fields, stargates or stations, is unowned, and is placed at galaxy coordinate `(0, 0)`. It contains ten fixed asteroid instances and one four-gate test highway: an approach gate ahead of the player along local `+Y`, followed by the three-gate vertical loop. The player starts in this map; its galaxy coordinates are not used as 3D world coordinates. Startup flight has no map boundary or test-world collision constraints.
+The first start map has stable ID `sol` and definition path `assets/sols/sol/map.json`. Map schema v1 remains valid for existing runtime maps with no `asteroids` field. Schema v2 adds a required `asteroids` ordered list of fixed instances; each entry requires a unique map-local `instance_id`, a typed reusable `asset_id`, and finite `{x, y, z}` `position` values in meters. V2 retains the v1 representation of `fields`, `stargates`, `stations` and `highways`. Schema v3 adds highway instances while preserving the preceding schemas. Asteroid IDs identify runtime instances, while `asset_id` identifies the shared immutable definition. The current `sol` map has no fields, stargates or stations, is unowned, and uses galaxy coordinate `(0, 0, 0)`. It contains ten fixed asteroid instances and one four-gate test highway: an approach gate ahead of the player along local `+Y`, followed by the three-gate vertical loop. The player starts in this map. Startup flight has no map boundary or test-world collision constraints.
 
 ## Damageable asset persistence
 Any damageable asset definition may include the optional top-level boolean `persistent`. If it is missing or `false`, the object is destroyed and removed when current hull reaches zero. If `persistent` is `true`, the object remains present at zero hull and regenerates hull; this setting requires a finite, strictly positive `configs.recovery.hull_regeneration_rate` in hit points per second. Regeneration advances by simulation `dt`, is capped at the asset's maximum hull, and current hull remains per-instance runtime state. This common rule applies to all damageable object types; individual systems may define what a zero-hull persistent object can do while recovering.
@@ -46,7 +46,8 @@ The bundled `asteroid_mk1` reuses the existing Asteroid-Mk1 OBJ, PNG and MTL und
   "visible_by_default": true,
   "galaxy_position": {
     "x": 0,
-    "y": 0
+    "y": 0,
+    "z": 0
   },
   "fields": [],
   "stargates": [],
@@ -103,26 +104,24 @@ The meaning of `size` (radius, semi-axis or full extent), supported shape values
 Maps, NPCs and stations have a `faction_id` identifying their owning or controlling faction, or `null` for neutral/unowned objects. Apply the same meaning and reference validation across these asset types. This assignment is used by reputation, diplomacy, protection and access rules; it does not itself define those rules.
 
 ## Stargates
-A stargate is located in one map and defines a directed link to a destination map; when the connection has a fixed endpoint, it references the destination stargate instance. A reverse connection is a separate stargate link and is never inferred. A ship may use a gate only when it can reach it and satisfies the applicable travel rules.
+A Stargate is a map-local, placed instance with its own stable `instance_id`, position and stored rotation. It links to exactly one destination: either another Stargate instance in a different map or a free-space point in a destination map. No other destination object types are supported. When a Stargate is linked to another Stargate, the editor sets the two destination references to each other, forming a reciprocal pair; the two placed instances remain separately identified and stored.
 
 ```json
 {
-  "id": "gate_cool_to_outer",
-  "asset_type": "stargate",
-  "schema_version": 1,
-  "position": {
-    "x": 100,
-    "y": 0,
-    "z": 250
-  },
+  "instance_id": "gate_cool_outer",
+  "asset_id": "stargate_mk1",
+  "position": {"x": 100, "y": 0, "z": 250},
+  "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
   "destination": {
     "map_id": "map_outer_system",
-    "stargate_id": "gate_outer_to_cool"
+    "stargate_id": "gate_outer_cool"
   }
 }
 ```
 
-The connection model must decide whether two-way travel uses two directional gate assets or one shared bidirectional connection. Validate destination map and gate references and prevent invalid/self-referential connections according to the eventual rules.
+For a free-space destination, `destination` instead contains `map_id` and a finite map-local `{x, y, z}` `position`. Validate destination maps and, for gate destinations, the referenced instance and reciprocal reference. Stargate rotations use Z-up and local `+Y` forward. The Map Editor's auto-align command points local `+Y` along the 3D vector between the source and destination maps' galaxy positions. It determines roll from global `+Z` projected onto the plane perpendicular to forward; when `abs(dot(forward, +Z)) > 0.95`, it uses global `+X` as the reference. This produces heading, pitch and roll using the existing `heading`/`pitch`/`roll` convention. Auto-alignment supplies only the initial editor rotation: manual edits replace it and the final rotation is saved. There is no runtime auto-align flag. A reusable Stargate definition supplies a finite positive jump speed used while the ship waits for a preloaded destination map.
+
+Stargate transit is a distinct inter-map system, not Highway traversal. Entry conditions reuse the approved player Highway input rule: approach aligned to the stored gate rotation, then release mouse-look to enter. The ship is drawn into and moved straight through the gate; the transition can be cancelled before 500 m of passage, after which it commits and blocks ship control while HUD/UI remain active. The destination map preloads in the background. If it is not ready at commit, the ship continues straight in the source system at the gate's configured jump speed until ready. The destination entry point is far enough from the target point/gate that local objects are not initially visible; the ship continues on a straight course toward the target. A paired-gate arrival is aligned to pass directly through the target gate. Free-space arrival orientation follows the source-to-destination galaxy vector. Preserve velocity through the transition subject to the gate-frame transform, and reduce speed toward the ship's maximum flight speed near arrival. Fade the target skybox over the old one for two seconds, then release the old skybox. If loading fails, save the ship beside the source gate, report the error and pause the game. Save/load recovery during committed transit, NPC transit visuals and inactive-map simulation are later goals and depend on their respective persistence, NPC and multiplayer systems.
 
 ## Stations
 A station is a spatial object in a map and references the station model or station asset it uses. Required data includes `id`, `name`, `faction_id`, `position`, `station_asset_id` and `dockable`.

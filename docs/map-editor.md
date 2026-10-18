@@ -22,7 +22,7 @@ At the end of an implementation package, update the editor only when that packag
 
 The editor is a complete world editor over time, but its active feature set is limited to game features that have been implemented and whose data is relevant to map authoring. Extend it when those features are completed; do not claim planned systems as editor capabilities.
 
-The current project has map-authored asteroid instances, per-map skyboxes, highway instances, highway-gate instances and deterministic highway route geometry. Player traversal on the `sol` highway is implemented, but general route planning, multi-map autopilot and generic interaction authorization are not. The editor may create, delete and edit maps and highways, including individual highway gates and highway configuration. Editing route data updates the route visualization; it does not itself implement or change traversal rules.
+The current project has map-authored asteroid instances, per-map skyboxes, highway instances, highway-gate instances and deterministic highway route geometry. Player traversal on the `sol` highway is implemented, but general route planning, multi-map autopilot and generic interaction authorization are not. The editor may create, delete and edit maps and highways, including individual highway gates and highway configuration. Editing route data updates the route visualization; it does not itself implement or change traversal rules. Stargate authoring is a later extension and must use the independent Stargate data and transit system; Stargates are not Highway instances.
 
 Stargates and Highways are distinct systems and must never be conflated:
 
@@ -34,10 +34,10 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 ## Map data and Galaxy Editor
 
 - Maps are stored under `assets/sols/<map_id>/map.json`. The stable map ID identifies the map; changing its display name does not change that ID.
-- The Galaxy Editor is a 2D, fixed-cell grid. Every map has exactly one integer `(x, y)` cell, and at most one map may occupy a cell. Cell size and origin are presentation constants; panning and zooming never change authored coordinates.
-- Preserve the field name `galaxy_position`, but define both `x` and `y` as integers. They are grid coordinates, not 3D world meters. Reject non-integer values and duplicate occupied cells during validation and save.
+- The Galaxy Editor presents a 2D fixed-cell grid while retaining 3D galaxy geometry. Every map has integer `(x, y, z)` grid coordinates using the same scale on all axes. At most one map may occupy an `(x, y)` cell, regardless of z; reject duplicate XY occupancy. Cell size and origin are presentation constants; panning and zooming never change authored coordinates. Show or otherwise expose z without projecting it away from the saved data.
+- Preserve the field name `galaxy_position`; require integer `x`, `y` and `z`. They are grid coordinates, not map-local meters. Reject non-integer coordinates and duplicate occupied XY cells during validation and save.
 - Provide map creation, editing and deletion. New maps receive a unique stable ID and an available grid cell. Map properties include ID, name, faction reference, `galaxy_position`, optional skybox reference, contents and validation status. Only properties backed by implemented game data are editable.
-- Support click selection, opening a map in the 3D editor, moving a map between unoccupied cells, zoom and pan. Preserve the previous Galaxy viewport, zoom and selection when returning from a map.
+- Support click selection, opening a map in the 3D editor, moving a map between unoccupied XY cells, editing its z coordinate, zoom and pan. Preserve the previous Galaxy viewport, zoom and selection when returning from a map.
 - Display unsaved changes and make save explicit. Conflicting occupied cells must be rejected visibly; never overwrite another map implicitly.
 
 ## Map Editor content
@@ -58,6 +58,15 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - Keep gate identity independent from route order. The editor-compatible map schema must assign each gate a unique, stable map-local ID; inserting, deleting or reordering another gate must not silently change IDs. The current schema-v3 loader derives IDs from list indices; this is a current implementation detail that must not be carried into the incompatible editor schema.
 - Highway Gate assets remain reusable definitions referenced by map instances. Editing a gate instance must not silently mutate the shared gate asset.
 
+## Stargates
+
+- Stargates are separate map-local instances with unique stable `instance_id` values. Each has one destination: either a Stargate instance in another map or a free-space point in another map. No other object types are valid destinations.
+- Linking one Stargate instance to another automatically sets the reverse destination reference on the target instance. The editor validates that both references agree; no hidden runtime inference creates or changes links.
+- Provide an auto-align command that points the gate's local `+Y` forward axis along the 3D vector from its map's galaxy position to the destination map's galaxy position. Use the project's Z-up convention and the established Highway-frame up rule: project global `+Z` onto the plane perpendicular to forward; when `abs(dot(forward, +Z)) > 0.95`, use global `+X` instead. Convert this complete frame to the project's stored heading/pitch/roll representation.
+- Auto-alignment is an editor operation, not a saved/runtime mode. It initializes the gate rotation; manual rotation edits replace the generated value and the final rotation is saved in the map data.
+- For a gate-to-gate link, orient the destination gate back toward the source system so its passage axis supports a straight transit through the destination aperture. For a free-space destination, use the inter-system galaxy vector for the transit course and arrival orientation.
+- Stargate model/instance schemas, destination references and transit behavior must be implemented before Stargate editing is exposed. Do not model a Stargate as a Highway or reuse Highway route state.
+
 ## Skybox
 
 - Skybox is a per-map optional resource and is independent of map objects and route data.
@@ -76,16 +85,16 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 
 The current game loader supports map schemas v1-v3. The editor's map format is a new, incompatible baseline and starts at `schema_version: 1`; backward compatibility with the old map schemas is not required. Before the editor uses the new format, migrate the existing `sol` map and update the loader and relevant tests together. Do not introduce parallel legacy and editor formats or silently reinterpret old fields.
 
-The editor schema keeps `galaxy_position` as the field name with integer grid coordinates and represents editable map instances with stable IDs, including individual Highway Gates. Each subsequent schema version must be introduced deliberately when its data contract changes.
+The editor schema keeps `galaxy_position` as the field name with integer XYZ grid coordinates and XY-only occupancy. It represents editable map instances with stable IDs, including individual Highway Gates; Stargate instances also require unique stable IDs when their editor extension is implemented. Each subsequent schema version must be introduced deliberately when its data contract changes.
 
 ## Current status and acceptance
 
-No Map Editor is currently implemented. The existing `sol` map is schema v3, has `galaxy_position: (0, 0)`, ten asteroid instances, one four-gate Highway and an equirectangular skybox. Existing schemas and index-derived Highway Gate IDs describe the current runtime only; they are not the editor's compatibility contract.
+No Map Editor is currently implemented. The existing `sol` map is schema v3, has `galaxy_position: (0, 0, 0)`, ten asteroid instances, one four-gate Highway and an equirectangular skybox. Existing schemas and index-derived Highway Gate IDs describe the current runtime only; they are not the editor's compatibility contract.
 
 The editor is ready for its initial release when:
 
 - `editor.py` opens without starting gameplay and can discover, create, edit, save and delete maps.
-- Galaxy positions are integer grid cells, duplicate occupancy is rejected, and map movement persists.
+- Galaxy positions are integer XYZ grid cells at the same scale; duplicate XY occupancy is rejected regardless of z, and map movement persists.
 - Skyboxes are selectable per map and preview through the game's current rendering path.
 - The 3D editor can inspect and edit supported asteroid instances and create, edit and delete Highways and their Gates.
 - Highway routes match the game's deterministic geometry and update after edits.

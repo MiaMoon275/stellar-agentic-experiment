@@ -235,7 +235,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
         runtime = GameRuntime(headless=True)
         try:
             self.assertEqual(runtime.map_definition.id, "sol")
-            self.assertEqual(runtime.map_definition.galaxy_position, (0, 0))
+            self.assertEqual(runtime.map_definition.galaxy_position, (0, 0, 0))
             self.assertEqual(runtime.map_definition.highway_instances[0].instance_id, "highway_test_loop")
             self.assertEqual(
                 tuple(gate.instance_id for gate in runtime.map_definition.highway_instances[0].gates),
