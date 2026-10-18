@@ -1,5 +1,7 @@
 {
   "schema": "modelweaver.anchors.v1",
+  "type": "ship",
+  "class": "S",
   "units": "m",
   "forward": "+Y",
   "anchors": [

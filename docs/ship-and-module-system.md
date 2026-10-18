@@ -24,7 +24,7 @@ The repository contains one ship and three module types. Read measurements and o
 | Asset | Format and verified metadata |
 |---|---|
 | `content/models/ships/Interceptor-Mk1/Interceptor-Mk1.obj` | OBJ hull with matching MTL and PNG files |
-| `content/models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` | `modelweaver.anchors.v1`, meters, forward `+Y`, five anchors |
+| `content/models/ships/Interceptor-Mk1/Interceptor-Mk1.anchors.json` | `modelweaver.anchors.v1`, ship-level `type: "ship"` and `class: "S"`, meters, forward `+Y`, five anchors |
 | `assets/ships/interceptor_mk1/ship.json` | Project-relative hull, texture and anchor references, loadout and flight tuning (asset schema v1) |
 | `assets/weapon_effects/blaster_pulse/effect.json` | `weapon_effect` visual referenced by `blaster_mk1` |
 | `assets/weapon_effects/sentinel_burst/effect.json` | `weapon_effect` visual referenced by `sentinel_mk1` |

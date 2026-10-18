@@ -1,0 +1,31 @@
+{
+    "id": "default_highway_gate",
+    "schema_version": 3,
+    "name": "Highway Gate",
+    "asset_type": "highway_gate",
+    "persistent": true,
+    "model": "content/models/infrastructure/highway_gates/HighwayGate-Mk2/HighwayGate-Mk2.obj",
+    "anchors": "content/models/infrastructure/highway_gates/HighwayGate-Mk2/HighwayGate-Mk2.anchors.json",
+    "textures": {
+        "diffuse": "content/models/infrastructure/highway_gates/HighwayGate-Mk2/HighwayGate-Mk2.png"
+    },
+    "materials": {
+        "mtl": "content/models/infrastructure/highway_gates/HighwayGate-Mk2/HighwayGate-Mk2.mtl"
+    },
+    "access": {
+        "allowed_types": ["ship"],
+        "ship_classes": ["S", "M"]
+    },
+    "configs": {
+        "capture_radius": 25.0,
+        "passage_radius": 24.0,
+        "damage": {
+            "maximum_shield": 50.0,
+            "maximum_hull": 100.0
+        },
+        "recovery": {
+            "shield_regeneration_rate": 2.0,
+            "hull_regeneration_rate": 1.0
+        }
+    }
+}

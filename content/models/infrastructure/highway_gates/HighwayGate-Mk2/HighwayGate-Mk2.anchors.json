@@ -1,0 +1,30 @@
+{
+  "schema": "modelweaver.anchors.v1",
+  "type": "highway_gate",
+  "class": "M",
+  "passage_radius": 24.0,
+  "units": "m",
+  "forward": "+Y",
+  "anchors": [
+    {
+      "name": "path_center_01_M",
+      "type": "path_center",
+      "class": "M",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "forward": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ]
+}

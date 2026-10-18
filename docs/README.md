@@ -7,10 +7,11 @@ As of 2026-10-17, the repository contains a Panda3D runtime entry point, a loade
 
 ## Authority and precedence
 1. [Quality and Acceptance](quality-and-acceptance.md) defines measurable completion criteria.
-2. Each domain document defines required behavior and system boundaries.
-3. [Architecture](architecture.md) assigns responsibilities, interfaces and data flow.
-4. [Decisions and Open Questions](decisions-and-open-questions.md) separates verified facts from decisions and unresolved assumptions.
-5. [Implementation Plan](implementation-plan.md) sequences work by dependency and may not silently weaken domain requirements.
+2. [Scale Guide](scales.md) is the source of truth for model dimensions, size classes, envelopes, openings and clearances; domain and asset guides refer to these values rather than redefining them.
+3. Each domain document defines required behavior and system boundaries.
+4. [Architecture](architecture.md) assigns responsibilities, interfaces and data flow.
+5. [Decisions and Open Questions](decisions-and-open-questions.md) separates verified facts from decisions and unresolved assumptions.
+6. [Implementation Plan](implementation-plan.md) sequences work by dependency and may not silently weaken domain requirements.
 
 If documents conflict, record and resolve the discrepancy in `decisions-and-open-questions.md` before implementation. A requirement is not evidence that a feature exists; verify existing behavior in code before extending it.
 
@@ -29,6 +30,7 @@ If documents conflict, record and resolve the discrepancy in `decisions-and-open
 - [HUD and GUI](hud-and-gui.md)
 - [Window Management](window-management.md)
 - [Test World and Rendering](test-world-and-rendering.md)
+- [Scale Guide](scales.md)
 - [Debugging and Settings](debugging-and-settings.md)
 - [Implementation Plan](implementation-plan.md)
 - [Quality and Acceptance](quality-and-acceptance.md)
