@@ -41,18 +41,33 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - Preserve the field name `galaxy_position`; require integer `x`, `y` and `z`. They are grid coordinates, not map-local meters. Reject non-integer coordinates and duplicate occupied XY cells during validation and save.
 - Provide map creation, editing and deletion. New maps receive a unique stable ID and an available grid cell. Map properties include ID, name, faction reference, `galaxy_position`, optional skybox reference, contents and validation status. Only properties backed by implemented game data are editable.
 - Support click selection, opening a map in the 3D editor, moving a map between unoccupied XY cells, editing its z coordinate, zoom and pan. Preserve the previous Galaxy viewport, zoom and selection when returning from a map.
+- Galaxy selection supports Ctrl-click toggling and Shift range selection from the last selection anchor. Dragging a selection box from empty canvas space selects every map within it; dragging selected maps moves the complete selection in X/Y while preserving each map's individual Z coordinate. Validate the final group positions together against XY-only occupancy.
+- Double-clicking a map opens it. `Open Map` is available only in Galaxy view and enabled only for one selected map. `Delete` in Galaxy view deletes the selected map or maps.
 - Display unsaved changes and make save explicit. Conflicting occupied cells must be rejected visibly; never overwrite another map implicitly.
 
 ## Map Editor content
 
 - Edit one map at a time in a Panda3D 3D viewport using the game's Z-up coordinates and existing model/render pipeline.
-- Show the current map's supported objects in a selectable hierarchy. Selection through the hierarchy and viewport refers to the same stable map-local object identity.
+- Show the current map's supported objects in a selectable hierarchy. Selection through the hierarchy and viewport refers to the same stable map-local object identity. In the hierarchy, Ctrl-click toggles individual entries and Shift-click selects the range from the last selection anchor. The Inspector displays and edits only the last selected object; group actions still operate on the complete selection.
+- Dragging a selection box from empty viewport space selects all enclosed supported objects. Dragging a selected object moves the whole selection by the same translation; each object's own Z is retained unless the drag explicitly moves along Z. A Delete key action removes all selected objects.
 - Provide a top-down starting view, fixed orthographic-style views and a free camera. Camera motion is independent of object transformations.
 - Expose supported object positions and rotations numerically and in the viewport. Save transforms in the coordinate space defined by the relevant game data. Offer scale only when the game definition supports it.
-- For selected asteroid and Highway Gate instances, show a free XYZ translation gizmo in the viewport; axis drags update the shared edit state and are undoable. Keep numeric transform fields available as an alternative.
+- For selected asteroid and Highway Gate instances, show a free XYZ translation gizmo in the viewport; axis drags update the shared edit state and are undoable. Gizmo handles take picking priority over the object model. Keep the gizmo's apparent size independent of camera position and zoom. For fixed orthographic views, provide a center handle that moves along the two visible axes; free camera retains the axis handles.
+- Clicking empty map space clears object selection and shows the open map's properties in the Inspector. Display the last selected object's name below the toolbar, followed by `+ [Anzahl der ausgewählten Objekte]` when selection is multiple.
+- Inspector edits are applied when the edited control is committed with Enter, focus loss or a selection change. Validation errors remain visible and must not silently discard the user's input. Do not require an Apply button. Gate actions belong in the Inspector: move the selected gate up/down in its Highway order, and add a new gate immediately after the selected gate. Object deletion is available there for an active object selection; map deletion is available only in Galaxy view.
 - In a map view, `W`, `A`, `S` and `D` pan the camera in the current view plane. Camera movement acts on the view/target only, never on selected object transforms; text-entry focus suppresses these shortcuts.
-- Provide viewport grid, snapping, selection focus and visibility controls when applicable. Editor-only visual aids are not persisted into map data.
+- Provide selection focus and visibility controls when applicable. The View menu provides `Show Grid` and a Grid spacing selector; Snap has its own on/off control and uses exactly the displayed grid spacing. Editor-only visual aids are not persisted into map data.
+- The viewport remains correctly positioned and framed when the editor resolution or viewport size changes; resizing must not shift the map view to the right.
 - The initial editable object scope includes asteroid instances and Highway data/instances. Unsupported object classes must not be fabricated or represented as editable gameplay data.
+
+## Menus and keyboard shortcuts
+
+- **File:** New Map (`Ctrl+N`), Reload (`Ctrl+R`, with confirmation before discarding changes), Save (`Ctrl+S`).
+- **Edit:** Undo (`Ctrl+Z`), Redo (`Ctrl+Y`), Delete (`Delete`). Delete follows the active view and selection: maps in Galaxy view, supported objects in map view.
+- **Open Map:** visible only in Galaxy view and enabled only when exactly one map is selected. Double-clicking a map has the same effect.
+- **View:** In map view, Top (`Numpad 5`), Front (`Numpad 8`), Side (`Numpad 6`), Free (`Numpad -`), Focus (`Numpad +`), Show selected, Snap, Show Grid and Grid spacing. Galaxy (`F1`) and Map (`F2`) are available in both views; F2 opens the last map opened during the current editor session, if one exists.
+- **Objects:** visible only in map view; New Asteroid (`Ctrl+A`), New Highway (`Ctrl+H`) and New Gate (`Ctrl+G`).
+- Shortcuts must not trigger editor commands while a text-entry control owns focus. Gate Up/Down and context-sensitive deletion are Inspector actions rather than permanent toolbar buttons.
 
 ## Highways
 
@@ -75,12 +90,12 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 ## Skybox
 
 - Skybox is a per-map optional resource and is independent of map objects and route data.
-- Select from existing project skybox assets, preview the choice using the game's renderer, and report missing or unloadable resources clearly. A skybox change must not mutate object positions, Highway configuration or map links.
+- Populate the per-map dropdown at editor startup and refresh it on Reload from image files discovered in the project skybox directory. Offer only formats the game's texture loader can load for its current equirectangular skybox renderer; preview the choice using that renderer and report missing or unloadable resources clearly. A skybox change must not mutate object positions, Highway configuration or map links.
 - The current runtime supports equirectangular skybox textures. Cubemaps or other formats are out of scope until the game renderer and asset schema support them.
 
 ## Editing, saving and validation
 
-- Use one change/history model for Galaxy and map editing. Undo and redo cover supported changes, including map and Highway creation/deletion, map properties, gate creation/deletion/order and object transforms.
+- Use one change/history model for Galaxy and map editing. Undo and redo cover supported changes, including map and Highway creation/deletion, map properties, gate creation/deletion/order and object transforms. A multi-object or multi-map move/delete is one undoable action.
 - Keep unsaved state visible. Saving validates the affected data before writing. A failed save must not leave a partially written map or a partially applied Galaxy change.
 - Validate unique IDs, unique occupied grid cells, supported schema fields, typed asset references, finite transforms, resource availability, valid Highway references and gate order/count, and any applicable route-geometry constraints. Report errors and warnings separately and identify the affected map or object.
 - When deleting data that has inbound references, prevent deletion and identify the references unless a future domain rule explicitly defines a confirmed cascade. Never silently break references.
@@ -102,6 +117,11 @@ The editor is ready for its initial release when:
 - Galaxy positions are integer XYZ grid cells at the same scale; duplicate XY occupancy is rejected regardless of z, and map movement persists.
 - Skyboxes are selectable per map and preview through the game's current rendering path.
 - The 3D editor can inspect and edit supported asteroid instances and create, edit and delete Highways and their Gates.
+- Explorer and viewport multi-selection follow the documented Ctrl/Shift and selection-box rules; group moves/deletes, last-selected Inspector behavior and contextual Inspector actions work consistently.
+- Inspector values apply on control commit without an Apply button; invalid input is retained and clearly reported.
+- Toolbar menus and shortcuts match the documented view-dependent commands; F2 opens the last map opened in the current session.
+- Grid display and Snap share one spacing value; the gizmo remains usable and visually stable across camera modes and zoom; empty-space clicks clear object selection.
+- Changing resolution or resizing the viewport does not shift the map view; this and the other rendering interactions receive visible desktop acceptance.
 - Highway routes match the game's deterministic geometry and update after edits.
 - Undo/redo, validation, visible unsaved state, safe saving and reload persistence cover the supported edit operations.
 - Unsupported game systems are not presented as implemented editor features.
