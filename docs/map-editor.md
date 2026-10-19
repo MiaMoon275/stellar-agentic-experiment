@@ -32,7 +32,9 @@ Stargates and Highways are distinct systems and must never be conflated:
 - A **Stargate** is an inter-map connection. Add Stargate editing and link management only when the game's Stargate data and transition behavior are implemented.
 - A **Highway** is an ordered, directed route inside one map, defined by its highway gates. It does not connect maps.
 
-Fields, factions, stations, navigation paths, navigation points and other content without implemented game definitions or behavior are outside the active editor scope. Add each only when its game-side data and behavior are sufficiently implemented for the editor to edit the real source of truth.
+Fields, factions, stations, navigation paths, navigation points and other content without implemented game definitions or behavior are outside the currently implemented editor scope. P33 explicitly adds typed Field instance and transform authoring as a data-only exception; it does not imply Field gameplay. Other content is added only when its game-side data contract is defined and the editor can edit the real source of truth.
+
+P33 extends transform authoring to stable map instances of Asteroids, Highway Gates, Stargates and Fields. This is an authoring/schema contract, not a claim that Field gameplay exists. Stargate transforms use the P31 instance/destination contract. A selected Highway is a composite route; rotating it applies a shared rotation to its ordered gates, using one explicitly documented route pivot, and does not add an independent Highway rotation field.
 
 ## Map data and Galaxy Editor
 
@@ -42,6 +44,7 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - Provide map creation, editing and deletion. New maps receive a unique stable ID and an available grid cell. Map properties include ID, name, faction reference, `galaxy_position`, optional skybox reference, contents and validation status. Only properties backed by implemented game data are editable.
 - Support click selection, opening a map in the 3D editor, moving a map between unoccupied XY cells, editing its z coordinate, zoom and pan. Preserve the previous Galaxy viewport, zoom and selection when returning from a map.
 - Galaxy selection supports Ctrl-click toggling and Shift range selection from the last selection anchor. Dragging a selection box from empty canvas space selects every map within it; dragging selected maps moves the complete selection in X/Y while preserving each map's individual Z coordinate. Validate the final group positions together against XY-only occupancy.
+- Shift-dragging a selected map duplicates the selected map group: each original moves with the pointer and each copy remains at its source map's original cell. A click or sub-threshold movement does not duplicate. Validate all resulting map positions together; the final catalog must still satisfy XY-only occupancy.
 - Double-clicking a map opens it. `Open Map` is available only in Galaxy view and enabled only for one selected map. `Delete` in Galaxy view deletes the selected map or maps.
 - Display unsaved changes and make save explicit. Conflicting occupied cells must be rejected visibly; never overwrite another map implicitly.
 
@@ -52,13 +55,19 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - Dragging a selection box from empty viewport space selects all enclosed supported objects. Dragging a selected object moves the whole selection by the same translation; each object's own Z is retained unless the drag explicitly moves along Z. A Delete key action removes all selected objects.
 - Provide a top-down starting view, fixed orthographic-style views and a free camera. Camera motion is independent of object transformations.
 - Expose supported object positions and rotations numerically and in the viewport. Save transforms in the coordinate space defined by the relevant game data. Offer scale only when the game definition supports it.
-- For selected asteroid and Highway Gate instances, show a free XYZ translation gizmo in the viewport; axis drags update the shared edit state and are undoable. Gizmo handles take picking priority over the object model. Keep the gizmo's apparent size independent of camera position and zoom. For fixed orthographic views, provide a center handle that moves along the two visible axes; free camera retains the axis handles.
+- For selected Asteroid, Highway Gate, Stargate and Field instances, show translation and Alt-selected axis-rotation gizmos in the viewport; edits update the shared edit state and are undoable. Gizmo handles take picking priority over the object model. Keep the gizmo's apparent size independent of camera position and zoom. For fixed orthographic views, provide a center translation handle that moves along the two visible axes; free camera retains the axis handles. A selected Highway is a composite transform whose rotation is applied to its gates around the documented route pivot.
+- Shift-dragging selected supported objects duplicates the selection at the original positions while moving the originals. A click or sub-threshold movement does not duplicate. Copies receive fresh unique map-local IDs; duplicating a Highway also duplicates its gates with fresh IDs, while explicitly selected descendants of a selected Highway are not copied twice. A copied Highway Gate is inserted immediately before its original in route order. The full copy-and-move result is one undoable action and is validated atomically.
+- Alt temporarily switches the transform gizmo to axis rotation for every map-authored object instance: Asteroids, Highway Gates, Stargates and Fields. A selected Highway rotates as a composite by applying the same delta rotation to its ordered gates around the documented route pivot. Rotation uses the existing Z-up heading/pitch/roll convention, with separate axis handles and no center/free-rotation handle. The arrow shafts and heads are three-dimensional so every axis arrow remains pickable in every fixed view. The center translation handle remains half its previous size while retaining a usable hit target.
+- Rotation is persisted for every supported object instance; it is not a presentation-only transform. Adding rotation to Asteroids and introducing typed Field instances requires a deliberate map-schema version transition. Stargate rotation must use the Stargate instance contract from P31. Do not expose a rotation gizmo for any instance whose transform cannot be saved and reloaded.
 - Clicking empty map space clears object selection and shows the open map's properties in the Inspector. Display the last selected object's name below the toolbar, followed by `+ [Anzahl der ausgewählten Objekte]` when selection is multiple.
 - Inspector edits are applied when the edited control is committed with Enter, focus loss or a selection change. Validation errors remain visible and must not silently discard the user's input. Do not require an Apply button. Gate actions belong in the Inspector: move the selected gate up/down in its Highway order, and add a new gate immediately after the selected gate. Object deletion is available there for an active object selection; map deletion is available only in Galaxy view.
 - In a map view, `W`, `A`, `S` and `D` pan the camera in the current view plane. Camera movement acts on the view/target only, never on selected object transforms; text-entry focus suppresses these shortcuts.
+- Holding the middle mouse button pans the current view in Galaxy and map modes; moving the pointer upward moves the view down. In Free map-camera mode, right-drag remains the orbit gesture. Pan gestures never edit authored positions.
+- Selection boxes use a high-contrast white viewport overlay drawn in front of map content. They must remain visible while dragging and must not turn a box drag into an empty-space deselection.
+- The status area identifies the active camera view, transform mode and Snap state/spacing. A Help menu lists the active shortcuts. Context menus expose only actions valid for the clicked map/object and current view.
 - Provide selection focus and visibility controls when applicable. The View menu provides `Show Grid` and a Grid spacing selector; Snap has its own on/off control and uses exactly the displayed grid spacing. Editor-only visual aids are not persisted into map data.
 - The viewport remains correctly positioned and framed when the editor resolution or viewport size changes; resizing must not shift the map view to the right.
-- The initial editable object scope includes asteroid instances and Highway data/instances. Unsupported object classes must not be fabricated or represented as editable gameplay data.
+- The current P30 baseline edits asteroid instances and Highway data/instances. P33 extends this to typed Field and P31 Stargate instances for saved transforms; unsupported gameplay behavior must not be fabricated or represented as implemented.
 
 ## Menus and keyboard shortcuts
 
@@ -66,8 +75,10 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - **Edit:** Undo (`Ctrl+Z`), Redo (`Ctrl+Y`), Delete (`Delete`). Delete follows the active view and selection: maps in Galaxy view, supported objects in map view.
 - **Open Map:** visible only in Galaxy view and enabled only when exactly one map is selected. Double-clicking a map has the same effect.
 - **View:** In map view, Top (`KP_5`), Front (`KP_Up`), Side (`KP_Right`), Free (`KP_Subtract`), Focus (`KP_Add`), Show selected, Snap, Show Grid and Grid spacing. Galaxy (`F1`) and Map (`F2`) are available in both views; F2 opens the last map opened during the current editor session, if one exists.
-- **Objects:** visible only in map view; New Asteroid (`Ctrl+A`), New Highway (`Ctrl+H`) and New Gate (`Ctrl+G`).
+- **Objects:** visible only in map view; New Asteroid (`Shift+A`), New Highway (`Shift+H`) and New Gate (`Shift+G`).
+- **Help:** show the current keyboard and mouse bindings; context menus in the Galaxy canvas, object hierarchy and map viewport offer the commands applicable to that item.
 - Shortcuts must not trigger editor commands while a text-entry control owns focus. Gate Up/Down and context-sensitive deletion are Inspector actions rather than permanent toolbar buttons.
+- Mouse gestures: middle-drag pans the active view; right-drag orbits only the Free map camera; Shift-drag over a selected map/object duplicates the selection and moves the originals; Alt activates axis rotation for rotation-capable objects.
 
 ## Highways
 
@@ -96,6 +107,7 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 ## Editing, saving and validation
 
 - Use one change/history model for Galaxy and map editing. Undo and redo cover supported changes, including map and Highway creation/deletion, map properties, gate creation/deletion/order and object transforms. A multi-object or multi-map move/delete is one undoable action.
+- A Shift-drag duplicate-and-move operation is one undoable action. Duplicate IDs are unique in their owning scope, and Highway Gate route order is preserved except for the specified insertion immediately before each copied original.
 - Keep unsaved state visible. Saving validates the affected data before writing. A failed save must not leave a partially written map or a partially applied Galaxy change.
 - Validate unique IDs, unique occupied grid cells, supported schema fields, typed asset references, finite transforms, resource availability, valid Highway references and gate order/count, and any applicable route-geometry constraints. Report errors and warnings separately and identify the affected map or object.
 - When deleting data that has inbound references, prevent deletion and identify the references unless a future domain rule explicitly defines a confirmed cascade. Never silently break references.
@@ -106,6 +118,8 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 The current project has migrated to the editor's incompatible `schema_version: 1` baseline; the former map schemas v1-v3 are no longer accepted. Do not introduce parallel legacy and editor formats or silently reinterpret old fields.
 
 The editor schema keeps `galaxy_position` as the field name with integer XYZ grid coordinates and XY-only occupancy. It represents editable map instances with stable IDs, including individual Highway Gates; Stargate instances also require unique stable IDs when their editor extension is implemented. Each subsequent schema version must be introduced deliberately when its data contract changes.
+
+P33 deliberately extends the map-instance transform contract: Asteroids, Highway Gates, Stargates and Fields store position and rotation in Z-up heading/pitch/roll form. Field instances need a typed, stable-ID schema representation before they are editor-authored; this adds data/transform authoring only and does not imply Field gameplay. Sequence the migration with P31's Stargate schema work, or combine the migrations under one reviewed schema-version transition. No instance may silently lose rotation on save/reload.
 
 ## Current status and acceptance
 
@@ -121,6 +135,9 @@ The editor is ready for its initial release when:
 - Inspector values apply on control commit without an Apply button; invalid input is retained and clearly reported.
 - Toolbar menus and shortcuts match the documented view-dependent commands; F2 opens the last map opened in the current session.
 - Grid display and Snap share one spacing value; the gizmo remains usable and visually stable across camera modes and zoom; empty-space clicks clear object selection.
+- Object movement follows the pointer at the correct scale in every camera view; middle-drag pans Galaxy and map views without editing content; white selection boxes remain visible above the scene.
+- Shift-drag duplicates the selected map/object group while moving the originals; IDs are fresh and unique, copied gates are ordered immediately before their originals, and the full operation is atomic and undoable. Shift+A/H/G invoke the matching object-creation commands without affecting text editing.
+- Alt-axis rotation is available for Asteroids, Highway Gates, Stargates and Fields, with persisted Z-up heading/pitch/roll transforms; axis arrows remain visible/pickable in fixed views and have no free-rotation center. Context menus, Help and status indicators match the active view and selection.
 - Changing resolution or resizing the viewport does not shift the map view; this and the other rendering interactions receive visible desktop acceptance.
 - Highway routes match the game's deterministic geometry and update after edits.
 - Undo/redo, validation, visible unsaved state, safe saving and reload persistence cover the supported edit operations.
