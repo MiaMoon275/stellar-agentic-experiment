@@ -65,7 +65,7 @@ Fields, factions, stations, navigation paths, navigation points and other conten
 - **File:** New Map (`Ctrl+N`), Reload (`Ctrl+R`, with confirmation before discarding changes), Save (`Ctrl+S`).
 - **Edit:** Undo (`Ctrl+Z`), Redo (`Ctrl+Y`), Delete (`Delete`). Delete follows the active view and selection: maps in Galaxy view, supported objects in map view.
 - **Open Map:** visible only in Galaxy view and enabled only when exactly one map is selected. Double-clicking a map has the same effect.
-- **View:** In map view, Top (`Numpad 5`), Front (`Numpad 8`), Side (`Numpad 6`), Free (`Numpad -`), Focus (`Numpad +`), Show selected, Snap, Show Grid and Grid spacing. Galaxy (`F1`) and Map (`F2`) are available in both views; F2 opens the last map opened during the current editor session, if one exists.
+- **View:** In map view, Top (`KP_5`), Front (`KP_Up`), Side (`KP_Right`), Free (`KP_Subtract`), Focus (`KP_Add`), Show selected, Snap, Show Grid and Grid spacing. Galaxy (`F1`) and Map (`F2`) are available in both views; F2 opens the last map opened during the current editor session, if one exists.
 - **Objects:** visible only in map view; New Asteroid (`Ctrl+A`), New Highway (`Ctrl+H`) and New Gate (`Ctrl+G`).
 - Shortcuts must not trigger editor commands while a text-entry control owns focus. Gate Up/Down and context-sensitive deletion are Inspector actions rather than permanent toolbar buttons.
 

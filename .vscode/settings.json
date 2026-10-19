@@ -1,0 +1,8 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^python -B -m unittest tests\\.test_map_editor_state -v$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    }
+}
