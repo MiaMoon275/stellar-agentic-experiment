@@ -19,6 +19,8 @@ Shared deterministic rules should be renderer-independent and reusable where app
 ## World simulation and authority
 Use the active/background simulation distinction specified by [NPC and World Simulation](npc-and-world-simulation.md). Avoid global work over every ship each tick. Spatial indexes should support relevant queries for ships, targets, projectiles and collisions. Interest/visibility filtering should avoid sending every world update to every client.
 
+Map-authored destructible world objects have one authoritative lifecycle record keyed by `(map_id, instance_id)`, including current health and an absolute UTC `respawn_at` when destroyed. This is shared world state, not a separate copy in each player's save. The authority resolves the respawn delay once, and restores the same map instance when `now >= respawn_at`; connected clients do not schedule or decide respawns independently. The current prototype has no save adapter, persistent store or Gameserver, so this is a target data contract rather than implemented persistence.
+
 The authoritative simulation must validate plausible state transitions using elapsed time and applicable movement/acceleration/turn rules. Legitimate discontinuities such as gates and highways must be explicit authorized transitions, not generic teleport exceptions. Event processing and persistence must prevent duplicate damage, loss, trade or route-danger outcomes.
 
 The first networked deployment need not be distributed across hosts. Keep process and ownership boundaries explicit so later partitioning is possible, but introduce no distributed infrastructure until measured load and failure requirements justify it.

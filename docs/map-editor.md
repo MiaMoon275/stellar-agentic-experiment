@@ -51,6 +51,7 @@ P33 extends transform authoring to stable map instances of Asteroids, Highway Ga
 ## Map Editor content
 
 - Edit one map at a time in a Panda3D 3D viewport using the game's Z-up coordinates and existing model/render pipeline.
+- Planned P34 migration replaces asteroid-specific map instances with generic `object` instances. The editor exposes their asset reference, transform, category metadata and targetability while sharing game-side schema/resource validation; reusable object asset JSON remains outside the editor's authoring UI. No field-based spawning is implied.
 - Show the current map's supported objects in a selectable hierarchy. Selection through the hierarchy and viewport refers to the same stable map-local object identity. In the hierarchy, Ctrl-click toggles individual entries and Shift-click selects the range from the last selection anchor. The Inspector displays and edits only the last selected object; group actions still operate on the complete selection.
 - Dragging a selection box from empty viewport space selects all enclosed supported objects. Dragging a selected object moves the whole selection by the same translation; each object's own Z is retained unless the drag explicitly moves along Z. A Delete key action removes all selected objects.
 - Provide a top-down starting view, fixed orthographic-style views and a free camera. Camera motion is independent of object transformations.

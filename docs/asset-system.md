@@ -1,7 +1,7 @@
 # Asset Systems
 
 ## Scope and status
-This document defines requirements for static world/faction assets plus weapon and engine effect assets. The loader supports versioned ship/module, map, weapon-effect and engine-effect definitions, asteroid instances, and highway-gate assets/map instances. The current map contract is the incompatible schema v1 established by P30; former map schemas v1-v3 are no longer accepted. The standalone Map Editor at `map-editor/editor.py` uses the same map/domain contracts. Highway traversal, pathfinding, faction/field/stargate/station behavior, NPC, trade and mission systems remain future work. Add asset types deliberately, without changing the meaning of existing schemas. Combat values and target-state damage semantics are specified in [Combat and Balancing](combat-and-balancing.md); navigation and NPC asset needs are described in [Navigation and Autopilot](navigation-and-autopilot.md) and [NPC and World Simulation](npc-and-world-simulation.md).
+This document defines requirements for static world/faction assets plus weapon and engine effect assets. The loader supports versioned ship/module, map, weapon-effect and engine-effect definitions, asteroid instances, and highway-gate assets/map instances. The current map contract is the incompatible schema v1 established by P30; former map schemas v1-v3 are no longer accepted. The standalone Map Editor at `map-editor/editor.py` uses the same map/domain contracts. Generic reusable world-object assets and instances are the planned P34 system; they are not implemented yet. Highway traversal, pathfinding, faction/field/stargate/station behavior, NPC, trade and mission systems remain future work. Add asset types deliberately, without changing the meaning of existing schemas. Combat values and target-state damage semantics are specified in [Combat and Balancing](combat-and-balancing.md); navigation and NPC asset needs are described in [Navigation and Autopilot](navigation-and-autopilot.md) and [NPC and World Simulation](npc-and-world-simulation.md).
 
 Static content is stored in individual JSON asset files and referenced by stable, unique IDs. Names and descriptions may change; IDs should remain stable so references do not break. Keep shared definitions immutable at runtime. Mutable reputation, discovery, damage and other play-session state belongs to runtime state, not shared asset files.
 
@@ -25,16 +25,58 @@ Player alignment is a separate optional state identifying the faction the player
 ## Maps and star systems
 A map is a scene, usually a star system, and owns static references to its contents. `galaxy_position` stores integer XYZ grid coordinates, independent of positions measured in the map's 3D world. Galaxy-cell occupancy is keyed only by `(x, y)`; two maps cannot share that pair even when their z coordinates differ. The Galaxy view may be rendered in 2D while retaining z for spatial geometry and gate orientation. The runtime loader and editor require integer XYZ coordinates; legacy XY positions are not accepted.
 
-Schema v1 requires `id`, `name`, `asset_type: "map"`, `schema_version: 1`, `faction_id`, `visible_by_default`, integer XYZ `galaxy_position`, `fields`, `stargates`, `stations`, `asteroids` and `highways`. Unsupported `fields`, `stargates` and `stations` remain empty lists until those game-side definitions are implemented. `asteroids` and `highways` are ordered lists of map-local instances. The map's `faction_id` identifies its controlling faction or is `null` when unowned. Optional `skybox` is a project-relative resource path; when present it must resolve to a file and is rendered as an equirectangular environment texture.
+Schema v1 currently requires `id`, `name`, `asset_type: "map"`, `schema_version: 1`, `faction_id`, `visible_by_default`, integer XYZ `galaxy_position`, `fields`, `stargates`, `stations`, `asteroids` and `highways`. Unsupported `fields`, `stargates` and `stations` remain empty lists until those game-side definitions are implemented. `asteroids` and `highways` are ordered lists of map-local instances. P34 plans an incompatible map-schema migration that replaces the asteroid-only list with a generic `objects` list; it must be coordinated with the P31/P33 schema work and must not retain a parallel legacy asteroid format. The map's `faction_id` identifies its controlling faction or is `null` when unowned. Optional `skybox` is a project-relative resource path; when present it must resolve to a file and is rendered as an equirectangular environment texture.
 
 The first start map has stable ID `sol` and definition path `assets/sols/sol/map.json`. Every asteroid entry requires a unique map-local `instance_id`, a typed reusable `asset_id`, and finite `{x, y, z}` `position` values in meters. Asteroid IDs identify map instances, while `asset_id` identifies the shared immutable definition. The current `sol` map has no fields, stargates or stations, is unowned, and uses galaxy coordinate `(0, 0, 0)`. It contains ten fixed asteroid instances and one four-gate test highway: an approach gate ahead of the player along local `+Y`, followed by the three-gate vertical loop. The player starts in this map. Startup flight has no map boundary or test-world collision constraints.
 
-## Damageable asset persistence
-Any damageable asset definition may include the optional top-level boolean `persistent`. If it is missing or `false`, the object is destroyed and removed when current hull reaches zero. If `persistent` is `true`, the object remains present at zero hull and regenerates hull; this setting requires a finite, strictly positive `configs.recovery.hull_regeneration_rate` in hit points per second. Regeneration advances by simulation `dt`, is capped at the asset's maximum hull, and current hull remains per-instance runtime state. This common rule applies to all damageable object types; individual systems may define what a zero-hull persistent object can do while recovering.
+## Reusable world-object assets (planned P34)
+P34 introduces reusable, map-placeable assets with `asset_type: "object"`, stored at `assets/objects/<asset_id>/object.json`. An object definition uses the shared `id`, `name`, `asset_type` and integer `schema_version` fields, plus a nonempty free-string `category`, `model`, `textures`, `materials`, optional `targetable` and `configs`. `category` is descriptive metadata (for example, `asteroid` or `decoration`), not a behavior switch. `textures.diffuse` and the project's MTL material reference follow the existing asset resource convention; all paths are project-relative and validated. `targetable` defaults to `true` and controls selection/lock eligibility only; it does not itself enable or prevent projectile hits or damage.
 
-Asteroid definitions live at `assets/asteroids/<asset_id>/asteroid.json`, use `asset_type: "asteroid"` and schema version 1, and require the common `id`, `name`, `model`, nonempty `textures`, nonempty `materials` and `configs` fields. All model, texture and material paths are project-relative and must resolve. `configs` requires `collision_radius` (positive meters) and `damage` with exactly `maximum_shield` and `maximum_hull`; asteroid shields must be zero and hull must be positive and finite. Optional `configs.maximum_energy_units` is a finite nonnegative energy maximum. If omitted, the instance has unavailable current and maximum energy (`None`), not a zero reserve. These are immutable asset maxima, not mutable instance state. The runtime creates one `DamageSystem` state per `instance_id` from these maxima and registers an independently selectable `TargetObject` with `id=instance_id`, `asset_id`, asteroid display name, `category="asteroid"`, the map position, configured collision radius and scene node. Destroyed instances are removed from the target registry, damage system and scene.
+`configs.collision_radius` is a required positive finite radius in meters. `configs.scale` is a positive finite dimensionless multiplier and defaults to `1.0`; it scales both the rendered model and effective collision radius. Scale is authored on the reusable asset, not overridden by each map placement. An object's map instance has a stable map-local `instance_id`, `asset_id` and transform; transforms remain instance state and must not mutate the shared definition. P34 coordinates the instance transform shape with P31/P33 and migrates the current map data atomically.
 
-The bundled `asteroid_mk1` reuses the existing Asteroid-Mk1 OBJ, PNG and MTL under `content/models/asteroids/Asteroid-Mk1/`. Its `maximum_hull: 100` and `collision_radius: 5.0 m` are provisional test values, not approved balance or measured geometry values. The `sol` map contains ten fixed instances around the world origin, with stable IDs `asteroid_001` through `asteroid_010`; the list order and positions are deterministic.
+`configs.damage` is optional. If absent, the object has no damage state. When present, `maximum_shield` and `maximum_hull` use finite nonnegative health values; `maximum_shield` defaults to `0` and `maximum_hull` is optional. A positive `maximum_hull` makes the object destroyable: damage reduces hull to zero, removes the active instance and schedules its respawn. If `maximum_hull` is omitted, the object is not destroyable. A shield-only object loses shield to zero and remains present; further damage cannot destroy it. Current health is mutable per-instance state initialized from the immutable maxima.
+
+`configs.respawn` optionally sets `min_seconds` and `max_seconds`, finite durations with `0 <= min_seconds <= max_seconds`; omission defaults to 3600 and 7200 seconds. These values apply only to objects with a hull. Once destruction occurs, the authoritative world-state owner chooses one delay in the configured range and stores one absolute UTC `respawn_at` for that map-local instance. It does not store or decrement a per-frame timer and must not reroll on load. Respawn is due when `now >= respawn_at`; the existing instance ID and placement return with health initialized to asset maxima. Respawn state is keyed by map and instance ID and is shared world state, not a per-player copy. The asset definition and static map file never contain current health or `respawn_at`.
+
+The repository currently has no save adapter, persistent data store or Gameserver. P34 must define and test the renderer-independent instance-state serialization/persistence boundary and select or integrate an approved save adapter before claiming durable save/load behavior. Storage technology and later server-service placement remain unselected. The future field system may reference these object asset IDs to create instances; P34 does not implement fields, procedural spawning or NPC behavior.
+
+Example object definition:
+
+```json
+{
+  "id": "asteroid_mk1",
+  "name": "Asteroid-Mk1",
+  "asset_type": "object",
+  "schema_version": 1,
+  "category": "asteroid",
+  "model": "content/models/asteroids/Asteroid-Mk1/Asteroid-Mk1.obj",
+  "textures": {
+    "diffuse": "content/models/asteroids/Asteroid-Mk1/Asteroid-Mk1.png"
+  },
+  "materials": {
+    "mtl": "content/models/asteroids/Asteroid-Mk1/Asteroid-Mk1.mtl"
+  },
+  "targetable": true,
+  "configs": {
+    "collision_radius": 5.0,
+    "scale": 1.0,
+    "damage": {
+      "maximum_shield": 0.0,
+      "maximum_hull": 100.0
+    },
+    "respawn": {
+      "min_seconds": 3600,
+      "max_seconds": 7200
+    }
+  }
+}
+```
+
+## Current asteroid contract (to be replaced by P34)
+The implemented loader currently reads asteroid definitions from `assets/asteroids/<asset_id>/asteroid.json`, requires `asset_type: "asteroid"`, collision radius and positive hull, and registers one `DamageSystem` state and `TargetObject` per map instance. The `sol` map currently contains ten fixed instances with IDs `asteroid_001` through `asteroid_010`. P34 migrates these resources/instances to the generic object contract while preserving their stable instance IDs, positions and current test values; the asteroid-only asset type and map list are then removed rather than supported in parallel.
+
+## Existing damageable asset persistence
+Existing damageable asset definitions such as Highway Gates may include the optional top-level boolean `persistent`. If it is missing or `false`, the object is destroyed and removed when current hull reaches zero. If `persistent` is `true`, the object remains present at zero hull and regenerates hull; this setting requires a finite, strictly positive `configs.recovery.hull_regeneration_rate` in hit points per second. Regeneration advances by simulation `dt`, is capped at the asset's maximum hull, and current hull remains per-instance runtime state. This existing rule remains unchanged for those asset types. Generic `object` assets use the scheduled `configs.respawn` lifecycle above instead and do not use `persistent`.
 
 ```json
 {
