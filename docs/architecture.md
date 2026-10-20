@@ -38,7 +38,7 @@ Active real-time and time-based background simulation are long-term requirements
 
 Before implementing background progression that must survive absence or restart, determine which world and actor state must be restored and which events have consequential effects. Require reliable recovery and protection against applying the same resolved event twice before enabling that progression. Do not implement a database, persistence adapter or complete NPC data model in advance of those requirements.
 
-The future goal is a headless, server-authoritative simulation that reuses game rules. It does not justify building a separate server process, network protocol, replication, client prediction, database integration or distributed infrastructure during current prototype work. Select those boundaries only when a concrete deployment or measured requirement calls for them.
+The future goal is a headless, server-authoritative simulation that reuses game rules. Client-server-relevant gameplay actions should enter through the incremental local command boundary described in [Multiplayer Architecture](multiplayer-architecture.md); this boundary is not yet implemented. It does not justify building a separate server process, network protocol, replication, client prediction, database integration or distributed infrastructure during current prototype work. Select those boundaries only when a concrete deployment or measured requirement calls for them.
 
 ## Shared systems and multiple consumers
 

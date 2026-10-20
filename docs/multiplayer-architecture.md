@@ -14,6 +14,14 @@ This document defines desired boundaries and questions, not a selected library, 
 | Django backend | Candidate owner for account-facing services, management/configuration and suitable non-tick-critical application workflows | Should not automatically process every movement/projectile tick; exact responsibilities require measurement and design |
 | Persistent data store | Durable records for identities, NPC/world state, economy, missions and resolved events | Storage technology and consistency guarantees remain unselected |
 
+## Client-server gameplay command boundary
+
+Gameplay actions that may eventually cross the client/server boundary must enter game logic through a clearly defined central command interface. Introduce this boundary incrementally when relevant gameplay features are implemented or modified; existing systems do not all need speculative interfaces.
+
+In the current local prototype, the runtime invokes a local dispatcher that forwards commands to the responsible existing gameplay systems. The dispatcher routes commands but does not implement gameplay rules. Reuse those systems wherever possible, and keep internal simulation operations that do not need to cross the client/server boundary outside the dispatcher. Gameplay systems must not depend on the dispatcher or network transport.
+
+This is a desired boundary, not an implemented multiplayer or networking system. Its initial scope does not include a generic network API, network simulation, message serialization, connection lifecycle management or distributed infrastructure. Future multiplayer can transmit the same logical commands to an authoritative server for validation and execution; the boundary should make that transition easier without requiring every gameplay module to be rewritten.
+
 Shared deterministic rules should be renderer-independent and reusable where appropriate, including effective attributes, targeting, weapons, damage, navigation and movement constraints. The standalone Map Editor may share applicable map schemas, validation and deterministic geometry with the runtime and eventual server, but its UI and viewport are not server dependencies. Client use can support display and responsiveness; the authoritative server validates consequential state. Avoid letting Panda `NodePath`, GUI widgets or process globals become domain interfaces. Refactor shared code narrowly when a real second consumer requires it, and preserve behavior with focused tests; this does not select multiplayer infrastructure or require sharing renderer-specific code.
 
 ## World simulation and authority
@@ -63,4 +71,4 @@ PvP-specific rules are intentionally deferred until server design begins and PvP
 - PvP rules, deferred until server/PvP planning.
 
 ## Implementation boundary
-No multiplayer technology is selected and no multiplayer code is present. Start with explicit domain contracts and measurement hooks; select dependencies and infrastructure only after focused design and representative tests. Do not claim scalability based on architecture intent alone.
+No multiplayer technology or network transport is selected, and no Gameserver or local command dispatcher is implemented. Introduce the local command boundary incrementally as relevant gameplay systems are changed. Select dependencies and infrastructure only after focused design and representative tests. Do not claim scalability based on architecture intent alone.

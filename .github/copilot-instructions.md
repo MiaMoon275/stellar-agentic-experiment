@@ -5,6 +5,7 @@
 - Requirements describe intended behavior, not implemented features. Inspect code before claiming an API, system, test, or file exists.
 - Keep `model-viewer.py` a standalone preview. Its Panda3D rendering techniques are references; its Tkinter UI and camera controls are not game systems.
 - Follow `docs/architecture.md`: Panda3D `ShowBase`, Z-up, ship forward `+Y`, DirectGUI, authoritative game state, presentation separated from rules. Do not add a GUI or physics framework without a documented, necessary reason.
+- For gameplay/runtime changes, follow the client-server command boundary in `docs/multiplayer-architecture.md`: introduce relevant commands incrementally, have the local dispatcher forward to existing gameplay systems, and keep gameplay rules independent of dispatch and transport. The dispatcher is not yet implemented; do not add generic networking or speculative interfaces.
 - Treat `docs/decisions-and-open-questions.md` as the record of verified facts and unresolved choices. Do not turn assumptions or proposed tuning values into facts.
 
 ## Work packages and handoffs
