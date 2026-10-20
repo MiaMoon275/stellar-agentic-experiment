@@ -1,9 +1,9 @@
 # Architecture
 
 ## Current state and principles
-Panda3D is the runtime and 3D engine. `main.py` starts the game runtime; `model-viewer.py` remains a standalone preview tool using Panda3D `ShowBase`, Tkinter windows and a Panda task loop stepped by Tkinter `after`. The game runtime has basic flight simulation and a follow camera, authoritative target management, and a compact DirectGUI status-HUD prototype. The full six-region HUD, object list, in-game settings and movable windows remain unimplemented.
+Panda3D is the runtime and 3D engine. `main.py` starts the game runtime; `model-viewer.py` remains a standalone preview tool using Panda3D `ShowBase`, Tkinter windows and a Panda task loop stepped by Tkinter `after`. The game runtime has basic flight simulation and a follow camera, target management authoritative within the current local runtime, and a compact DirectGUI status-HUD prototype. This local authority is not a server-authoritative multiplayer implementation. The full six-region HUD, object list, in-game settings and movable windows remain unimplemented.
 
-The active Python environment reports Panda3D 1.10.16. Without a project manifest this is not a reproducible project requirement. Pin and document the chosen dependency version before the first runtime milestone.
+`requirements.txt` pins Panda3D 1.10.16 for the current runtime.
 
 The planned prototype scope includes NPCs, a populated multi-system world, basic economy/orders and persistent/background NPC simulation. None is implemented. Multiplayer is a later pure-multiplayer direction; there is no Django project, Gameserver, network transport, persistent game database or distributed simulation in the current repository. See [NPC and World Simulation](npc-and-world-simulation.md), [Economy and Quests](economy-and-quests.md), and [Multiplayer Architecture](multiplayer-architecture.md).
 
@@ -13,6 +13,32 @@ Principles:
 - Systems communicate through small state snapshots or explicit actions, not mutual widget/NodePath manipulation.
 - World objects are registered and expose a shared target representation.
 - Panda3D `NodePath` objects belong to the scene/presentation layer; game rules and resource metadata do not depend on widgets.
+
+## Long-term goals and feature-planning guidance
+
+The long-term direction is a persistent, server-authoritative space MMORPG with NPCs, navigation, combat, economy, trade routes and a dynamic world. Current development remains focused on a playable prototype, including world design, navigation and autopilot. NPC roles, trade rules and economic behavior are not yet fully specified. Architectural preparation must enable that direction without turning each prototype feature into infrastructure work.
+
+For each new feature plan:
+
+1. Inspect the current implementation, relevant domain documentation, tests and planned dependencies. Treat documented future behavior as a requirement, not proof that a system or API already exists.
+2. Identify existing systems and interfaces the feature can reuse. Check whether a small shared API, state model or other foundation is needed before the feature is fully designed, especially when multiple current or foreseeable consumers could benefit.
+3. Separate necessary prerequisites from useful but optional preparation and decisions that can safely wait. Explain the requirement, alternatives, cost and drawbacks of a proposed foundation, including the option of introducing it later.
+4. Recommend a preparatory task only when concrete gameplay or integration needs justify it. Keep it bounded and attached to the relevant feature roadmap; do not create a framework or a separate architecture project by default.
+5. Preserve the established feature sequence unless a real dependency requires a change. Add headless capability and shared boundaries incrementally within the work that needs them, rather than requiring a wholesale runtime split first.
+
+Plans should remain specific to the gameplay being designed. Do not settle undecided NPC roles, trade formulas, economy rules, persistence schemas or server technology merely to make an abstraction appear complete.
+
+## Incremental simulation and shared rules
+
+Existing gameplay systems are the starting point. Reuse `game/flight.py`, `game/weapons.py`, `game/damage.py` and other relevant rules for player and NPC behavior. NPC logic chooses intent and invokes shared movement, weapon, damage, navigation and interaction mechanisms; it must not independently reimplement those rules.
+
+Make rules executable and testable without `ShowBase` or graphical scene objects when a concrete feature or test needs that boundary. Extract only the necessary logic while preserving current behavior and proving it with focused tests. Panda3D Core math types may remain in these rules for now; complete removal of Panda3D dependencies is not a goal in itself.
+
+Active real-time and time-based background simulation are long-term requirements. A simulation-mode transition must not depend on visibility alone: visibility can inform relevance, alongside player interaction, occupied systems and relevant events. Define exact activation criteria, transition data and catch-up behavior with the gameplay that needs them; do not predefine a general simulation framework or speculative NPC schema.
+
+Before implementing background progression that must survive absence or restart, determine which world and actor state must be restored and which events have consequential effects. Require reliable recovery and protection against applying the same resolved event twice before enabling that progression. Do not implement a database, persistence adapter or complete NPC data model in advance of those requirements.
+
+The future goal is a headless, server-authoritative simulation that reuses game rules. It does not justify building a separate server process, network protocol, replication, client prediction, database integration or distributed infrastructure during current prototype work. Select those boundaries only when a concrete deployment or measured requirement calls for them.
 
 ## Shared systems and multiple consumers
 
@@ -37,7 +63,7 @@ flowchart LR
   G --> I
 ```
 
-Each flight task update translates device state to a neutral input snapshot, updates orientation and movement using `dt`, then updates ship and camera presentation. The current implementation clamps long frame gaps to 0.1 s; a fixed-step accumulator remains a future option if repeatability requirements expand.
+Each flight task update translates device state to a neutral input snapshot, updates orientation and movement using `dt`, then updates ship and camera presentation. The current implementation clamps long frame gaps to 0.1 s; a fixed-step accumulator remains a future option if repeatability requirements expand. `main.py --validate` uses a headless Panda3D runtime for resource and scene checks; it is not yet a renderer-independent simulation or a standalone server.
 
 ## Responsibilities and boundaries
 
@@ -70,7 +96,7 @@ At minimum, keep simple data models for `ShipState`, `WorldObject`/`Targetable` 
 A target needs a stable ID, category, display name, world reference and only the status values available for its type. An unmeasured shield value is `unavailable`, not an invented reading. HUD and object list consume the same target state.
 
 ## Scene and object lifecycle
-At startup, `game/asset_loader.py` loads the versioned `sol` map and ship/module definitions by ID and validates project-relative resources. The runtime renders the map's optional equirectangular skybox and assembles the ship without adding test-world content, flight bounds or test-object collisions. `game/ship_assembly.py` resolves the selected ship's declared modules against its anchor metadata. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding must not leave duplicate objects or modules. Asset definitions are immutable; per-instance flight values live in `FlightState`. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; headless validation constructs the same deterministic map scene without a visible camera task.
+At startup, `game/asset_loader.py` loads the versioned `sol` map and ship/module definitions by ID and validates project-relative resources. The runtime renders the map's optional equirectangular skybox and assembles the ship without adding test-world content, flight bounds or test-object collisions. `game/ship_assembly.py` resolves the selected ship's declared modules against its anchor metadata. The runtime owns and removes its scene root during reconstruction and teardown; rebuilding must not leave duplicate objects or modules. Asset definitions are immutable; per-instance flight values live in `FlightState`. Flight input and movement are implemented in `game/runtime.py` and `game/flight.py`; current headless validation still constructs the Panda3D runtime and deterministic map scene.
 
 Static map assets and weapon/engine effect assets are specified in [Asset Systems](asset-system.md). The loader supports the current map schema v1, optional skyboxes, asteroid instances and highway instances with explicit stable gate IDs. The runtime instantiates asteroid and placed highway-gate targets with independent instance state; gates use shared damage/recovery rules, while route geometry and sampled centerlines remain independent of gate visibility. `game/highway_traversal.py` owns shared renderer-independent route movement and gate interruption; the player runtime applies it to the starting-map Highway without adding route choice or general interaction authorization. NPC use is possible through the same controller boundary but no NPC runtime exists. Stargates are a distinct future inter-map system; `game/stargate_geometry.py` currently provides only its pure map-to-map orientation calculation and is not connected to the editor or runtime. Stargate transit must own a separate map-transition state and must not use `game/highway_traversal.py`. Factions, fields, stations, pathfinding and multi-system autopilot also remain future systems. Effect definitions are resolved from module `effect_id` references and supply immutable projectile or exhaust visuals; unsupported weapon families remain outside gameplay until authoritative simulation events exist. Engine particles use two configured systems per module, with the global Panda particle manager owning frame updates and cleanup bounded by the scene lifecycle.
 
@@ -105,4 +131,6 @@ Keep validated gameplay defaults centralized. Debug readouts use actual runtime 
 Panda3D `ShowBase`, scene graph, windowing and DirectGUI provide the game runtime. Do not introduce another GUI framework into the game runtime. The standalone Map Editor is the documented Tkinter tooling exception; its Panda3D viewport reuses the game's rendering path. For simple raycasts/collision tests, evaluate Panda3D collision mechanisms before considering another physics dependency. A full physics simulation is outside prototype scope.
 
 ## Future world and server boundaries
-Pathfinding plans a route; autopilot follows it; interaction logic validates and executes docking/gate/highway actions; NPC AI chooses goals and interrupts/resumes shared systems. Background NPC/economy state must transition consistently into detailed simulation without duplicate event resolution. A future Python Gameserver is the recommended owner for authoritative real-time state, with Django and durable storage behind explicit non-tick-critical service boundaries until detailed design and measurement. These systems are planned, not present; see [Navigation and Autopilot](navigation-and-autopilot.md), [NPC and World Simulation](npc-and-world-simulation.md), [Economy and Quests](economy-and-quests.md) and [Multiplayer Architecture](multiplayer-architecture.md).
+Pathfinding plans a route; autopilot follows it; interaction logic validates and executes docking/gate/highway actions; NPC AI chooses goals and interrupts or resumes shared systems. These systems are planned or incomplete as recorded in their domain documents. Background NPC/economy state must transition consistently into detailed simulation without duplicate event resolution; visibility alone must not determine whether an actor advances. Establish the required state and event guarantees before enabling persistent background progression.
+
+The existing implementation plan sequences navigation, autopilot, NPC/persistence, economy and later server work in P19–P24. Use that plan as the feature roadmap: do not reorder working gameplay solely to create an architecture package, and do not treat its future packages as implemented systems. A future Python Gameserver is the recommended owner for authoritative real-time state. Django and durable storage remain candidate boundaries for later design and measurement, not current dependencies or implementation requirements. See [Navigation and Autopilot](navigation-and-autopilot.md), [NPC and World Simulation](npc-and-world-simulation.md), [Economy and Quests](economy-and-quests.md) and [Multiplayer Architecture](multiplayer-architecture.md).
