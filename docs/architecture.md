@@ -42,6 +42,16 @@ The future goal is a headless, server-authoritative simulation that reuses game 
 
 ## Shared systems and multiple consumers
 
+### Planned P33 object lifecycle boundaries
+
+P33 precedes P34 and keeps six concrete responsibilities separate: immutable object asset/resource definitions; static map-local identity/reference/transform data; mutable world state keyed by `(map_id, instance_id)`; explicit graphics-free domain operations; a narrow persistence adapter; and graphical presentation. This is a planned boundary, not an implemented subsystem.
+
+Damage, one-time destruction and due respawn run through small explicit domain operations using the existing damage rules. Time and respawn-delay selection are supplied explicitly for deterministic checks. Runtime orchestration calls these operations and applies their results to scene nodes, collision and target registration; a later authoritative caller can invoke the same rules without importing UI or rendering. Rebuilding a graphical scene must not reset authoritative health or scheduled respawns.
+
+P33 defines only validated state serialization and the keyed state read/write operations required by this lifecycle, with an in-memory implementation for testing. A defined persistence contract, an in-memory implementation and durable storage are separate deliverables: P33 plans the first two, not restart-safe storage. No generic API framework, network protocol, database or Gameserver is required. Static map repository writes remain separate from mutable world-state persistence.
+
+P33 owns the required object/map schema migration and runtime presentation; P34 adds Map Editor interactions on that established schema without another competing migration.
+
 The runtime, the standalone Map Editor under `map-editor/`, and a future authoritative server may consume the same game-owned data contracts and deterministic domain functions where their responsibilities overlap. Keep shared map schemas, validation, asset metadata and renderer-independent calculations free of Tkinter, `ShowBase`, `NodePath`, UI state and process-global runtime state. Keep filesystem/resource access explicit and presentation-specific rendering in adapters owned by the runtime or editor. A server must not need to import either UI or rendering code.
 
 Refactor an existing system only when a concrete second consumer needs a cleaner boundary. Prefer a narrow extraction that preserves the current runtime behavior and public data contract, with focused tests proving both the shared function and its runtime integration. Reuse existing pure functionality such as `game/highway_geometry.py`; do not create duplicate editor rules or speculative framework layers. This reuse policy does not commit to a multiplayer protocol, server topology or technology.
