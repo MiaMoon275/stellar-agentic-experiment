@@ -20,6 +20,7 @@ class DamageableState:
     hull_regeneration_rate: float | None = None
     persistent: bool = False
     shield_recovery_delay_remaining: float = 0.0
+    destroyable: bool = True
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,9 @@ class DamageSystem:
         shield_regeneration_rate: float | None = None,
         hull_regeneration_rate: float | None = None,
         persistent: bool = False,
+        destroyable: bool = True,
+        maximum_shield: float | None = None,
+        maximum_hull: float | None = None,
     ) -> None:
         if target_id in self._states:
             raise ValueError(f"Doppelter Schadensstatus: {target_id}")
@@ -61,9 +65,18 @@ class DamageSystem:
             or not math.isfinite(shield_value)
             or not math.isfinite(hull_value)
             or shield_value < 0.0
-            or hull_value <= 0.0
+            or hull_value < 0.0
+            or (hull_value == 0.0 and destroyable)
         ):
-            raise ValueError("Schild muss nichtnegativ und Hülle positiv und endlich sein")
+            raise ValueError("Schild muss nichtnegativ und Hülle endlich und passend zur Zerstörbarkeit sein")
+        if not isinstance(destroyable, bool):
+            raise ValueError("destroyable muss boolesch sein")
+        maximum_shield_value = _optional_nonnegative_finite(maximum_shield, "Maximales Schild")
+        maximum_hull_value = _optional_nonnegative_finite(maximum_hull, "Maximale Hülle")
+        maximum_shield_value = shield_value if maximum_shield_value is None else maximum_shield_value
+        maximum_hull_value = hull_value if maximum_hull_value is None else maximum_hull_value
+        if maximum_shield_value < shield_value or maximum_hull_value < hull_value:
+            raise ValueError("Aktuelle Gesundheit darf ihre Maximalwerte nicht überschreiten")
         energy_capacity = _optional_nonnegative_finite(
             maximum_energy_units, "Maximale Energie"
         )
@@ -81,14 +94,15 @@ class DamageSystem:
         self._states[target_id] = DamageableState(
             shield=shield_value,
             hull=hull_value,
-            maximum_shield=shield_value,
-            maximum_hull=hull_value,
+            maximum_shield=maximum_shield_value,
+            maximum_hull=maximum_hull_value,
             energy=energy_capacity,
             maximum_energy=energy_capacity,
             energy_regeneration_rate=energy_rate,
             shield_regeneration_rate=shield_rate,
             hull_regeneration_rate=hull_rate,
             persistent=persistent,
+            destroyable=destroyable,
         )
 
     def unregister(self, target_id: str) -> None:
@@ -162,7 +176,7 @@ class DamageSystem:
             applied_shield_damage = 0.0
             applied_hull_damage = min(state.hull, hull_amount)
             state.hull = max(0.0, state.hull - applied_hull_damage)
-        state.destroyed = state.hull <= 0.0 and not state.persistent
+        state.destroyed = state.destroyable and state.hull <= 0.0 and not state.persistent
         if applied_shield_damage > 0.0 or applied_hull_damage > 0.0:
             state.shield_recovery_delay_remaining = 3.0
         return DamageResult(

@@ -15,18 +15,19 @@ class MapSchemaTests(unittest.TestCase):
             "id": "sol",
             "name": "Sol",
             "asset_type": "map",
-            "schema_version": 1,
+            "schema_version": 2,
             "faction_id": None,
             "visible_by_default": True,
             "galaxy_position": {"x": 0, "y": 0, "z": 1},
             "fields": [],
             "stargates": [],
             "stations": [],
-            "asteroids": [
+            "objects": [
                 {
                     "instance_id": "asteroid_a",
                     "asset_id": "asteroid_mk1",
                     "position": {"x": 1.0, "y": 2.0, "z": 3.0},
+                    "rotation_degrees": {"heading": 0.0, "pitch": 0.0, "roll": 0.0},
                 }
             ],
             "highways": [
@@ -77,6 +78,20 @@ class MapSchemaTests(unittest.TestCase):
         data["schema_version"] = 3
         with self.assertRaisesRegex(MapSchemaError, "schema_version"):
             parse_map_document(data)
+
+    def test_rejects_legacy_asteroids_key_and_roundtrips_generic_transform(self) -> None:
+        data = self._map_data()
+        data["objects"][0]["rotation_degrees"] = {
+            "heading": 15.0, "pitch": -20.0, "roll": 30.0,
+        }
+        document = parse_map_document(data)
+        serialized = serialize_map_document(document)
+        self.assertNotIn("asteroids", serialized)
+        self.assertEqual(serialized["objects"][0]["rotation_degrees"], data["objects"][0]["rotation_degrees"])
+        legacy = self._map_data()
+        legacy["asteroids"] = legacy.pop("objects")
+        with self.assertRaises(MapSchemaError):
+            parse_map_document(legacy)
 
         data = self._map_data()
         data["galaxy_position"]["z"] = 1.5

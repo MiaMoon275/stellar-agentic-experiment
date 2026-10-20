@@ -61,9 +61,13 @@ class EngineEffectDefinition:
 
 
 @dataclass(frozen=True)
-class AsteroidDefinition:
+class ObjectDefinition:
     id: str
     name: str
+    asset_type: str
+    schema_version: int
+    category: str
+    targetable: bool
     definition_path: Path
     model_path: Path
     textures: Mapping[str, Path]
@@ -72,10 +76,15 @@ class AsteroidDefinition:
 
 
 @dataclass(frozen=True)
-class MapAsteroidInstance:
+class MapObjectInstance:
     instance_id: str
     asset_id: str
     position: tuple[float, float, float]
+    rotation_degrees: tuple[float, float, float]
+
+
+AsteroidDefinition = ObjectDefinition
+MapAsteroidInstance = MapObjectInstance
 
 
 @dataclass(frozen=True)
@@ -128,8 +137,12 @@ class MapDefinition:
     highways: tuple[str, ...]
     definition_path: Path
     skybox_path: Path | None
-    asteroids: tuple[MapAsteroidInstance, ...] = ()
+    asteroids: tuple[MapObjectInstance, ...] = ()
     highway_instances: tuple[MapHighwayInstance, ...] = ()
+
+    @property
+    def objects(self) -> tuple[MapObjectInstance, ...]:
+        return self.asteroids
 
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 _COMMON_FIELDS = {
@@ -308,7 +321,7 @@ def load_asset_definition(
 
 
 def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
-    """Load a schema-v1 map and resolve its referenced assets and resources."""
+    """Load a schema-v2 map and resolve its referenced assets and resources."""
     root = Path(project_root).expanduser().resolve()
     if not isinstance(map_id, str) or not _ID_PATTERN.fullmatch(map_id):
         raise AssetLoadError(f"Ungültige Map-ID: {map_id!r}")
@@ -323,9 +336,11 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
 
     skybox_path = validate_map_document_assets(root, document)
 
-    asteroids = tuple(
-        MapAsteroidInstance(item.instance_id, item.asset_id, item.position)
-        for item in document.asteroids
+    objects = tuple(
+        MapObjectInstance(
+            item.instance_id, item.asset_id, item.position, item.rotation_degrees
+        )
+        for item in document.objects
     )
     highway_instances = tuple(
         MapHighwayInstance(
@@ -355,7 +370,7 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
         highways=(),
         definition_path=definition_path,
         skybox_path=skybox_path,
-        asteroids=asteroids,
+        asteroids=objects,
         highway_instances=highway_instances,
     )
 
@@ -366,8 +381,8 @@ def validate_map_document_assets(
     """Resolve and validate resources referenced by renderer-independent map data."""
     root = Path(project_root).expanduser().resolve()
     context = root / "assets" / "sols" / document.id / "map.json"
-    for asset_id in {instance.asset_id for instance in document.asteroids}:
-        load_asteroid_definition(root, asset_id)
+    for asset_id in {instance.asset_id for instance in document.objects}:
+        load_object_definition(root, asset_id)
     for asset_id in {highway.gate_asset_id for highway in document.highways}:
         load_highway_gate_definition(root, asset_id)
     if document.skybox is None:
@@ -531,74 +546,111 @@ def highway_ship_access_allowed(
     return highway_access_allowed(access, "ship", ship_class)
 
 
-def load_asteroid_definition(project_root: str | Path, asteroid_id: str) -> AsteroidDefinition:
-    """Load one immutable asteroid definition and validate its resources and target profile."""
+def load_object_definition(project_root: str | Path, object_id: str) -> ObjectDefinition:
+    """Load one immutable, reusable world-object definition and its resources."""
     root = Path(project_root).expanduser().resolve()
-    if not isinstance(asteroid_id, str) or not _ID_PATTERN.fullmatch(asteroid_id):
-        raise AssetLoadError(f"Ungültige Asteroiden-ID: {asteroid_id!r}")
+    if not isinstance(object_id, str) or not _ID_PATTERN.fullmatch(object_id):
+        raise AssetLoadError(f"Ungültige Objekt-ID: {object_id!r}")
 
-    definition_path = root / "assets" / "asteroids" / asteroid_id / "asteroid.json"
+    definition_path = root / "assets" / "objects" / object_id / "object.json"
     if not definition_path.is_file():
-        raise AssetLoadError(f"Asteroiden-Asset '{asteroid_id}' nicht gefunden: {definition_path}")
+        raise AssetLoadError(f"Objekt-Asset '{object_id}' nicht gefunden: {definition_path}")
     data = _read_json(definition_path)
     if not isinstance(data, dict):
-        raise AssetLoadError(f"Ungültige Asteroiden-Definition in {definition_path}: JSON-Objekt erwartet")
-    if set(data) != _COMMON_FIELDS:
-        raise AssetLoadError(f"Ungültige Asteroiden-Definition in {definition_path}: unerwartete oder fehlende Felder")
-    if data["id"] != asteroid_id:
-        raise AssetLoadError(f"Asteroiden-ID in {definition_path} ist {data['id']!r}, erwartet {asteroid_id!r}")
-    if data["asset_type"] != "asteroid":
-        raise AssetLoadError(f"Ungültiger asset_type in {definition_path}: 'asteroid' erwartet")
+        raise AssetLoadError(f"Ungültige Objekt-Definition in {definition_path}: JSON-Objekt erwartet")
+    required = _COMMON_FIELDS | {"category"}
+    optional = {"targetable"}
+    if not required <= set(data) or set(data) - required - optional:
+        raise AssetLoadError(
+            f"Ungültige Objekt-Definition in {definition_path}: unerwartete oder fehlende Felder"
+        )
+    if data["id"] != object_id:
+        raise AssetLoadError(f"Objekt-ID in {definition_path} ist {data['id']!r}, erwartet {object_id!r}")
+    if data["asset_type"] != "object":
+        raise AssetLoadError(f"Ungültiger asset_type in {definition_path}: 'object' erwartet")
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:
         raise AssetLoadError(f"Nicht unterstützte schema_version in {definition_path}: {data['schema_version']!r}")
     if not isinstance(data["name"], str) or not data["name"].strip():
         raise AssetLoadError(f"Ungültiger Anzeigename in {definition_path}")
+    if not isinstance(data["category"], str) or not data["category"].strip():
+        raise AssetLoadError(f"Ungültige category in {definition_path}: nichtleere Zeichenkette erwartet")
+    targetable = data.get("targetable", True)
+    if not isinstance(targetable, bool):
+        raise AssetLoadError(f"Ungültiges targetable in {definition_path}: Boolean erwartet")
 
     model_path = _resource_path(root, data["model"], "Modell", definition_path)
     textures = _load_resource_map(root, data["textures"], "Textur", definition_path)
     materials = _load_resource_map(root, data["materials"], "Material", definition_path)
+    if "diffuse" not in textures:
+        raise AssetLoadError(f"textures.diffuse fehlt in {definition_path}")
+    if "mtl" not in materials:
+        raise AssetLoadError(f"materials.mtl fehlt in {definition_path}")
     configs = data["configs"]
-    if (
-        not isinstance(configs, dict)
-        or not {"collision_radius", "damage"} <= set(configs)
-        or set(configs) - {"collision_radius", "damage", "maximum_energy_units"}
-    ):
+    allowed_configs = {"collision_radius", "scale", "damage", "respawn"}
+    if not isinstance(configs, dict) or "collision_radius" not in configs or set(configs) - allowed_configs:
         raise AssetLoadError(
-            f"Ungültige configs in {definition_path}: collision_radius, damage und optional maximum_energy_units erwartet"
+            f"Ungültige configs in {definition_path}: collision_radius, scale, damage und respawn erwartet"
         )
     collision_radius = configs["collision_radius"]
     if not _is_finite_number(collision_radius) or collision_radius <= 0.0:
         raise AssetLoadError(
             f"Ungültiger configs.collision_radius in {definition_path}: positiver Meterwert erwartet"
         )
-    damage = configs["damage"]
-    if not isinstance(damage, dict) or set(damage) != {"maximum_shield", "maximum_hull"}:
-        raise AssetLoadError(
-            f"Ungültige configs.damage in {definition_path}: maximum_shield und maximum_hull erwartet"
-        )
-    if not _is_finite_number(damage["maximum_shield"]) or damage["maximum_shield"] != 0:
-        raise AssetLoadError(f"Ungültige configs.damage.maximum_shield in {definition_path}: 0 erwartet")
-    if not _is_finite_number(damage["maximum_hull"]) or damage["maximum_hull"] <= 0.0:
-        raise AssetLoadError(
-            f"Ungültige configs.damage.maximum_hull in {definition_path}: positiver endlicher Wert erwartet"
-        )
-    if "maximum_energy_units" in configs and (
-        not _is_finite_number(configs["maximum_energy_units"])
-        or configs["maximum_energy_units"] < 0.0
+    scale = configs.get("scale", 1.0)
+    if not _is_finite_number(scale) or scale <= 0.0:
+        raise AssetLoadError(f"Ungültiges configs.scale in {definition_path}: positiver Wert erwartet")
+    damage = configs.get("damage")
+    if damage is not None:
+        if not isinstance(damage, dict) or set(damage) - {"maximum_shield", "maximum_hull"}:
+            raise AssetLoadError(f"Ungültige configs.damage in {definition_path}")
+        maximum_shield = damage.get("maximum_shield", 0.0)
+        maximum_hull = damage.get("maximum_hull")
+        if not _is_finite_number(maximum_shield) or maximum_shield < 0.0:
+            raise AssetLoadError(f"Ungültiges configs.damage.maximum_shield in {definition_path}")
+        if maximum_hull is not None and (
+            not _is_finite_number(maximum_hull) or maximum_hull < 0.0
+        ):
+            raise AssetLoadError(f"Ungültiges configs.damage.maximum_hull in {definition_path}")
+        damage = {"maximum_shield": maximum_shield}
+        if maximum_hull is not None:
+            damage["maximum_hull"] = maximum_hull
+    respawn = configs.get("respawn", {})
+    if not isinstance(respawn, dict) or set(respawn) - {"min_seconds", "max_seconds"}:
+        raise AssetLoadError(f"Ungültige configs.respawn in {definition_path}")
+    minimum = respawn.get("min_seconds", 3600.0)
+    maximum = respawn.get("max_seconds", 7200.0)
+    if (
+        not _is_finite_number(minimum)
+        or not _is_finite_number(maximum)
+        or minimum < 0.0
+        or maximum < minimum
     ):
-        raise AssetLoadError(
-            f"Ungültige configs.maximum_energy_units in {definition_path}: muss nichtnegativ und endlich sein"
-        )
-
-    return AsteroidDefinition(
-        id=asteroid_id,
+        raise AssetLoadError(f"Ungültige configs.respawn Grenzen in {definition_path}")
+    normalized_configs = {
+        "collision_radius": collision_radius,
+        "scale": scale,
+        "respawn": {"min_seconds": minimum, "max_seconds": maximum},
+    }
+    if damage is not None:
+        normalized_configs["damage"] = damage
+    return ObjectDefinition(
+        id=object_id,
         name=data["name"],
+        asset_type="object",
+        schema_version=1,
+        category=data["category"],
+        targetable=targetable,
         definition_path=definition_path,
         model_path=model_path,
         textures=MappingProxyType(textures),
         materials=MappingProxyType(materials),
-        configs=_freeze(configs),
+        configs=_freeze(normalized_configs),
     )
+
+
+def load_asteroid_definition(project_root: str | Path, asteroid_id: str) -> ObjectDefinition:
+    """Compatibility entry point for older consumers; loads only generic object assets."""
+    return load_object_definition(project_root, asteroid_id)
 
 
 def _load_resource_map(

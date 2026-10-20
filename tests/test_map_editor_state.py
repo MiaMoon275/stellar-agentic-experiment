@@ -18,14 +18,14 @@ class MapEditorStateTests(unittest.TestCase):
             "id": map_id,
             "name": map_id.title(),
             "asset_type": "map",
-            "schema_version": 1,
+            "schema_version": 2,
             "faction_id": None,
             "visible_by_default": True,
             "galaxy_position": {"x": x, "y": 0, "z": 0},
             "fields": [],
             "stargates": [],
             "stations": [],
-            "asteroids": [],
+            "objects": [],
             "highways": [],
         })
 

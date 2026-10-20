@@ -2,7 +2,7 @@
   "id": "sol",
   "name": "Sol",
   "asset_type": "map",
-  "schema_version": 1,
+  "schema_version": 2,
   "faction_id": null,
   "visible_by_default": true,
   "galaxy_position": {
@@ -13,7 +13,7 @@
   "fields": [],
   "stargates": [],
   "stations": [],
-  "asteroids": [
+  "objects": [
     {
       "instance_id": "asteroid_001",
       "asset_id": "asteroid_mk1",
@@ -21,6 +21,11 @@
         "x": -102.56847381591797,
         "y": -66.88168334960938,
         "z": 0.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -30,6 +35,11 @@
         "x": -142.5684814453125,
         "y": -56.88167953491211,
         "z": 8.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -39,6 +49,11 @@
         "x": -85.56847381591797,
         "y": -44.88167953491211,
         "z": -8.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -48,6 +63,11 @@
         "x": -160.5684814453125,
         "y": -38.88167953491211,
         "z": -5.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -57,6 +77,11 @@
         "x": -108.56847381591797,
         "y": -24.88167953491211,
         "z": 17.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -66,6 +91,11 @@
         "x": -138.5684814453125,
         "y": -14.88167953491211,
         "z": -14.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -75,6 +105,11 @@
         "x": -68.56847381591797,
         "y": -8.88167953491211,
         "z": 4.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -84,6 +119,11 @@
         "x": -175.5684814453125,
         "y": -2.8816795349121094,
         "z": 12.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -93,6 +133,11 @@
         "x": -95.56847381591797,
         "y": 9.11832046508789,
         "z": -20.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     },
     {
@@ -102,6 +147,11 @@
         "x": -150.5684814453125,
         "y": 18.11832046508789,
         "z": 22.0
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       }
     }
   ],

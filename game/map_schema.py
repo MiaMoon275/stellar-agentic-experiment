@@ -11,7 +11,7 @@ from game.highway_geometry import RouteGate, build_route
 from game.scales import default_highway_gate_straight_length
 
 
-MAP_SCHEMA_VERSION = 1
+MAP_SCHEMA_VERSION = 2
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
 
@@ -20,10 +20,14 @@ class MapSchemaError(ValueError):
 
 
 @dataclass(frozen=True)
-class MapAsteroid:
+class MapObject:
     instance_id: str
     asset_id: str
     position: tuple[float, float, float]
+    rotation_degrees: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
+MapAsteroid = MapObject
 
 
 @dataclass(frozen=True)
@@ -55,19 +59,23 @@ class MapDocument:
     fields: tuple[str, ...]
     stargates: tuple[str, ...]
     stations: tuple[str, ...]
-    asteroids: tuple[MapAsteroid, ...]
+    asteroids: tuple[MapObject, ...]
     highways: tuple[MapHighway, ...]
     skybox: str | None = None
 
+    @property
+    def objects(self) -> tuple[MapObject, ...]:
+        return self.asteroids
+
 
 def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocument:
-    """Validate and parse a schema-v1 map without resolving external resources."""
+    """Validate and parse a schema-v2 map without resolving external resources."""
     if not isinstance(value, dict):
         raise MapSchemaError("Map muss ein JSON-Objekt sein")
     required = {
         "id", "name", "asset_type", "schema_version", "faction_id",
         "visible_by_default", "galaxy_position", "fields", "stargates",
-        "stations", "asteroids", "highways",
+        "stations", "objects", "highways",
     }
     allowed = required | {"skybox"}
     if not required <= set(value) or set(value) - allowed:
@@ -103,7 +111,7 @@ def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocumen
         for field in ("fields", "stargates", "stations")
     }
     instances: set[str] = set()
-    asteroids = _parse_asteroids(value["asteroids"], instances)
+    objects = _parse_objects(value["objects"], instances)
     highways = _parse_highways(value["highways"], instances)
     skybox = value.get("skybox")
     if skybox is not None and (not isinstance(skybox, str) or not skybox.strip()):
@@ -118,14 +126,14 @@ def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocumen
         fields=references["fields"],
         stargates=references["stargates"],
         stations=references["stations"],
-        asteroids=asteroids,
+        asteroids=objects,
         highways=highways,
         skybox=skybox,
     )
 
 
 def serialize_map_document(document: MapDocument) -> dict[str, Any]:
-    """Convert validated map data into the canonical schema-v1 JSON shape."""
+    """Convert validated map data into the canonical schema-v2 JSON shape."""
     result: dict[str, Any] = {
         "id": document.id,
         "name": document.name,
@@ -137,13 +145,16 @@ def serialize_map_document(document: MapDocument) -> dict[str, Any]:
         "fields": list(document.fields),
         "stargates": list(document.stargates),
         "stations": list(document.stations),
-        "asteroids": [
+        "objects": [
             {
                 "instance_id": item.instance_id,
                 "asset_id": item.asset_id,
                 "position": dict(zip(("x", "y", "z"), item.position)),
+                "rotation_degrees": dict(zip(
+                    ("heading", "pitch", "roll"), item.rotation_degrees
+                )),
             }
-            for item in document.asteroids
+            for item in document.objects
         ],
         "highways": [
             {
@@ -173,19 +184,25 @@ def serialize_map_document(document: MapDocument) -> dict[str, Any]:
     return result
 
 
-def _parse_asteroids(values: Any, instance_ids: set[str]) -> tuple[MapAsteroid, ...]:
+def _parse_objects(values: Any, instance_ids: set[str]) -> tuple[MapObject, ...]:
     if not isinstance(values, list):
-        raise MapSchemaError("asteroids muss eine Liste sein")
-    asteroids = []
+        raise MapSchemaError("objects muss eine Liste sein")
+    objects = []
     for index, value in enumerate(values):
-        context = f"asteroids[{index}]"
-        if not isinstance(value, dict) or set(value) != {"instance_id", "asset_id", "position"}:
-            raise MapSchemaError(f"Ungültige Asteroiden-Instanz in {context}")
+        context = f"objects[{index}]"
+        if not isinstance(value, dict) or set(value) != {
+            "instance_id", "asset_id", "position", "rotation_degrees"
+        }:
+            raise MapSchemaError(f"Ungültige Objekt-Instanz in {context}")
         instance_id = _claim_instance_id(value["instance_id"], instance_ids, context)
         asset_id = _require_id(value["asset_id"], f"{context}.asset_id")
         position = _parse_vector(value["position"], ("x", "y", "z"), f"{context}.position")
-        asteroids.append(MapAsteroid(instance_id, asset_id, position))
-    return tuple(asteroids)
+        rotation = _parse_vector(
+            value["rotation_degrees"], ("heading", "pitch", "roll"),
+            f"{context}.rotation_degrees",
+        )
+        objects.append(MapObject(instance_id, asset_id, position, rotation))
+    return tuple(objects)
 
 
 def _parse_highways(values: Any, instance_ids: set[str]) -> tuple[MapHighway, ...]:
@@ -284,4 +301,9 @@ def _positive_number(value: Any, context: str) -> float:
 
 
 def _is_finite_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False

@@ -1,17 +1,81 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from panda3d.core import ClockObject, Point2, Vec3
 
-from game.asset_loader import load_asteroid_definition, load_highway_gate_definition
+from game.asset_loader import (
+    load_asteroid_definition,
+    load_highway_gate_definition,
+    load_map_definition,
+    load_object_definition,
+)
 from game.runtime import GameRuntime
 from game.weapons import ProjectileHit, ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
 
 class RuntimeVfxIntegrationTests(unittest.TestCase):
+    def test_generic_transform_scale_and_non_targetable_projectile_hit(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        map_definition = load_map_definition(root, "sol")
+        first, *remaining = map_definition.objects
+        transformed = replace(first, rotation_degrees=(45.0, 10.0, 20.0))
+        map_definition = replace(map_definition, asteroids=(transformed, *remaining))
+        definition = load_object_definition(root, "asteroid_mk1")
+        configs = dict(definition.configs)
+        configs["scale"] = 2.0
+        definition = replace(
+            definition,
+            targetable=False,
+            configs=MappingProxyType(configs),
+        )
+        with (
+            patch("game.runtime.load_map_definition", return_value=map_definition),
+            patch("game.runtime.load_object_definition", return_value=definition),
+        ):
+            runtime = GameRuntime(headless=True)
+        try:
+            target = runtime.target_manager.get(transformed.instance_id)
+            node = runtime.object_nodes[transformed.instance_id]
+            self.assertFalse(runtime.target_manager.select_target(transformed.instance_id))
+            self.assertTrue(target.interactive)
+            self.assertFalse(target.targetable)
+            self.assertEqual(tuple(node.getPos(runtime.scene_root)), transformed.position)
+            self.assertEqual(tuple(node.getHpr(runtime.scene_root)), transformed.rotation_degrees)
+            self.assertEqual(tuple(node.getScale()), (2.0, 2.0, 2.0))
+            self.assertEqual(target.collision_radius, 10.0)
+
+            module = next(item for item in runtime.ship_assembly.modules if item.weapon_config)
+            config = WeaponConfig.from_asset_config(module.weapon_config)
+            start = Vec3(*target.position) - Vec3(0.0, 20.0, 0.0)
+            mount = WeaponMount("test", start, Vec3(0.0, 1.0, 0.0), config)
+            weapon = WeaponSystem()
+            shots = weapon.request_fire(
+                True, Vec3(0.0, 1.0, 0.0), (mount,), 0.0, lambda *_: False,
+                Vec3(*target.position),
+            )
+            hits = weapon.advance_projectiles(
+                20.0 / config.projectile_speed,
+                (
+                    ProjectileTarget(
+                        target.id, Vec3(*target.position), target.collision_radius
+                    ),
+                ),
+            )
+            self.assertEqual(len(shots), 1)
+            self.assertEqual(len(hits), 1)
+            runtime.vfx = None
+            result = runtime._apply_projectile_hit(hits[0])
+            self.assertEqual(result.component, "hull")
+            self.assertIsNotNone(runtime.target_manager.get(target.id))
+            self.assertEqual(runtime.damage_system.get(target.id).hull, 100.0 - result.hull_damage)
+        finally:
+            runtime.close_runtime()
+
     def test_highway_instances_register_independent_selectable_gates_and_route_line(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
@@ -243,24 +307,28 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
                     "highway_test_loop_gate_001",
                     "highway_test_loop_gate_002",
                     "highway_test_loop_gate_003",
+                    "highway_test_loop_gate_005",
                     "highway_test_loop_gate_004",
                 ),
             )
-            self.assertEqual(runtime.map_definition.highway_instances[0].gates[0].position, (0.0, 120.0, 8.0))
+            self.assertEqual(
+                runtime.map_definition.highway_instances[0].gates[0].position,
+                (-120.56847381591797, 33.11832046508789, 8.0),
+            )
             self.assertEqual(runtime.test_world_root, None)
             self.assertEqual(runtime.cube_ids, ())
             self.assertEqual(runtime.collision_obstacles, ())
             self.assertIsNone(runtime.world_bounds)
             asteroid_ids = tuple(
-                instance.instance_id for instance in runtime.map_definition.asteroids
+                instance.instance_id for instance in runtime.map_definition.objects
             )
             highway_gate_ids = tuple(runtime.highway_gate_nodes)
             self.assertEqual(
                 tuple(target.id for target in runtime.target_manager.objects()),
                 ("player_ship_01", *asteroid_ids, *highway_gate_ids),
             )
-            self.assertEqual(len(highway_gate_ids), 4)
-            self.assertEqual(tuple(runtime.highway_route_nodes), ("highway_test_loop",))
+            self.assertEqual(len(highway_gate_ids), 13)
+            self.assertEqual(tuple(runtime.highway_route_nodes), ("highway_test_loop", "highway_001"))
             route_node = runtime.highway_route_nodes["highway_test_loop"]
             self.assertEqual(route_node.getName(), "highway-route-sampled-centerline")
             for gate_id in highway_gate_ids:
@@ -269,7 +337,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             self.assertEqual(len(asteroid_ids), 10)
             self.assertEqual(tuple(runtime.asteroid_nodes), asteroid_ids)
             asteroid_states = []
-            for instance in runtime.map_definition.asteroids:
+            for instance in runtime.map_definition.objects:
                 definition = load_asteroid_definition(runtime.project_root, instance.asset_id)
                 target = runtime.target_manager.get(instance.instance_id)
                 state = runtime.damage_system.get(instance.instance_id)
@@ -291,6 +359,8 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
                 self.assertEqual(state.maximum_shield, definition.configs["damage"]["maximum_shield"])
                 self.assertEqual(state.maximum_hull, definition.configs["damage"]["maximum_hull"])
                 self.assertEqual(tuple(node.getPos(runtime.scene_root)), instance.position)
+                self.assertEqual(tuple(node.getHpr(runtime.scene_root)), instance.rotation_degrees)
+                self.assertEqual(tuple(node.getScale()), (definition.configs["scale"],) * 3)
                 self.assertFalse(node.isEmpty())
                 self.assertFalse(model.isEmpty())
                 self.assertIsNotNone(model.getTexture())
@@ -314,6 +384,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
     def test_asteroid_selection_damage_destruction_and_rebuild_are_instance_local(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
+            runtime.vfx = None
             asteroid_ids = tuple(runtime.asteroid_nodes)
             first_scene_root = runtime.scene_root
             destroyed_id = asteroid_ids[0]
@@ -365,20 +436,40 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             projectile_result = runtime._apply_projectile_hit(hits[0])
             self.assertEqual(projectile_result.component, "hull")
             self.assertGreater(projectile_result.hull_damage, 0.0)
+            partially_damaged_hull = runtime.damage_system.get(destroyed_id).hull
+            runtime.rebuild_scene()
+            runtime.vfx = None
+            self.assertEqual(runtime.damage_system.get(destroyed_id).hull, partially_damaged_hull)
+            destroyed_node = runtime.object_nodes[destroyed_id]
             self.assertAlmostEqual(
                 runtime.damage_system.get(destroyed_id).hull,
                 100.0 - projectile_result.hull_damage,
             )
             self.assertEqual(unaffected_state.hull, 100.0)
 
-            first_hit = runtime.damage_system.apply(destroyed_id, 1.0, 10.0)
+            target = runtime.target_manager.get(destroyed_id)
+            first_hit = runtime._apply_projectile_hit(
+                ProjectileHit(
+                    1, destroyed_id, Vec3(*target.position), 1.0, 10.0,
+                    "test_effect", "energy_projectile", None,
+                )
+            )
             self.assertEqual(first_hit.component, "hull")
             self.assertAlmostEqual(
                 runtime.damage_system.get(destroyed_id).hull,
                 90.0 - projectile_result.hull_damage,
             )
             self.assertEqual(unaffected_state.hull, 100.0)
-            destruction = runtime.damage_system.apply(destroyed_id, 1.0, 100.0)
+            now = datetime(2026, 10, 20, tzinfo=timezone.utc)
+            runtime._utc_now = lambda: now
+            runtime._choose_respawn_delay = lambda minimum, maximum: minimum
+            target = runtime.target_manager.get(destroyed_id)
+            destruction = runtime._apply_projectile_hit(
+                ProjectileHit(
+                    2, destroyed_id, Vec3(*target.position), 1.0, 100.0,
+                    "test_effect", "energy_projectile", None,
+                )
+            )
             self.assertTrue(destruction.destroyed)
 
             runtime._remove_destroyed_target(destroyed_id)
@@ -387,9 +478,17 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             self.assertIsNone(runtime.target_manager.selected_id)
             self.assertTrue(destroyed_node.isEmpty())
             self.assertNotIn(destroyed_id, runtime.asteroid_nodes)
+            state = runtime.world_object_state_store.read("sol", destroyed_id)
+            self.assertEqual(state.respawn_at, now + timedelta(seconds=3600.0))
 
             runtime.rebuild_scene()
             self.assertTrue(first_scene_root.isEmpty())
+            self.assertEqual(tuple(runtime.asteroid_nodes), tuple(
+                instance_id for instance_id in asteroid_ids if instance_id != destroyed_id
+            ))
+            self.assertIsNone(runtime.target_manager.get(destroyed_id))
+            runtime._utc_now = lambda: now + timedelta(seconds=3600.0)
+            runtime._advance_damage(0.0)
             self.assertEqual(tuple(runtime.asteroid_nodes), asteroid_ids)
             self.assertEqual(
                 runtime.damage_system.get(destroyed_id).hull,

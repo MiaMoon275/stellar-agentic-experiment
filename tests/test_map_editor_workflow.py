@@ -27,14 +27,14 @@ class MapEditorWorkflowTests(unittest.TestCase):
             "id": "sol",
             "name": "Sol",
             "asset_type": "map",
-            "schema_version": 1,
+            "schema_version": 2,
             "faction_id": None,
             "visible_by_default": True,
             "galaxy_position": {"x": 0, "y": 0, "z": 0},
             "fields": [],
             "stargates": [],
             "stations": [],
-            "asteroids": [],
+            "objects": [],
             "highways": [],
         })
 

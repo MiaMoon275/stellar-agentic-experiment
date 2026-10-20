@@ -9,6 +9,7 @@ from game.asset_loader import (
     AssetLoadError,
     load_asset_definition,
     load_asteroid_definition,
+    load_object_definition,
     load_highway_gate_definition,
     highway_access_allowed,
     highway_ship_access_allowed,
@@ -107,7 +108,7 @@ class AssetLoaderTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_start_map_loads_schema_v1_highway_with_stable_gate_ids_and_skybox(self) -> None:
+    def test_start_map_loads_schema_v2_with_unchanged_highway_data(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
 
         map_definition = load_map_definition(project_root, "sol")
@@ -118,18 +119,52 @@ class AssetLoaderTests(unittest.TestCase):
             (map_definition.fields, map_definition.stargates, map_definition.stations, map_definition.highways),
             ((), (), (), ()),
         )
-        self.assertEqual(len(map_definition.highway_instances), 1)
+        self.assertEqual(len(map_definition.highway_instances), 2)
         highway = map_definition.highway_instances[0]
         self.assertEqual(highway.instance_id, "highway_test_loop")
-        self.assertEqual(len(highway.gates), 4)
         self.assertEqual(
-            tuple(gate.instance_id for gate in highway.gates),
-            tuple(f"highway_test_loop_gate_{index:03d}" for index in range(1, 5)),
+            tuple(
+                (
+                    route.instance_id,
+                    route.gate_asset_id,
+                    route.max_speed,
+                    route.acceleration,
+                    route.gate_straight_length,
+                    route.curve_strength,
+                    route.additional_arcs,
+                    tuple(
+                        (gate.instance_id, gate.position, gate.rotation_degrees)
+                        for gate in route.gates
+                    ),
+                )
+                for route in map_definition.highway_instances
+            ),
+            (
+                (
+                    "highway_test_loop", "gate_placeholder", 800.0, 20.0, 6.5, 1.0, 0,
+                    (
+                        ("highway_test_loop_gate_001", (-120.56847381591797, 33.11832046508789, 8.0), (0.0, 0.0, 0.0)),
+                        ("highway_test_loop_gate_002", (78.78272247314453, 280.90814208984375, 7.999997138977051), (-90.0, 0.0, 0.0)),
+                        ("highway_test_loop_gate_003", (257.5466613769531, 113.23384094238281, -3.979573648393853e-06), (180.0, 0.0, 0.0)),
+                        ("highway_test_loop_gate_005", (347.14654541015625, -270.09002685546875, 8.0), (-90.0, 0.0, 0.0)),
+                        ("highway_test_loop_gate_004", (552.125, -251.75460815429688, 8.0), (0.0, 0.0, 0.0)),
+                    ),
+                ),
+                (
+                    "highway_001", "gate_placeholder", 800.0, 20.0, 6.5, 1.0, 0,
+                    (
+                        ("highway_001_gate_001", (603.60107421875, -251.75460815429688, 0.0), (180.0, 0.0, 0.0)),
+                        ("highway_001_gate_002", (273.54718017578125, -433.6434631347656, 0.0), (90.0, 0.0, 0.0)),
+                        ("highway_001_gate_003", (218.53076171875, 98.15182495117188, -3.979573648393853e-06), (0.0, 0.0, 0.0)),
+                        ("highway_001_gate_008", (211.78053283691406, 93.08125305175781, -3.979573648393853e-06), (0.0, 0.0, 0.0)),
+                        ("highway_001_gate_007", (167.6289520263672, 191.55343627929688, -3.979573648393853e-06), (0.0, 0.0, 0.0)),
+                        ("highway_001_gate_004", (78.78272247314453, 219.26364135742188, -2.785704282359802e-06), (90.0, 0.0, 0.0)),
+                        ("highway_001_gate_005", (-66.2665786743164, 33.11832046508789, 0.0), (180.0, 0.0, 0.0)),
+                        ("highway_001_gate_006", (-120.56847381591797, 13.11832046508789, 0.0), (180.0, 180.0, 0.0)),
+                    ),
+                ),
+            ),
         )
-        self.assertEqual(highway.gates[0].position, (0.0, 120.0, 8.0))
-        self.assertEqual(highway.gates[1].position, (0.0, 180.0, 8.0))
-        self.assertEqual(highway.gates[2].rotation_degrees, (180.0, 0.0, 180.0))
-        self.assertEqual(highway.gates[3].position, (600.0, 180.0, 8.0))
         self.assertEqual(
             map_definition.skybox_path,
             project_root / "content/textures/skyboxes/purple-glow.png",
@@ -229,16 +264,16 @@ class AssetLoaderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssetLoadError, "hull_regeneration_rate"):
                 load_highway_gate_definition(root, "gate_placeholder")
 
-    def test_map_schema_v1_loads_stable_gate_ids_and_validates_highways(self) -> None:
+    def test_map_schema_v2_loads_stable_gate_ids_and_validates_highways(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             map_path = root / "assets/sols/test_map/map.json"
             map_path.parent.mkdir(parents=True)
             definition = {
-                "id": "test_map", "name": "Test", "asset_type": "map", "schema_version": 1,
+                "id": "test_map", "name": "Test", "asset_type": "map", "schema_version": 2,
                 "faction_id": None, "visible_by_default": True,
                 "galaxy_position": {"x": 0, "y": 0, "z": 0}, "fields": [], "stargates": [], "stations": [],
-                "asteroids": [], "highways": [{
+                "objects": [], "highways": [{
                     "instance_id": "highway_alpha", "gate_asset_id": "gate_placeholder",
                     "max_speed": 300.0, "acceleration": 20.0,
                     "gates": [
@@ -300,10 +335,10 @@ class AssetLoaderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssetLoadError, "nicht gefunden"):
                 load_map_definition(root, "test_map")
 
-    def test_asteroid_asset_and_map_instances_load_with_real_resources(self) -> None:
+    def test_generic_object_asset_and_map_instances_load_with_real_resources(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
 
-        asteroid = load_asteroid_definition(project_root, "asteroid_mk1")
+        asteroid = load_object_definition(project_root, "asteroid_mk1")
         map_definition = load_map_definition(project_root, "sol")
 
         self.assertEqual(asteroid.model_path.name, "Asteroid-Mk1.obj")
@@ -312,16 +347,37 @@ class AssetLoaderTests(unittest.TestCase):
         self.assertEqual(asteroid.configs["damage"]["maximum_shield"], 0.0)
         self.assertEqual(asteroid.configs["damage"]["maximum_hull"], 100.0)
         self.assertEqual(asteroid.configs["collision_radius"], 5.0)
-        self.assertNotIn("maximum_energy_units", asteroid.configs)
-        self.assertEqual(len(map_definition.asteroids), 10)
-        self.assertEqual(len({item.instance_id for item in map_definition.asteroids}), 10)
-        self.assertEqual({item.asset_id for item in map_definition.asteroids}, {"asteroid_mk1"})
+        self.assertEqual(asteroid.asset_type, "object")
+        self.assertEqual(asteroid.category, "asteroid")
+        self.assertEqual(asteroid.configs["scale"], 1.0)
+        self.assertEqual(len(map_definition.objects), 10)
+        self.assertEqual(len({item.instance_id for item in map_definition.objects}), 10)
+        self.assertEqual({item.asset_id for item in map_definition.objects}, {"asteroid_mk1"})
         self.assertEqual(
-            map_definition.asteroids[0].position,
-            (18, 20, 0),
+            tuple(item.instance_id for item in map_definition.objects),
+            tuple(f"asteroid_{index:03d}" for index in range(1, 11)),
+        )
+        self.assertEqual(
+            tuple(item.position for item in map_definition.objects),
+            (
+                (-102.56847381591797, -66.88168334960938, 0.0),
+                (-142.5684814453125, -56.88167953491211, 8.0),
+                (-85.56847381591797, -44.88167953491211, -8.0),
+                (-160.5684814453125, -38.88167953491211, -5.0),
+                (-108.56847381591797, -24.88167953491211, 17.0),
+                (-138.5684814453125, -14.88167953491211, -14.0),
+                (-68.56847381591797, -8.88167953491211, 4.0),
+                (-175.5684814453125, -2.8816795349121094, 12.0),
+                (-95.56847381591797, 9.11832046508789, -20.0),
+                (-150.5684814453125, 18.11832046508789, 22.0),
+            ),
+        )
+        self.assertEqual(
+            {item.rotation_degrees for item in map_definition.objects},
+            {(0.0, 0.0, 0.0)},
         )
 
-    def test_map_schema_v1_requires_xyz_and_rejects_invalid_asteroid_instances(self) -> None:
+    def test_map_schema_v2_requires_xyz_and_rejects_invalid_object_instances(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             map_path = root / "assets/sols/test_map/map.json"
@@ -330,19 +386,19 @@ class AssetLoaderTests(unittest.TestCase):
                 "id": "test_map",
                 "name": "Test Map",
                 "asset_type": "map",
-                "schema_version": 1,
+                "schema_version": 2,
                 "faction_id": None,
                 "visible_by_default": True,
                 "galaxy_position": {"x": 0, "y": 0, "z": 0},
                 "fields": [],
                 "stargates": [],
                 "stations": [],
-                "asteroids": [],
+                "objects": [],
                 "highways": [],
             }
             map_path.write_text(json.dumps(definition), encoding="utf-8")
             loaded_map = load_map_definition(root, "test_map")
-            self.assertEqual(loaded_map.asteroids, ())
+            self.assertEqual(loaded_map.objects, ())
             self.assertEqual(loaded_map.galaxy_position, (0, 0, 0))
 
             definition["galaxy_position"] = {"x": 2, "y": -3, "z": 4}
@@ -355,19 +411,19 @@ class AssetLoaderTests(unittest.TestCase):
                 load_map_definition(root, "test_map")
 
             definition["galaxy_position"] = {"x": 0, "y": 0, "z": 0}
-            definition["asteroids"] = [
-                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 0, "y": 0, "z": 0}},
-                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 1, "y": 0, "z": 0}},
+            definition["objects"] = [
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 0, "y": 0, "z": 0}, "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0}},
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 1, "y": 0, "z": 0}, "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0}},
             ]
             map_path.write_text(json.dumps(definition), encoding="utf-8")
             with self.assertRaisesRegex(AssetLoadError, "Doppelte map-lokale Instanz-ID"):
                 load_map_definition(root, "test_map")
 
-            definition["asteroids"] = [
-                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 0, "y": 0, "z": 0}},
-                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 1, "y": 0, "z": 0}},
+            definition["objects"] = [
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 0, "y": 0, "z": 0}, "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0}},
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": 1, "y": 0, "z": 0}, "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0}},
             ]
-            asteroid_path = root / "assets/asteroids/missing_asteroid/asteroid.json"
+            asteroid_path = root / "assets/objects/missing_asteroid/object.json"
             asteroid_path.parent.mkdir(parents=True)
             for resource in (
                 "content/models/test.obj",
@@ -382,11 +438,13 @@ class AssetLoaderTests(unittest.TestCase):
                     {
                         "id": "missing_asteroid",
                         "name": "Test Asteroid",
-                        "asset_type": "asteroid",
+                        "asset_type": "object",
                         "schema_version": 1,
+                        "category": "asteroid",
                         "model": "content/models/test.obj",
                         "textures": {"diffuse": "content/textures/test.png"},
                         "materials": {"mtl": "content/materials/test.mtl"},
+                        "targetable": True,
                         "configs": {
                             "collision_radius": 2.0,
                             "damage": {"maximum_shield": 0.0, "maximum_hull": 10.0},
@@ -398,11 +456,11 @@ class AssetLoaderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssetLoadError, "Doppelte map-lokale Instanz-ID"):
                 load_map_definition(root, "test_map")
 
-            definition["asteroids"] = [
-                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": "0", "y": 0, "z": 0}}
+            definition["objects"] = [
+                {"instance_id": "asteroid_001", "asset_id": "missing_asteroid", "position": {"x": "0", "y": 0, "z": 0}, "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0}}
             ]
             map_path.write_text(json.dumps(definition), encoding="utf-8")
-            with self.assertRaisesRegex(AssetLoadError, r"asteroids\[0\]\.position"):
+            with self.assertRaisesRegex(AssetLoadError, r"objects\[0\]\.position"):
                 load_map_definition(root, "test_map")
 
             definition["schema_version"] = 3
@@ -410,10 +468,10 @@ class AssetLoaderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssetLoadError, "schema_version"):
                 load_map_definition(root, "test_map")
 
-    def test_asteroid_asset_rejects_invalid_damage_and_missing_resources(self) -> None:
+    def test_object_asset_defaults_invalid_values_and_missing_resources(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            asset_path = root / "assets/asteroids/test_asteroid/asteroid.json"
+            asset_path = root / "assets/objects/test_object/object.json"
             asset_path.parent.mkdir(parents=True)
             for resource in (
                 "content/models/test.obj",
@@ -424,49 +482,57 @@ class AssetLoaderTests(unittest.TestCase):
                 resource_path.parent.mkdir(parents=True, exist_ok=True)
                 resource_path.write_text("", encoding="utf-8")
             definition = {
-                "id": "test_asteroid",
-                "name": "Test Asteroid",
-                "asset_type": "asteroid",
+                "id": "test_object",
+                "name": "Test Object",
+                "asset_type": "object",
                 "schema_version": 1,
+                "category": "decoration",
                 "model": "content/models/test.obj",
                 "textures": {"diffuse": "content/textures/test.png"},
                 "materials": {"mtl": "content/materials/test.mtl"},
-                "configs": {
-                    "collision_radius": 2.0,
-                    "damage": {"maximum_shield": 0.0, "maximum_hull": 10.0},
-                },
+                "configs": {"collision_radius": 2.0},
             }
             asset_path.write_text(json.dumps(definition), encoding="utf-8")
-            self.assertEqual(load_asteroid_definition(root, "test_asteroid").id, "test_asteroid")
+            loaded = load_object_definition(root, "test_object")
+            self.assertEqual(loaded.category, "decoration")
+            self.assertTrue(loaded.targetable)
+            self.assertEqual(loaded.configs["scale"], 1.0)
+            self.assertEqual(loaded.configs["respawn"], {"min_seconds": 3600.0, "max_seconds": 7200.0})
+            self.assertNotIn("damage", loaded.configs)
 
-            definition["configs"]["maximum_energy_units"] = 12.0
-            asset_path.write_text(json.dumps(definition), encoding="utf-8")
-            self.assertEqual(
-                load_asteroid_definition(root, "test_asteroid").configs["maximum_energy_units"],
-                12.0,
+            for field, path, error in (
+                ("textures", {"diffuse": "content/textures/missing.png"}, "Textur 'diffuse' fehlt"),
+                ("materials", {"mtl": "content/materials/missing.mtl"}, "Material 'mtl' fehlt"),
+            ):
+                with self.subTest(resource_field=field):
+                    invalid = dict(definition)
+                    invalid[field] = path
+                    asset_path.write_text(json.dumps(invalid), encoding="utf-8")
+                    with self.assertRaisesRegex(AssetLoadError, error):
+                        load_object_definition(root, "test_object")
+
+            invalid_definitions = (
+                ({"category": ""}, "category"),
+                ({"targetable": "true"}, "targetable"),
+                ({"asset_type": "asteroid"}, "asset_type"),
+                ({"configs": {"collision_radius": 0.0}}, "collision_radius"),
+                ({"configs": {"collision_radius": 1.0, "scale": -1.0}}, "scale"),
+                ({"configs": {"collision_radius": 1.0, "damage": {"maximum_shield": -1.0}}}, "maximum_shield"),
+                ({"configs": {"collision_radius": 1.0, "damage": {"maximum_hull": "10"}}}, "maximum_hull"),
+                ({"configs": {"collision_radius": 1.0, "respawn": {"min_seconds": 10.0, "max_seconds": 1.0}}}, "respawn"),
             )
-            definition["configs"]["maximum_energy_units"] = -1.0
-            asset_path.write_text(json.dumps(definition), encoding="utf-8")
-            with self.assertRaisesRegex(AssetLoadError, "maximum_energy_units"):
-                load_asteroid_definition(root, "test_asteroid")
-            definition["configs"].pop("maximum_energy_units")
+            for changes, error in invalid_definitions:
+                with self.subTest(changes=changes):
+                    invalid = dict(definition)
+                    invalid.update(changes)
+                    asset_path.write_text(json.dumps(invalid), encoding="utf-8")
+                    with self.assertRaisesRegex(AssetLoadError, error):
+                        load_object_definition(root, "test_object")
 
-            definition["configs"]["damage"]["maximum_shield"] = 1.0
-            asset_path.write_text(json.dumps(definition), encoding="utf-8")
-            with self.assertRaisesRegex(AssetLoadError, "maximum_shield"):
-                load_asteroid_definition(root, "test_asteroid")
-
-            definition["configs"]["damage"]["maximum_shield"] = 0.0
-            definition["configs"]["damage"]["maximum_hull"] = 0.0
-            asset_path.write_text(json.dumps(definition), encoding="utf-8")
-            with self.assertRaisesRegex(AssetLoadError, "maximum_hull"):
-                load_asteroid_definition(root, "test_asteroid")
-
-            definition["configs"]["damage"]["maximum_hull"] = 10.0
             definition["model"] = "content/models/missing.obj"
             asset_path.write_text(json.dumps(definition), encoding="utf-8")
             with self.assertRaisesRegex(AssetLoadError, "Modell fehlt"):
-                load_asteroid_definition(root, "test_asteroid")
+                load_object_definition(root, "test_object")
 
     def test_map_rejects_missing_skybox_resource(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -479,14 +545,14 @@ class AssetLoaderTests(unittest.TestCase):
                         "id": "test_map",
                         "name": "Test Map",
                         "asset_type": "map",
-                        "schema_version": 1,
+                        "schema_version": 2,
                         "faction_id": None,
                         "visible_by_default": True,
                         "galaxy_position": {"x": 0, "y": 0, "z": 0},
                         "fields": [],
                         "stargates": [],
                         "stations": [],
-                        "asteroids": [],
+                        "objects": [],
                         "highways": [],
                         "skybox": "content/textures/missing.png",
                     }

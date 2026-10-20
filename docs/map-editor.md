@@ -34,7 +34,7 @@ Stargates and Highways are distinct systems and must never be conflated:
 
 Fields, factions, stations, navigation paths, navigation points and other content without implemented game definitions or behavior are outside the currently implemented editor scope. The earlier P34 typed-Field authoring proposal is deferred; generic object support must not invent new editor-only instance types. Other content is added only when its game-side data contract is defined and the editor can edit the real source of truth.
 
-P33 executes before P34 and supplies generic object definitions, map-instance schema/identity/transforms and functional runtime rendering. P34 adds generic object authoring and transform interaction for objects and Highway Gates on that stable format; it does not repeat P33's migration. Until P34 is implemented, editor support for the P33 map format is pending, not an implemented capability. A selected Highway is a composite route; rotating it applies a shared rotation to its ordered gates, using one explicitly documented route pivot, and does not add an independent Highway rotation field.
+P33 implemented generic object definitions, map-instance schema/identity/transforms and functional runtime rendering. P34 adds generic object authoring and transform interaction for objects and Highway Gates on that stable format; it does not repeat P33's migration. Until P34 is implemented, generic-object authoring and transform workflows are unsupported; do not rely on the existing asteroid-oriented editor to safely author the new format. A selected Highway is a composite route; rotating it applies a shared rotation to its ordered gates, using one explicitly documented route pivot, and does not add an independent Highway rotation field.
 
 ## Map data and Galaxy Editor
 
@@ -51,7 +51,7 @@ P33 executes before P34 and supplies generic object definitions, map-instance sc
 ## Map Editor content
 
 - Edit one map at a time in a Panda3D 3D viewport using the game's Z-up coordinates and existing model/render pipeline.
-- Planned P33 migration replaces asteroid-specific map instances with generic `object` instances. Subsequent P34 editor work supports creation, selection, editing, deletion, duplication and save/reload on that schema, sharing game-side validation. Asset reference and transform are editable; category and targetability are read-only asset metadata, not per-instance overrides. Reusable object asset JSON remains outside the editor's authoring UI. Mutable health/destruction/respawn state is not map-authoring data. No field-based spawning is implied.
+- The P33 schema migration replaced asteroid-specific map instances with generic `object` instances. P34 editor work supports creation, selection, editing, deletion, duplication and save/reload on that schema, sharing game-side validation. Until then, the existing editor is not a supported generic-object authoring path. Asset reference and transform are editable; category and targetability are read-only asset metadata, not per-instance overrides. Reusable object asset JSON remains outside the editor's authoring UI. Mutable health/destruction/respawn state is not map-authoring data. No field-based spawning is implied.
 - Show the current map's supported objects in a selectable hierarchy. Selection through the hierarchy and viewport refers to the same stable map-local object identity. In the hierarchy, Ctrl-click toggles individual entries and Shift-click selects the range from the last selection anchor. The Inspector displays and edits only the last selected object; group actions still operate on the complete selection.
 - Dragging a selection box from empty viewport space selects all enclosed supported objects. Dragging a selected object moves the whole selection by the same translation; each object's own Z is retained unless the drag explicitly moves along Z. A Delete key action removes all selected objects.
 - Provide a top-down starting view, fixed orthographic-style views and a free camera. Camera motion is independent of object transformations.
@@ -87,7 +87,7 @@ P33 executes before P34 and supplies generic object definitions, map-instance sc
 - Support creating, editing and deleting a Highway. Support creating and deleting individual Highway Gates and editing Highway properties and gate transforms/order.
 - Expose the existing Highway properties: `max_speed`, `acceleration`, `gate_straight_length`, `curve_strength` and `additional_arcs`, subject to the game's loader validation and defaults.
 - Recompute and display the route immediately after a gate position, rotation, order or route-setting change. The line is an editor visualization of the actual route geometry, not extra map geometry.
-- Keep gate identity independent from route order. The schema-v1 map format assigns each gate a unique, stable map-local ID; inserting, deleting or reordering another gate does not change IDs. The former schema-v3 loader derived IDs from list indices; those generated IDs are not part of the current contract.
+- Keep gate identity independent from route order. The schema-v2 map format assigns each gate a unique, stable map-local ID; inserting, deleting or reordering another gate does not change IDs. The former schema-v3 loader derived IDs from list indices; those generated IDs are not part of the current contract.
 - Highway Gate assets remain reusable definitions referenced by map instances. Editing a gate instance must not silently mutate the shared gate asset.
 
 ## Stargates
@@ -116,22 +116,22 @@ P33 executes before P34 and supplies generic object definitions, map-instance sc
 
 ## Map schema transition
 
-The current project has migrated to the editor's incompatible `schema_version: 1` baseline; the former map schemas v1-v3 are no longer accepted. Do not introduce parallel legacy and editor formats or silently reinterpret old fields.
+The current project uses schema v2 after P33's incompatible map transition; schema v1 asteroid-list maps and former map schemas v1-v3 are rejected. Do not introduce parallel legacy and editor formats or silently reinterpret old fields.
 
 The editor schema keeps `galaxy_position` as the field name with integer XYZ grid coordinates and XY-only occupancy. It represents editable map instances with stable IDs, including individual Highway Gates; Stargate instances also require unique stable IDs when their editor extension is implemented. Each subsequent schema version must be introduced deliberately when its data contract changes.
 
-P33 owns the next schema transition: position-only asteroids become generic object instances with saved position and Z-up heading/pitch/roll rotation, initially zero for migrated content. Existing Highway Gate transforms already use this form and remain unchanged. P34 consumes the migrated contract for authoring without another version step or parallel legacy representation. No supported instance may silently lose rotation on save/reload; unsupported instance types are outside this transition.
+P33 implemented the schema transition: position-only asteroid instances became generic object instances with saved position and Z-up heading/pitch/roll rotation, initially zero for migrated content. Existing Highway Gate transforms already use this form and remain unchanged. P34 consumes the migrated contract for authoring without another version step or parallel legacy representation. No supported instance may silently lose rotation on save/reload; unsupported instance types are outside this transition.
 
 ## Current status and acceptance
 
-An initial Map Editor implementation now exists under `map-editor/`. It loads and edits the migrated `sol` map, supports Galaxy and 3D map views, asteroid and Highway/Gate edits, asset metadata, undo/redo, safe save/reload, and runs without starting gameplay. The `sol` map is schema v1 with integer XYZ grid coordinates, ten asteroid instances, one four-gate Highway with explicit stable gate IDs, and an equirectangular skybox. Full visible desktop acceptance across editing, resizing, camera and rendering workflows remains outstanding.
+An initial Map Editor implementation exists under `map-editor/` and remains asteroid-oriented. P33 changed `sol` to schema v2 with integer XYZ grid coordinates, ten generic objects in the asteroid category, two unchanged Highway routes with explicit stable gate IDs, and an equirectangular skybox. The existing editor has not received P34's generic object authoring/transform work and must not be relied on to safely author the new format. Full visible desktop acceptance across editing, resizing, camera and rendering workflows remains outstanding.
 
 The editor is ready for its initial release when:
 
 - `python map-editor/editor.py` opens without starting gameplay and can discover, create, edit, save and delete maps.
 - Galaxy positions are integer XYZ grid cells at the same scale; duplicate XY occupancy is rejected regardless of z, and map movement persists.
 - Skyboxes are selectable per map and preview through the game's current rendering path.
-- The baseline 3D editor can inspect/edit asteroid instances and create/edit/delete Highways and Gates; subsequent P34 acceptance requires generic object authoring on P33's schema.
+- P34 acceptance requires generic object authoring, transform editing and save/reload on P33's schema; this remains incomplete.
 - Explorer and viewport multi-selection follow the documented Ctrl/Shift and selection-box rules; group moves/deletes, last-selected Inspector behavior and contextual Inspector actions work consistently.
 - Inspector values apply on control commit without an Apply button; invalid input is retained and clearly reported.
 - Toolbar menus and shortcuts match the documented view-dependent commands; F2 opens the last map opened in the current session.

@@ -261,7 +261,8 @@ class RuntimeMouseAimTests(unittest.TestCase):
 
     def test_highway_mouse_look_toggles_immediately_but_clicks_do_not_exit(self) -> None:
         route = self.runtime.highway_routes[0]
-        self.runtime.flight_state.position = Vec3(0, 140, 8)
+        first_gate = self.runtime.map_definition.highway_instances[0].gates[0]
+        self.runtime.flight_state.position = Vec3(*first_gate.position) + Vec3(0, 20, 0)
         self.runtime.flight_state.velocity = Vec3(0, 0, 0)
         self.runtime.flight_state.forward_speed = 0.0
         selected_points = []

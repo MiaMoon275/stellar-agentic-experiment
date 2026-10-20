@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import random
+from datetime import datetime, timezone
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -57,7 +59,7 @@ from game.engine_effects import engine_effect_output, engine_plume_mesh
 from game.asset_loader import (
     MapDefinition,
     highway_ship_access_allowed,
-    load_asteroid_definition,
+    load_object_definition,
     load_highway_gate_definition,
     load_map_definition,
 )
@@ -89,6 +91,14 @@ from game.targeting import (
 from game.user_config import load_user_config
 from game.video_config import load_video_config
 from game.vfx import VisualEffectManager
+from game.world_object_state import (
+    InMemoryWorldObjectStateStore,
+    WorldObjectState,
+    apply_world_object_damage,
+    create_world_object_state,
+    process_due_respawn,
+    register_object_damage_state,
+)
 from game.weapons import (
     ProjectileTarget,
     ProjectileHit,
@@ -169,7 +179,13 @@ class GameRuntime(ShowBase):
         self.skybox: NodePath | None = None
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
-        self.asteroid_nodes: dict[str, NodePath] = {}
+        self.object_nodes: dict[str, NodePath] = {}
+        self.asteroid_nodes = self.object_nodes
+        self.object_definitions: dict[str, Any] = {}
+        self.object_states: dict[str, WorldObjectState] = {}
+        self.world_object_state_store = InMemoryWorldObjectStateStore()
+        self._utc_now = lambda: datetime.now(timezone.utc)
+        self._choose_respawn_delay = random.uniform
         self.highway_gate_nodes: dict[str, NodePath] = {}
         self._highway_gate_definitions: dict[str, Any] = {}
         self.highway_route_nodes: dict[str, NodePath] = {}
@@ -294,7 +310,8 @@ class GameRuntime(ShowBase):
         if self.scene_root is not None and not self.scene_root.isEmpty():
             self.scene_root.removeNode()
         self.module_nodes.clear()
-        self.asteroid_nodes.clear()
+        self.object_nodes.clear()
+        self.object_definitions.clear()
         self.highway_gate_nodes.clear()
         self._highway_gate_definitions.clear()
         self.highway_route_nodes.clear()
@@ -365,63 +382,108 @@ class GameRuntime(ShowBase):
             shield_regeneration_rate=assembly.recovery_profile.shield_regeneration_rate,
         )
         player_target.damage_state = self.damage_system.get("player_ship_01")
-        self._build_map_asteroids()
+        self._build_map_objects()
         self._build_map_highways()
         if self.follow_camera is not None:
             self.follow_camera.reset(self.flight_state)
         self._sync_skybox_to_camera()
 
-    def _build_map_asteroids(self) -> None:
+    def _build_map_objects(self) -> None:
         if self.scene_root is None:
-            raise RuntimeError("Szenenwurzel fehlt für Asteroiden")
+            raise RuntimeError("Szenenwurzel fehlt für Map-Objekte")
         definitions = {}
-        for instance in self.map_definition.asteroids:
+        for instance in self.map_definition.objects:
             definition = definitions.get(instance.asset_id)
             if definition is None:
-                definition = load_asteroid_definition(self.project_root, instance.asset_id)
+                definition = load_object_definition(self.project_root, instance.asset_id)
                 definitions[instance.asset_id] = definition
+            self.object_definitions[instance.asset_id] = definition
             diffuse_texture = definition.textures.get("diffuse")
             if diffuse_texture is None:
                 raise ModelLoadError(
-                    f"Asteroiden-Asset '{definition.id}' besitzt keine diffuse Textur"
+                    f"Objekt-Asset '{definition.id}' besitzt keine diffuse Textur"
                 )
-
-            asteroid_node = self.scene_root.attachNewNode(f"asteroid-{instance.instance_id}")
-            asteroid_node.setPos(Vec3(*instance.position))
-            model, center, texture_path = load_obj_model(
-                self.loader,
-                asteroid_node,
-                definition.model_path,
-                f"{definition.name}-model",
-                diffuse_texture_path=diffuse_texture,
+            state = self.world_object_state_store.read(
+                self.map_definition.id, instance.instance_id
             )
-            model.setPos(-center)
-            if texture_path != diffuse_texture:
-                raise ModelLoadError(
-                    f"Falsche Asteroiden-Textur für Instanz '{instance.instance_id}': "
-                    f"{texture_path} statt {diffuse_texture}"
+            if state is None:
+                state = create_world_object_state(
+                    self.map_definition.id,
+                    instance.instance_id,
+                    definition.configs.get("damage"),
                 )
-            self.asteroid_nodes[instance.instance_id] = asteroid_node
+                self.world_object_state_store.write(state)
+            self.object_states[instance.instance_id] = state
+            if state.active:
+                self._present_map_object(instance, definition, state)
 
-            maximum_shield = definition.configs["damage"]["maximum_shield"]
-            maximum_hull = definition.configs["damage"]["maximum_hull"]
-            self.damage_system.register(
-                instance.instance_id,
-                maximum_shield,
-                maximum_hull,
-                maximum_energy_units=definition.configs.get("maximum_energy_units"),
+    def _present_map_object(self, instance: Any, definition: Any, state: WorldObjectState) -> None:
+        if self.scene_root is None or not state.active:
+            return
+        diffuse_texture = definition.textures["diffuse"]
+        object_node = self.scene_root.attachNewNode(f"object-{instance.instance_id}")
+        object_node.setPos(Vec3(*instance.position))
+        object_node.setHpr(Vec3(*instance.rotation_degrees))
+        scale = definition.configs["scale"]
+        object_node.setScale(scale)
+        model, center, texture_path = load_obj_model(
+            self.loader,
+            object_node,
+            definition.model_path,
+            f"{definition.name}-model",
+            diffuse_texture_path=diffuse_texture,
+        )
+        model.setPos(-center)
+        if texture_path != diffuse_texture:
+            raise ModelLoadError(
+                f"Falsche Objekt-Textur für Instanz '{instance.instance_id}': "
+                f"{texture_path} statt {diffuse_texture}"
             )
-            target = TargetObject(
-                id=instance.instance_id,
-                asset_id=definition.id,
-                name=definition.name,
-                category="asteroid",
-                position=instance.position,
-                collision_radius=definition.configs["collision_radius"],
-                scene_node=asteroid_node,
+        self.object_nodes[instance.instance_id] = object_node
+        if (
+            definition.configs.get("damage") is not None
+            and self.damage_system.get(instance.instance_id) is None
+        ):
+            register_object_damage_state(
+                self.damage_system, state, instance.instance_id
             )
-            self.target_manager.register(target)
-            target.damage_state = self.damage_system.get(instance.instance_id)
+        target = TargetObject(
+            id=instance.instance_id,
+            asset_id=definition.id,
+            name=definition.name,
+            category=definition.category,
+            position=instance.position,
+            collision_radius=definition.configs["collision_radius"] * scale,
+            scene_node=object_node,
+            targetable=definition.targetable,
+        )
+        instance_ids = tuple(item.instance_id for item in self.map_definition.objects)
+        current_index = instance_ids.index(instance.instance_id)
+        next_id = next(
+            (
+                instance_id for instance_id in instance_ids[current_index + 1:]
+                if self.target_manager.get(instance_id) is not None
+            ),
+            None,
+        )
+        if next_id is None:
+            next_id = next(
+                (
+                    registered.id for registered in self.target_manager.objects()
+                    if registered.id != "player_ship_01"
+                    and registered.id not in instance_ids
+                ),
+                None,
+            )
+        self.target_manager.register(target, before_id=next_id)
+        ordered_nodes = {
+            item.instance_id: self.object_nodes[item.instance_id]
+            for item in self.map_definition.objects
+            if item.instance_id in self.object_nodes
+        }
+        self.object_nodes.clear()
+        self.object_nodes.update(ordered_nodes)
+        target.damage_state = self.damage_system.get(instance.instance_id)
 
     def _build_map_highways(self) -> None:
         if self.scene_root is None:
@@ -977,11 +1039,37 @@ class GameRuntime(ShowBase):
         self._update_projectile_visuals()
 
     def _apply_projectile_hit(self, hit: ProjectileHit) -> DamageResult | None:
-        result = self.damage_system.apply(
-            hit.target_id,
-            hit.shield_damage,
-            hit.hull_damage,
-        )
+        object_state = self.object_states.get(hit.target_id)
+        if object_state is None:
+            result = self.damage_system.apply(
+                hit.target_id,
+                hit.shield_damage,
+                hit.hull_damage,
+            )
+        else:
+            definition = next(
+                (
+                    item for item in self.map_definition.objects
+                    if item.instance_id == hit.target_id
+                ),
+                None,
+            )
+            if definition is None:
+                return None
+            object_definition = self.object_definitions[definition.asset_id]
+            respawn = object_definition.configs["respawn"]
+            result = apply_world_object_damage(
+                object_state,
+                self.damage_system,
+                hit.target_id,
+                hit.shield_damage,
+                hit.hull_damage,
+                self._utc_now(),
+                self._choose_respawn_delay,
+                respawn["min_seconds"],
+                respawn["max_seconds"],
+            )
+            self.world_object_state_store.write(object_state)
         if result is None:
             return None
         self._sync_highway_gate_visibility(hit.target_id)
@@ -1055,13 +1143,26 @@ class GameRuntime(ShowBase):
                 self._clear_flight_input()
                 target_node.hide()
             else:
-                self.asteroid_nodes.pop(target_id, None)
+                self.object_nodes.pop(target_id, None)
                 self.highway_gate_nodes.pop(target_id, None)
                 target_node.removeNode()
 
     def _advance_damage(self, dt: float) -> None:
         self.damage_system.advance(dt)
         self._sync_highway_gate_visibility()
+        now = self._utc_now()
+        for instance in self.map_definition.objects:
+            state = self.object_states.get(instance.instance_id)
+            if state is None or not process_due_respawn(
+                state, self.damage_system, instance.instance_id, now
+            ):
+                continue
+            self.world_object_state_store.write(state)
+            self._present_map_object(
+                instance,
+                self.object_definitions[instance.asset_id],
+                state,
+            )
 
     def _sync_highway_gate_visibility(self, gate_id: str | None = None) -> None:
         gate_ids = (gate_id,) if gate_id is not None else tuple(self.highway_gate_nodes)
@@ -1539,10 +1640,10 @@ class GameRuntime(ShowBase):
         self._assert_scene()
         first_ids = tuple(self.module_nodes)
         first_positions = tuple(tuple(self.module_nodes[key].getPos(self.player_ship)) for key in first_ids)
-        first_asteroid_ids = tuple(self.asteroid_nodes)
-        first_asteroid_positions = tuple(
-            tuple(self.asteroid_nodes[key].getPos(self.scene_root))
-            for key in first_asteroid_ids
+        first_object_ids = tuple(self.object_nodes)
+        first_object_positions = tuple(
+            tuple(self.object_nodes[key].getPos(self.scene_root))
+            for key in first_object_ids
         )
         self.rebuild_scene()
         if first_root is None or not first_root.isEmpty():
@@ -1552,16 +1653,16 @@ class GameRuntime(ShowBase):
         second_positions = tuple(tuple(self.module_nodes[key].getPos(self.player_ship)) for key in second_ids)
         if first_ids != second_ids or first_positions != second_positions:
             raise AssertionError("Wiederholter Szenenaufbau ist nicht deterministisch")
-        second_asteroid_ids = tuple(self.asteroid_nodes)
-        second_asteroid_positions = tuple(
-            tuple(self.asteroid_nodes[key].getPos(self.scene_root))
-            for key in second_asteroid_ids
+        second_object_ids = tuple(self.object_nodes)
+        second_object_positions = tuple(
+            tuple(self.object_nodes[key].getPos(self.scene_root))
+            for key in second_object_ids
         )
         if (
-            first_asteroid_ids != second_asteroid_ids
-            or first_asteroid_positions != second_asteroid_positions
+            first_object_ids != second_object_ids
+            or first_object_positions != second_object_positions
         ):
-            raise AssertionError("Wiederholter Asteroidenaufbau ist nicht deterministisch")
+            raise AssertionError("Wiederholter Objektaufbau ist nicht deterministisch")
         scene_roots = self.render.findAllMatches("**/runtime-scene")
         if scene_roots.getNumPaths() != 1:
             raise AssertionError(f"Erwartet genau eine Szenenwurzel, gefunden: {scene_roots.getNumPaths()}")
@@ -1583,7 +1684,11 @@ class GameRuntime(ShowBase):
             raise AssertionError("Die konfigurierte Map-Skybox wurde nicht gerendert")
         if self.skybox.getTexture() is None or self.map_definition.skybox_path is None:
             raise AssertionError("Die Map-Skybox besitzt keine geladene Textur")
-        asteroid_ids = tuple(instance.instance_id for instance in self.map_definition.asteroids)
+        object_ids = tuple(instance.instance_id for instance in self.map_definition.objects)
+        active_object_ids = tuple(
+            instance_id for instance_id in object_ids
+            if self.object_states[instance_id].active
+        )
         gate_ids = tuple(
             gate.instance_id
             for highway in self.map_definition.highway_instances
@@ -1593,11 +1698,11 @@ class GameRuntime(ShowBase):
             gate_id for gate_id in gate_ids
             if self.target_manager.get(gate_id) is not None
         )
-        expected_target_ids = ("player_ship_01", *asteroid_ids, *active_gate_ids)
+        expected_target_ids = ("player_ship_01", *active_object_ids, *active_gate_ids)
         if tuple(target.id for target in self.target_manager.objects()) != expected_target_ids:
-            raise AssertionError("Ziele stimmen nicht mit Spielerschiff und Map-Asteroiden überein")
-        if tuple(self.asteroid_nodes) != asteroid_ids:
-            raise AssertionError(f"Falsche Asteroiden-Instanzknoten: {tuple(self.asteroid_nodes)}")
+            raise AssertionError("Ziele stimmen nicht mit Spielerschiff und aktiven Map-Objekten überein")
+        if tuple(self.object_nodes) != active_object_ids:
+            raise AssertionError(f"Falsche Objekt-Instanzknoten: {tuple(self.object_nodes)}")
         if tuple(self.highway_gate_nodes) != active_gate_ids:
             raise AssertionError(f"Falsche Highway-Gate-Instanzknoten: {tuple(self.highway_gate_nodes)}")
         if len(self.module_nodes) != 5 or tuple(self.module_nodes) != expected_ids:
@@ -1627,43 +1732,65 @@ class GameRuntime(ShowBase):
             if not texture_path.is_file():
                 raise AssertionError(f"Texturdatei fehlt: {texture_path}")
 
-        asteroid_states = []
-        for instance in self.map_definition.asteroids:
-            definition = load_asteroid_definition(self.project_root, instance.asset_id)
+        object_states = []
+        for instance in self.map_definition.objects:
+            definition = self.object_definitions[instance.asset_id]
+            state_record = self.object_states[instance.instance_id]
+            if not state_record.active:
+                if (
+                    self.target_manager.get(instance.instance_id) is not None
+                    or instance.instance_id in self.object_nodes
+                    or state_record.respawn_at is None
+                ):
+                    raise AssertionError(f"Inaktive Objekt-Instanz '{instance.instance_id}' ist inkonsistent")
+                object_states.append(state_record)
+                continue
             target = self.target_manager.get(instance.instance_id)
             state = self.damage_system.get(instance.instance_id)
-            node = self.asteroid_nodes[instance.instance_id]
+            node = self.object_nodes[instance.instance_id]
             model = node.find(f"**/{definition.name}-model")
             if (
                 target is None
                 or target.asset_id != definition.id
                 or target.name != definition.name
-                or target.category != "asteroid"
-                or not target.targetable
+                or target.category != definition.category
+                or target.targetable != definition.targetable
                 or target.position != instance.position
-                or target.collision_radius != definition.configs["collision_radius"]
+                or target.collision_radius != definition.configs["collision_radius"] * definition.configs["scale"]
                 or target.scene_node != node
                 or node.isEmpty()
                 or node.getParent() != self.scene_root
                 or tuple(node.getPos(self.scene_root)) != instance.position
+                or tuple(node.getHpr(self.scene_root)) != instance.rotation_degrees
+                or tuple(node.getScale()) != (definition.configs["scale"],) * 3
                 or model.isEmpty()
                 or model.getTexture() is None
                 or model.getTexture().getName() != definition.textures["diffuse"].stem
-                or state is None
                 or target.damage_state is not state
-                or state.maximum_shield != definition.configs["damage"]["maximum_shield"]
-                or state.maximum_hull != definition.configs["damage"]["maximum_hull"]
             ):
-                raise AssertionError(f"Asteroiden-Instanz '{instance.instance_id}' ist unvollständig")
+                raise AssertionError(f"Objekt-Instanz '{instance.instance_id}' ist unvollständig")
+            damage_config = definition.configs.get("damage")
+            if damage_config is None:
+                if state is not None or target.damage_state is not None:
+                    raise AssertionError(f"Nichtschadensfähiges Objekt '{instance.instance_id}' hat Damage-State")
+            elif (
+                state is None
+                or state.maximum_shield != state_record.maximum_shield
+                or state.maximum_hull != (state_record.maximum_hull or 0.0)
+                or state.shield != state_record.shield
+                or state.hull != (state_record.hull or 0.0)
+            ):
+                raise AssertionError(f"Damage-State für Objekt '{instance.instance_id}' weicht ab")
             if (
                 not definition.model_path.is_file()
                 or any(not path.is_file() for path in definition.textures.values())
                 or any(not path.is_file() for path in definition.materials.values())
             ):
-                raise AssertionError(f"Asteroiden-Ressource fehlt für Asset '{definition.id}'")
-            asteroid_states.append(state)
-        if len({id(state) for state in asteroid_states}) != len(asteroid_states):
-            raise AssertionError("Asteroiden teilen unerwartet einen Damage-State")
+                raise AssertionError(f"Objekt-Ressource fehlt für Asset '{definition.id}'")
+            object_states.append(state)
+        damage_states = [item for item in object_states if item is not None]
+        if len({id(state) for state in damage_states}) != len(damage_states):
+            raise AssertionError("Objekte teilen unerwartet einen Damage-State")
 
         hull_source = assembly.ship_model_path.read_text(encoding="utf-8-sig")
         hull_center = _model_center(parse_obj_data(hull_source)[0])
