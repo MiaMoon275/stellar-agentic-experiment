@@ -1,0 +1,27 @@
+{
+  "id": "stingray_mk1",
+  "name": "Stingray-Mk1",
+  "asset_type": "object",
+  "schema_version": 1,
+  "category": "asteroid",
+  "model": "content/models/debug/Stingray-Mk1/Stingray-Mk1.obj",
+  "textures": {
+    "diffuse": "content/models/debug/Stingray-Mk1/Stingray-Mk1.png"
+  },
+  "materials": {
+    "mtl": "content/models/debug/Stingray-Mk1/Stingray-Mk1.mtl"
+  },
+  "targetable": true,
+  "configs": {
+    "collision_radius": 5.0,
+    "scale": 1.0,
+    "damage": {
+      "maximum_shield": 100.0,
+      "maximum_hull": 100.0
+    },
+    "respawn": {
+      "min_seconds": 3600.0,
+      "max_seconds": 7200.0
+    }
+  }
+}

@@ -104,47 +104,17 @@ Existing damageable asset definitions such as Highway Gates may include the opti
 ```
 
 ## Fields
-Fields are bounded static regions within a map. A field may be spherical or ellipsoidal, has a world position, axis extents and a rotation, and may describe asteroid populations, nebulae, NPC spawn definitions or other static/procedural content. Field contents are data or asset references, not executable behavior.
+Fields are a planned, not implemented, map feature. The intended concept is a bounded spherical or ellipsoidal region with map-local position, orientation and extents; optional composable content functions may describe generated objects and visual effects. No required field `type` is proposed. The map schema currently accepts field IDs as references but the runtime requires the list to be empty; no field definition, generation or presentation contract exists.
 
-The meaning of `size` (radius, semi-axis or full extent), supported shape values, density ranges, asteroid size units and spawn schema must be fixed by the field schema before content is authored. The example's density values are illustrative only.
+The first implementation is local single-player generation using existing generic object assets and lifecycle rules. Field definitions are separate ID-addressed assets referenced by maps. `size` uses ellipsoid semi-axes in meters (equal values describe a sphere); object density is the expected distance to the nearest generated object, in meters. The initial distribution is seeded pseudo-random only, with no unseeded randomness. Each field seed governs all generated choices, and a versioned generator must reproduce the exact logical initial state across supported platforms. `max_count` is required, with 500 as the initial configurable proposal.
 
-```json
-{
-  "id": "field_asteroids_01",
-  "asset_type": "field",
-  "schema_version": 1,
-  "shape": "ellipsoid",
-  "position": {
-    "x": 250,
-    "y": 1420,
-    "z": 0
-  },
-  "size": {
-    "x": 70,
-    "y": 95,
-    "z": 50
-  },
-  "rotation_degrees": {
-    "x": 65,
-    "y": 0,
-    "z": 0
-  },
-  "faction_id": null,
-  "content": {
-    "asteroids": {
-      "asset_id": "rock_asteroids01",
-      "min_size": 1,
-      "max_size": 8,
-      "density": 0.5
-    },
-    "nebula": {
-      "density": 0.25,
-      "color": "#AA336A"
-    },
-    "npc_spawns": []
-  }
-}
-```
+Every generated object must carry an explicit stable association to exactly one owning field in addition to its stable map-local object identity; do not infer ownership only from spatial overlap. A proposed `objects` function must not duplicate object damage, destruction or respawn. State-bearing generated slots retain their identity, and changing or removing them requires explicit migration.
+
+Highway clearance uses the usable passage radius plus the generated object's effective collision radius and an optional `field_clearance_margin` configured on the Highway, in meters, defaulting to `0`. Only field-generated objects are suppressed; authored map objects and route behavior remain unchanged.
+
+`nebula` is an initial PC-focused visual function with `density` and `color`. Its first presentation method is layered soft cloud textures/cards bounded to the field, with Panda3D `Fog` optionally adding a low-cost depth tint or visibility effect. Panda3D fog is a depth-fog facility, not a complete local volumetric-cloud renderer. Keep the renderer replaceable behind a field-presentation boundary consuming field data, so a later volumetric shader can be introduced without changing field generation or gameplay contracts. The cloud assets, density-to-visual mapping, minimum PC GPU and performance budget remain open. `particles` may later describe visual-only particles (such as size, color, trail and density), without making them targetable or damageable world objects. NPC spawn definitions are deferred until NPC actor and spawn lifecycle contracts exist.
+
+The later player-facing visual 2D map shows a field-level representation, not individual markers for its generated objects; its detailed style and behavior are deferred to later 2D-map planning. This does not hide objects from 3D rendering or gameplay. Future multiplayer clients receive complete field definitions and generated-object ownership associations, while authority for generation and object lifecycle remains server-side. These network responsibilities are future requirements, not current prototype features. The exact nearest-neighbor placement algorithm, migration workflow, visualization and later feature schedules remain open. Example values are illustrative only. See [Map fields and generated content](planned-features.md#map-fields-and-generated-content) for the unassigned candidate sequence and remaining questions.
 
 ## Faction assignment
 Maps, NPCs and stations have a `faction_id` identifying their owning or controlling faction, or `null` for neutral/unowned objects. Apply the same meaning and reference validation across these asset types. This assignment is used by reputation, diplomacy, protection and access rules; it does not itself define those rules.

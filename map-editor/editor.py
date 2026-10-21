@@ -385,7 +385,9 @@ class MapEditor(ShowBase):
         )
         menubar.add_cascade(label="View", menu=view_menu)
         objects_menu = tk.Menu(menubar, tearoff=False)
-        objects_menu.add_command(label="New Object", command=self._add_object, accelerator="Ctrl+A")
+        objects_menu.add_command(
+            label="New Object", command=self._add_object_from_menu, accelerator="Ctrl+A"
+        )
         objects_menu.add_command(label="New Highway", command=self._add_highway, accelerator="Ctrl+H")
         objects_menu.add_command(label="New Gate", command=self._add_gate, accelerator="Ctrl+G")
         help_menu = tk.Menu(menubar, tearoff=False)
@@ -631,7 +633,7 @@ class MapEditor(ShowBase):
         galaxy.add_command(label="Open Map", command=self._open_map)
         galaxy.add_command(label="Delete selected map(s)", command=self._delete_map)
         hierarchy = tk.Menu(self.root, tearoff=False)
-        hierarchy.add_command(label="New Object", command=self._add_object)
+        hierarchy.add_command(label="New Object", command=self._add_object_from_menu)
         hierarchy.add_command(label="New Highway", command=self._add_highway)
         hierarchy.add_command(label="New Gate", command=self._add_gate)
         hierarchy.add_separator()
@@ -640,7 +642,7 @@ class MapEditor(ShowBase):
         hierarchy.add_command(label="Delete selected", command=self._delete_object)
         hierarchy.add_command(label="Clone selected", command=self._clone_selected_objects)
         viewport = tk.Menu(self.root, tearoff=False)
-        viewport.add_command(label="New Object", command=self._add_object)
+        viewport.add_command(label="New Object", command=self._add_object_from_menu)
         viewport.add_command(label="New Highway", command=self._add_highway)
         viewport.add_command(label="New Gate", command=self._add_gate)
         viewport.add_separator()
@@ -3035,6 +3037,9 @@ class MapEditor(ShowBase):
         self.state.select_objects(())
         self._selected_kind, self._selected_id = "map", self.state.selected_map_id
         self._refresh_all()
+
+    def _add_object_from_menu(self) -> None:
+        self.root.after_idle(self._add_object)
 
     def _add_object(self) -> None:
         if self.mode != "map" or self.state.selected_map_id is None:

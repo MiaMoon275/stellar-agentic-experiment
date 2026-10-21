@@ -308,6 +308,20 @@ class MapEditorWorkflowTests(unittest.TestCase):
             self.assertEqual(editor._dispatch_shortcut(event), "break")
             self.assertEqual(called[-1], expected)
 
+    def test_object_menu_action_is_deferred_until_tk_is_idle(self):
+        editor = self._new_editor()
+        queued = []
+        called = []
+        editor.root = SimpleNamespace(after_idle=queued.append)
+        editor._add_object = lambda: called.append("object")
+
+        editor._add_object_from_menu()
+
+        self.assertEqual(called, [])
+        self.assertEqual(len(queued), 1)
+        queued[0]()
+        self.assertEqual(called, ["object"])
+
     def test_shortcuts_dispatch_when_the_panda_viewport_has_pointer_focus(self):
         editor = self._new_editor()
         editor.mode = "map"
