@@ -8,5 +8,6 @@
   "resolution_height": 800,
   "window_mode": "windowed",
   "ui_scale": 0.5,
-  "text_scale": 1.0
+  "text_scale": 1.0,
+  "nebula_enabled": true
 }

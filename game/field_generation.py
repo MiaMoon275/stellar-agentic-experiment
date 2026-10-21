@@ -9,8 +9,9 @@ import json
 import re
 from typing import Any, Mapping
 
+from game.map_schema import MapFieldInstance
 
-FIELD_GENERATOR_VERSION = 1
+FIELD_GENERATOR_VERSION = 2
 _COORDINATE_UNITS_PER_METER = 1000
 _RANDOM_SCALE = 1_000_000
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
@@ -35,15 +36,26 @@ class FieldNebula:
 
 
 @dataclass(frozen=True)
+class FieldAsset:
+    id: str
+    name: str
+    max_count: int
+    spacing_mm: int | None
+    object_choices: tuple[FieldObjectChoice, ...]
+    nebula: FieldNebula | None
+
+
+@dataclass(frozen=True)
 class FieldDefinition:
     id: str
+    asset_id: str
     name: str
     position_mm: tuple[int, int, int]
     rotation_millidegrees: tuple[int, int, int]
     size_mm: tuple[int, int, int]
     seed: int
     max_count: int
-    density_mm: int | None
+    spacing_mm: int | None
     object_choices: tuple[FieldObjectChoice, ...]
     nebula: FieldNebula | None
 
@@ -71,10 +83,9 @@ class GeneratedFieldObject:
     generation_signature: str
 
 
-def parse_field_definition(value: Any, expected_id: str) -> FieldDefinition:
+def parse_field_asset(value: Any, expected_id: str) -> FieldAsset:
     if not isinstance(value, dict) or set(value) != {
-        "id", "name", "asset_type", "schema_version", "position",
-        "rotation_degrees", "size", "seed", "max_count", "functions",
+        "id", "name", "asset_type", "schema_version", "max_count", "functions",
     }:
         raise FieldDefinitionError("Field enthält unerwartete oder fehlende Felder")
     if (
@@ -87,29 +98,20 @@ def parse_field_definition(value: Any, expected_id: str) -> FieldDefinition:
         raise FieldDefinitionError("Field-ID, asset_type oder schema_version ist ungültig")
     if not isinstance(value["name"], str) or not value["name"].strip():
         raise FieldDefinitionError("Field-Name darf nicht leer sein")
-    position = _parse_fixed_vector(value["position"], ("x", "y", "z"), "position", False, 1000)
-    rotation = _parse_fixed_vector(
-        value["rotation_degrees"], ("heading", "pitch", "roll"),
-        "rotation_degrees", False, 1000,
-    )
-    size = _parse_fixed_vector(value["size"], ("x", "y", "z"), "size", True, 1000)
-    seed = value["seed"]
     maximum = value["max_count"]
-    if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFFFFFFFFFF:
-        raise FieldDefinitionError("seed muss eine unsigned 64-bit Ganzzahl sein")
     if type(maximum) is not int or not 1 <= maximum <= 100_000:
         raise FieldDefinitionError("max_count muss eine Ganzzahl zwischen 1 und 100000 sein")
 
     functions = value["functions"]
     if not isinstance(functions, dict) or set(functions) - {"objects", "nebula"}:
         raise FieldDefinitionError("functions darf nur objects und nebula enthalten")
-    density_mm: int | None = None
+    spacing_mm: int | None = None
     choices: tuple[FieldObjectChoice, ...] = ()
     if "objects" in functions:
         objects = functions["objects"]
-        if not isinstance(objects, dict) or set(objects) != {"density", "assets"}:
-            raise FieldDefinitionError("functions.objects benötigt density und assets")
-        density_mm = _fixed_integer(objects["density"], "objects.density", 1000, positive=True)
+        if not isinstance(objects, dict) or set(objects) != {"spacing", "assets"}:
+            raise FieldDefinitionError("functions.objects benötigt spacing und assets")
+        spacing_mm = _fixed_integer(objects["spacing"], "objects.spacing", 1000, positive=True)
         assets = objects["assets"]
         if not isinstance(assets, list) or not assets:
             raise FieldDefinitionError("functions.objects.assets muss eine nichtleere Liste sein")
@@ -152,17 +154,43 @@ def parse_field_definition(value: Any, expected_id: str) -> FieldDefinition:
         nebula = FieldNebula(density, channels)
     if not functions:
         raise FieldDefinitionError("functions muss mindestens eine Funktion enthalten")
+    return FieldAsset(
+        expected_id, value["name"], maximum, spacing_mm, choices, nebula,
+    )
+
+
+def instantiate_field(asset: FieldAsset, instance: MapFieldInstance) -> FieldDefinition:
+    if asset.id != instance.asset_id:
+        raise FieldDefinitionError(
+            f"Map-Field '{instance.instance_id}' referenziert Asset '{instance.asset_id}', "
+            f"nicht '{asset.id}'"
+        )
+    if type(instance.seed) is not int or not 0 <= instance.seed <= 0xFFFFFFFFFFFFFFFF:
+        raise FieldDefinitionError("seed muss eine unsigned 64-bit Ganzzahl sein")
+    position = _parse_fixed_vector(
+        dict(zip(("x", "y", "z"), instance.position)),
+        ("x", "y", "z"), "position", False, 1000,
+    )
+    rotation = _parse_fixed_vector(
+        dict(zip(("heading", "pitch", "roll"), instance.rotation_degrees)),
+        ("heading", "pitch", "roll"), "rotation_degrees", False, 1000,
+    )
+    size = _parse_fixed_vector(
+        dict(zip(("x", "y", "z"), instance.size)),
+        ("x", "y", "z"), "size", True, 1000,
+    )
     return FieldDefinition(
-        expected_id, value["name"], position, rotation, size, seed,
-        maximum, density_mm, choices, nebula,
+        instance.instance_id, asset.id, asset.name, position, rotation, size,
+        instance.seed, asset.max_count, asset.spacing_mm,
+        asset.object_choices, asset.nebula,
     )
 
 
 def estimate_field_object_count(field: FieldDefinition) -> int:
-    if field.density_mm is None:
+    if field.spacing_mm is None:
         return 0
     a, b, c = field.size_mm
-    denominator = 1_000_000 * field.density_mm ** 3
+    denominator = 1_000_000 * field.spacing_mm ** 3
     numerator = 712_094 * a * b * c
     lower, remainder = divmod(numerator, denominator)
     rng = _stream(field.seed, field.id, "count")
@@ -213,7 +241,8 @@ def generate_field_objects(
         )
         instance_id = f"field_{field.id}_slot_{slot:04d}"
         signature_payload = (
-            f"{field.id}|{slot}|{choice.asset_id}|{position[0]}|{position[1]}|"
+            f"{field.id}|{field.asset_id}|{slot}|{choice.asset_id}|"
+            f"{position[0]}|{position[1]}|"
             f"{position[2]}|{rotation[0]:.3f}|{rotation[1]:.3f}|{rotation[2]:.3f}|"
             f"{scale_multiplier}|{FIELD_GENERATOR_VERSION}"
         )
@@ -229,12 +258,13 @@ def generate_field_objects(
 def field_fingerprint(field: FieldDefinition) -> str:
     payload = {
         "id": field.id,
+        "asset_id": field.asset_id,
         "position_mm": field.position_mm,
         "rotation_millidegrees": field.rotation_millidegrees,
         "size_mm": field.size_mm,
         "seed": field.seed,
         "max_count": field.max_count,
-        "density_mm": field.density_mm,
+        "spacing_mm": field.spacing_mm,
         "choices": [
             (
                 item.asset_id, item.weight,
@@ -305,9 +335,9 @@ def _rotate_fixed(
             _decimal_sin_cos(Decimal(angle) * _PI / Decimal(180_000))
             for angle in rotation_millidegrees[::-1]
         )
-        cr, sr = roll
-        cp, sp = pitch
-        ch, sh = heading
+        sr, cr = roll
+        sp, cp = pitch
+        sh, ch = heading
         x, z = cr * x + sr * z, -sr * x + cr * z
         y, z = cp * y - sp * z, sp * y + cp * z
         x, y = ch * x - sh * y, sh * x + ch * y

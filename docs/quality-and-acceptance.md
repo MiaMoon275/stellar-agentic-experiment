@@ -6,11 +6,12 @@ Test each work package against its criteria in the [Implementation Plan](impleme
 
 ## Overall acceptance criteria
 
-The project-wide minimum PC target is AMD Ryzen 5 5600, 16 GB RAM and NVIDIA GeForce RTX 2060 with 6 GB VRAM. This is a selected target specification, not a benchmark result. Resolution, minimum framerate and graphics-quality thresholds still require separate definition and measurement.
+The project-wide minimum PC target is AMD Ryzen 5 5600, 16 GB RAM and NVIDIA GeForce RTX 2060 with 6 GB VRAM. The display/performance target is 1920x1068 at 60 FPS. These are acceptance targets, not accepted results. A short local 120-frame run on an RTX 2060 at the target resolution measured about 35 FPS with the raymarched cloud and about 36 FPS with nebula and generated objects disabled; this does not meet the target, and the similar baseline means the test has not isolated the cloud cost. A representative sustained benchmark and baseline investigation remain required.
 
 | Area | Verifiable condition |
 |---|---|
-| Minimum PC target | The complete game is validated on a PC meeting at least the specified Ryzen 5 5600 / 16 GB / RTX 2060 6 GB target. Do not claim a resolution or framerate guarantee until those thresholds are separately defined and measured. |
+| Minimum PC target | The complete game is validated on a PC meeting at least the specified Ryzen 5 5600 / 16 GB / RTX 2060 6 GB target. |
+| Resolution and framerate target | At 1920x1068, sustain 60 FPS on the minimum PC in representative gameplay, including the populated field and nebula. Record frame-time measurements and test conditions; do not mark this criterion accepted from a headless run. |
 | Startup | Documented launch command starts the game runtime in a clean environment using declared dependencies. Errors identify the resource and cause. |
 | Runtime stability | The test world runs for 10 minutes without an unhandled error, continuously growing task/node count or critical log message. |
 | Ship and modules | Exactly one hull and exactly five correct modules: two Blasters, one Sentinel and two Boosters on the five defined anchors. No required asset is missing. |

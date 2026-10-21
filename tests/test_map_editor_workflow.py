@@ -42,7 +42,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
             "id": "sol",
             "name": "Sol",
             "asset_type": "map",
-            "schema_version": 2,
+            "schema_version": 3,
             "faction_id": None,
             "visible_by_default": True,
             "galaxy_position": {"x": 0, "y": 0, "z": 0},

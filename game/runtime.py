@@ -19,6 +19,7 @@ from panda3d.core import (
     AudioSound,
     CardMaker,
     ClockObject,
+    CullFaceAttrib,
     DirectionalLight,
     Filename,
     Geom,
@@ -83,7 +84,9 @@ from game.target_system import TargetManager, TargetObject
 from game.map_presentation import (
     build_route_visualization,
     create_equirectangular_skybox,
-    create_field_nebula,
+    create_nebula_noise_texture,
+    create_nebula_volume_node,
+    create_nebula_volume_shader,
 )
 from game.targeting import (
     MountInterceptInput,
@@ -185,7 +188,11 @@ class GameRuntime(ShowBase):
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
         self.object_nodes: dict[str, NodePath] = {}
-        self.field_nodes: dict[str, NodePath] = {}
+        self.nebula_fields: tuple[Any, ...] = ()
+        self.nebula_nodes: dict[str, NodePath] = {}
+        self._nebula_camera_inside: dict[str, bool] = {}
+        self._nebula_last_camera_position: tuple[float, float, float] | None = None
+        self._nebula_noise_texture: Texture | None = None
         self.asteroid_nodes = self.object_nodes
         self.object_definitions: dict[str, Any] = {}
         self.object_states: dict[str, WorldObjectState] = {}
@@ -311,13 +318,16 @@ class GameRuntime(ShowBase):
 
     def rebuild_scene(self) -> None:
         """Replace all owned scene nodes with one fresh, deterministic scene."""
+        self._clear_nebula_volumes()
         self._clear_vfx_showcase()
         self._clear_runtime_effects()
         if self.scene_root is not None and not self.scene_root.isEmpty():
             self.scene_root.removeNode()
         self.module_nodes.clear()
         self.object_nodes.clear()
-        self.field_nodes.clear()
+        self.nebula_fields = ()
+        self._nebula_camera_inside.clear()
+        self._nebula_last_camera_position = None
         self.object_definitions.clear()
         self.highway_gate_nodes.clear()
         self._highway_gate_definitions.clear()
@@ -391,14 +401,16 @@ class GameRuntime(ShowBase):
         player_target.damage_state = self.damage_system.get("player_ship_01")
         self._build_map_objects()
         self._build_map_highways()
-        for field in self.map_definition.field_definitions:
-            if field.nebula is not None:
-                self.field_nodes[field.id] = create_field_nebula(
-                    self.scene_root, field
-                )
+        self.nebula_fields = tuple(
+            field for field in self.map_definition.field_definitions
+            if field.nebula is not None and field.nebula.density > 0
+        )
         if self.follow_camera is not None:
             self.follow_camera.reset(self.flight_state)
         self._sync_skybox_to_camera()
+        if self.nebula_fields and self.user_config.nebula_enabled and not self.headless:
+            self._setup_nebula_volumes()
+        self._sync_nebula_volumes()
 
     def _build_map_objects(self) -> None:
         if self.scene_root is None:
@@ -646,6 +658,50 @@ class GameRuntime(ShowBase):
         if self.skybox is not None and self.camera is not None:
             self.skybox.setPos(self.camera.getPos(self.render))
 
+    def _setup_nebula_volumes(self) -> None:
+        if self.scene_root is None or self.win is None or self.camera is None:
+            raise RuntimeError("Raymarching des Nebels benötigt eine aktive 3D-Szene")
+        self._nebula_noise_texture = create_nebula_noise_texture()
+        shader = create_nebula_volume_shader()
+        for field in self.nebula_fields:
+            self.nebula_nodes[field.id] = create_nebula_volume_node(
+                self.scene_root, field, self._nebula_noise_texture, shader
+            )
+
+    def _sync_nebula_volumes(self) -> None:
+        if not self.nebula_nodes or self.camera is None:
+            return
+        camera_position = self.camera.getPos(self.render)
+        camera_position_key = tuple(camera_position)
+        if camera_position_key != self._nebula_last_camera_position:
+            for node in self.nebula_nodes.values():
+                node.setShaderInput("cameraOrigin", camera_position)
+            self._nebula_last_camera_position = camera_position_key
+        for field in self.nebula_fields:
+            node = self.nebula_nodes.get(field.id)
+            if node is None:
+                continue
+            camera_local = node.getRelativePoint(self.render, camera_position)
+            camera_inside = camera_local.lengthSquared() < 1.0
+            if self._nebula_camera_inside.get(field.id) != camera_inside:
+                node.setDepthTest(not camera_inside)
+                node.setAttrib(CullFaceAttrib.make(
+                    CullFaceAttrib.MCullCounterClockwise
+                    if camera_inside
+                    else CullFaceAttrib.MCullClockwise
+                ))
+                self._nebula_camera_inside[field.id] = camera_inside
+
+    def _clear_nebula_volumes(self) -> None:
+        for node in self.nebula_nodes.values():
+            if not node.isEmpty():
+                node.removeNode()
+        self.nebula_nodes.clear()
+        self._nebula_camera_inside.clear()
+        self._nebula_last_camera_position = None
+        self._nebula_noise_texture = None
+        self._nebula_noise_texture = None
+
     def _bind_flight_input(self) -> None:
         for key in ("w", "a", "s", "d", "q", "e"):
             self.accept(key, self._set_flight_key, [key, True])
@@ -835,6 +891,7 @@ class GameRuntime(ShowBase):
         if self.follow_camera is not None:
             self.follow_camera.update(self.flight_state, dt)
         self._sync_skybox_to_camera()
+        self._sync_nebula_volumes()
         self._update_weapons(dt)
         self._update_targeting_display()
         self._update_debug_overlay(frame_dt)
@@ -1873,6 +1930,7 @@ class GameRuntime(ShowBase):
 
     def close_runtime(self) -> None:
         """Remove the owned scene before releasing Panda3D resources."""
+        self._clear_nebula_volumes()
         if self.targeting_display is not None:
             self.targeting_display.destroy()
             self.targeting_display = None

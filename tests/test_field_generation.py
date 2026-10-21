@@ -1,14 +1,22 @@
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 
-from panda3d.core import NodePath
+from panda3d.core import LQuaternionf, NodePath, Vec3
 
 from game.field_generation import (
     FieldDefinitionError,
+    _rotate_fixed,
     generate_field_objects,
-    parse_field_definition,
+    instantiate_field,
+    parse_field_asset,
 )
-from game.map_presentation import create_field_nebula
+from game.map_presentation import (
+    create_nebula_noise_texture,
+    create_nebula_volume_node,
+    create_nebula_volume_shader,
+)
+from game.map_schema import MapFieldInstance
 
 
 class FieldGenerationTests(unittest.TestCase):
@@ -19,14 +27,10 @@ class FieldGenerationTests(unittest.TestCase):
             "name": "Asteroid Belt",
             "asset_type": "field",
             "schema_version": 1,
-            "position": {"x": 12.0, "y": -8.0, "z": 3.0},
-            "rotation_degrees": {"heading": 25.0, "pitch": -10.0, "roll": 5.0},
-            "size": {"x": 30.0, "y": 20.0, "z": 12.0},
-            "seed": 982451653,
             "max_count": 500,
             "functions": {
                 "objects": {
-                    "density": 5.0,
+                    "spacing": 5.0,
                     "assets": [{
                         "asset_id": "asteroid_mk1",
                         "weight": 1,
@@ -43,6 +47,20 @@ class FieldGenerationTests(unittest.TestCase):
         value.update(updates)
         return value
 
+    @classmethod
+    def _field(cls, asset_updates=None, instance_updates=None):
+        asset_data = cls._definition(**(asset_updates or {}))
+        asset = parse_field_asset(asset_data, "asteroid_belt")
+        instance = MapFieldInstance(
+            "asteroid_belt",
+            "asteroid_belt",
+            (12.0, -8.0, 3.0),
+            (25.0, -10.0, 5.0),
+            (30.0, 20.0, 12.0),
+            982451653,
+        )
+        return instantiate_field(asset, replace(instance, **(instance_updates or {})))
+
     @staticmethod
     def _object_assets():
         return {
@@ -52,7 +70,7 @@ class FieldGenerationTests(unittest.TestCase):
         }
 
     def test_fixed_seed_reproduces_all_generated_properties(self):
-        field = parse_field_definition(self._definition(), "asteroid_belt")
+        field = self._field()
         first = generate_field_objects(field, self._object_assets())
         second = generate_field_objects(field, self._object_assets())
 
@@ -72,36 +90,67 @@ class FieldGenerationTests(unittest.TestCase):
                 "field_asteroid_belt_slot_0000",
                 "asteroid_belt",
                 "asteroid_mk1",
-                (2.586, -9.912, 8.364),
+                (17.603, -2.467, -4.684),
                 (48.553, -10.0, 5.0),
                 0.973007,
-                "f14db0714d41074c7bc2d11af237ffc484f1825ffaebaba8273fa85c26797079",
+                "3709cfce6d848487a21afed3e44e6a1fa7de87560f4fe1b2af43b9cd3e20d00c",
             ),
         )
 
     def test_position_distribution_respects_rotated_ellipsoid(self):
-        field = parse_field_definition(self._definition(), "asteroid_belt")
-        objects = generate_field_objects(field, self._object_assets())
+        for rotation in ((0.0, 0.0, 0.0), (25.0, -10.0, 5.0), (-65.0, 30.0, -40.0)):
+            with self.subTest(rotation=rotation):
+                field = self._field(instance_updates={"rotation_degrees": rotation})
+                objects = generate_field_objects(field, self._object_assets())
+                orientation = LQuaternionf()
+                orientation.setHpr(Vec3(*rotation))
+                inverse = orientation.conjugate()
 
-        self.assertGreater(len(objects), 0)
-        self.assertTrue(all(item.rotation_degrees[1:] == field.rotation_degrees[1:] for item in objects))
-        self.assertTrue(all(item.position != field.position for item in objects))
+                self.assertGreater(len(objects), 0)
+                for item in objects:
+                    local = inverse.xform(Vec3(*(
+                        item.position[axis] - field.position[axis] for axis in range(3)
+                    )))
+                    normalized_radius_squared = sum(
+                        (local[axis] / field.size[axis]) ** 2 for axis in range(3)
+                    )
+                    self.assertLessEqual(normalized_radius_squared, 1.0002)
+                    self.assertEqual(item.rotation_degrees[1:], field.rotation_degrees[1:])
+                    self.assertNotEqual(item.position, field.position)
+
+    def test_zero_rotation_preserves_coordinates(self):
+        for point in ((1000, 0, 0), (0, 1000, 0), (0, 0, 1000), (1234, -5678, 9012)):
+            with self.subTest(point=point):
+                self.assertEqual(_rotate_fixed(point, (0, 0, 0)), point)
+
+    def test_fixed_rotation_matches_panda_nebula_orientation(self):
+        for rotation in (
+            (90, 0, 0), (0, 90, 0), (0, 0, 90),
+            (25, -10, 5), (-65, 30, -40), (180, -90, 270),
+        ):
+            orientation = LQuaternionf()
+            orientation.setHpr(Vec3(*rotation))
+            for point in ((1000, 0, 0), (0, 2000, 0), (0, 0, 3000), (1234, -5678, 9012)):
+                with self.subTest(rotation=rotation, point=point):
+                    actual = _rotate_fixed(point, tuple(angle * 1000 for angle in rotation))
+                    expected = orientation.xform(Vec3(*point))
+                    for axis in range(3):
+                        self.assertAlmostEqual(actual[axis], expected[axis], delta=0.51)
 
     def test_count_respects_field_maximum(self):
-        raw = self._definition()
-        raw["size"] = {"x": 1000.0, "y": 1000.0, "z": 1000.0}
-        raw["functions"]["objects"]["density"] = 1.0
-        raw["max_count"] = 2
-        field = parse_field_definition(raw, "asteroid_belt")
+        field = self._field(
+            asset_updates={"max_count": 2},
+            instance_updates={"size": (1000.0, 1000.0, 1000.0)},
+        )
 
         self.assertEqual(len(generate_field_objects(field, self._object_assets())), 2)
 
     def test_highway_passage_clearance_suppresses_generated_objects(self):
-        raw = self._definition()
-        raw["position"] = {"x": 0.0, "y": 0.0, "z": 0.0}
-        raw["rotation_degrees"] = {"heading": 0.0, "pitch": 0.0, "roll": 0.0}
-        raw["size"] = {"x": 30.0, "y": 30.0, "z": 30.0}
-        field = parse_field_definition(raw, "asteroid_belt")
+        field = self._field(instance_updates={
+            "position": (0.0, 0.0, 0.0),
+            "rotation_degrees": (0.0, 0.0, 0.0),
+            "size": (30.0, 30.0, 30.0),
+        })
         samples = tuple((value, 0, 0) for value in range(-40_000, 40_001, 1000))
         objects = generate_field_objects(
             field, self._object_assets(), ((samples, 5_000),)
@@ -113,25 +162,58 @@ class FieldGenerationTests(unittest.TestCase):
             self.assertGreaterEqual(y * y + z * z, 7_000 * 7_000)
 
     def test_invalid_field_contract_is_rejected(self):
-        raw = self._definition()
-        raw["seed"] = -1
+        instance = MapFieldInstance(
+            "asteroid_belt", "asteroid_belt", (0, 0, 0), (0, 0, 0),
+            (1, 1, 1), -1,
+        )
         with self.assertRaisesRegex(FieldDefinitionError, "seed"):
-            parse_field_definition(raw, "asteroid_belt")
+            instantiate_field(
+                parse_field_asset(self._definition(), "asteroid_belt"), instance
+            )
 
         raw = self._definition()
         raw["functions"]["objects"]["assets"][0]["asset_id"] = "../object"
         with self.assertRaisesRegex(FieldDefinitionError, "asset_id"):
-            parse_field_definition(raw, "asteroid_belt")
+            parse_field_asset(raw, "asteroid_belt")
 
-    def test_nebula_presentation_is_grouped_and_removable(self):
-        field = parse_field_definition(self._definition(), "asteroid_belt")
+        raw = self._definition()
+        raw["functions"]["objects"]["density"] = raw["functions"]["objects"].pop(
+            "spacing"
+        )
+        with self.assertRaisesRegex(FieldDefinitionError, "spacing"):
+            parse_field_asset(raw, "asteroid_belt")
+
+        raw = self._definition()
+        raw["position"] = {"x": 0, "y": 0, "z": 0}
+        with self.assertRaisesRegex(FieldDefinitionError, "unerwartete oder fehlende"):
+            parse_field_asset(raw, "asteroid_belt")
+
+    def test_raymarch_shaders_and_noise_texture_are_created(self):
+        from panda3d.core import Shader, Texture
+
+        raymarch = create_nebula_volume_shader()
+        noise = create_nebula_noise_texture(8)
+
+        self.assertIsInstance(raymarch, Shader)
+        self.assertIsInstance(noise, Texture)
+        self.assertEqual(noise.getXSize(), 8)
+        self.assertEqual(noise.getYSize(), 8)
+        self.assertEqual(noise.getZSize(), 8)
+
+    def test_raymarched_nebula_proxy_uses_map_placement_transform(self):
+        field = self._field()
         scene = NodePath("scene")
-        node = create_field_nebula(scene, field)
-
-        self.assertEqual(node.getName(), "field-nebula-asteroid_belt")
-        self.assertEqual(node.getNumChildren(), 9)
-        node.removeNode()
-        self.assertEqual(scene.getNumChildren(), 0)
+        proxy = create_nebula_volume_node(
+            scene,
+            field,
+            create_nebula_noise_texture(),
+            create_nebula_volume_shader(),
+        )
+        self.assertEqual(proxy.getName(), "field-nebula-asteroid_belt")
+        self.assertEqual(tuple(proxy.getPos(scene)), field.position)
+        self.assertEqual(tuple(proxy.getHpr(scene)), field.rotation_degrees)
+        self.assertEqual(tuple(proxy.getScale()), field.size)
+        proxy.removeNode()
         scene.removeNode()
 
 

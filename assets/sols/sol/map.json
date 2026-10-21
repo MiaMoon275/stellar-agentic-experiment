@@ -2,7 +2,7 @@
   "id": "sol",
   "name": "Sol",
   "asset_type": "map",
-  "schema_version": 2,
+  "schema_version": 3,
   "faction_id": null,
   "visible_by_default": true,
   "galaxy_position": {
@@ -11,7 +11,26 @@
     "z": 0
   },
   "fields": [
-    "asteroid_belt"
+    {
+      "instance_id": "asteroid_belt_01",
+      "asset_id": "asteroid_belt",
+      "position": {
+          "x": 180.51483154296875,
+          "y": 1000.0,
+          "z": 255.3734741210938
+      },
+      "rotation_degrees": {
+        "heading": 0,
+        "pitch": 0,
+        "roll": 0
+      },
+      "size": {
+        "x": 500,
+        "y": 300,
+        "z": 500
+      },
+      "seed": 20261021
+    }
   ],
   "stargates": [],
   "stations": [],
@@ -380,5 +399,5 @@
       ]
     }
   ],
-  "skybox": "content/textures/skyboxes/purple-glow.png"
+  "skybox": "content/textures/skyboxes/purple-dark.png"
 }

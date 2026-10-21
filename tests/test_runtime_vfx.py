@@ -15,7 +15,12 @@ from game.asset_loader import (
     load_map_definition,
     load_object_definition,
 )
-from game.field_generation import generate_field_objects, parse_field_definition
+from game.field_generation import (
+    generate_field_objects,
+    instantiate_field,
+    parse_field_asset,
+)
+from game.map_schema import MapFieldInstance
 from game.runtime import GameRuntime
 from game.weapons import ProjectileHit, ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
@@ -24,19 +29,15 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
     def test_field_objects_share_runtime_target_lifecycle_and_nebula_presentation(self) -> None:
         root = Path(__file__).resolve().parents[1]
         map_definition = load_map_definition(root, "sol")
-        field = parse_field_definition({
+        field_asset = parse_field_asset({
             "id": "test_field",
             "name": "Test Field",
             "asset_type": "field",
             "schema_version": 1,
-            "position": {"x": 50, "y": 50, "z": 20},
-            "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
-            "size": {"x": 50, "y": 50, "z": 50},
-            "seed": 415,
             "max_count": 2,
             "functions": {
                 "objects": {
-                    "density": 1,
+                    "spacing": 1,
                     "assets": [{
                         "asset_id": "asteroid_mk1",
                         "weight": 1,
@@ -50,6 +51,15 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
                 },
             },
         }, "test_field")
+        map_field = MapFieldInstance(
+            "test_field",
+            "test_field",
+            (50, 50, 20),
+            (0, 0, 0),
+            (50, 50, 50),
+            415,
+        )
+        field = instantiate_field(field_asset, map_field)
         generated = generate_field_objects(
             field,
             {"asteroid_mk1": load_asteroid_definition(root, "asteroid_mk1")},
@@ -64,15 +74,21 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
         )
         map_definition = replace(
             map_definition,
-            fields=("test_field",),
-            asteroids=(*map_definition.objects, *instances),
+            fields=(map_field,),
+            asteroids=(
+                *(item for item in map_definition.objects if item.field_id is None),
+                *instances,
+            ),
             field_definitions=(field,),
         )
         with patch("game.runtime.load_map_definition", return_value=map_definition):
             runtime = GameRuntime(headless=True)
         try:
-            self.assertEqual(set(runtime.field_nodes), {"test_field"})
-            self.assertEqual(runtime.field_nodes["test_field"].getNumChildren(), 9)
+            self.assertEqual(
+                tuple(field.id for field in runtime.nebula_fields),
+                ("test_field",),
+            )
+            self.assertFalse(runtime.nebula_nodes)
             self.assertEqual(
                 tuple(runtime.object_nodes)[-len(instances):],
                 tuple(item.instance_id for item in instances),
@@ -91,7 +107,10 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             runtime.rebuild_scene()
             self.assertIsNone(runtime.target_manager.get(target.id))
             self.assertNotIn(target.id, runtime.object_nodes)
-            self.assertEqual(runtime.field_nodes["test_field"].getNumChildren(), 9)
+            self.assertEqual(
+                tuple(field.id for field in runtime.nebula_fields),
+                ("test_field",),
+            )
         finally:
             runtime.close_runtime()
 

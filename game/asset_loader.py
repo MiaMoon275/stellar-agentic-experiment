@@ -12,13 +12,20 @@ from types import MappingProxyType
 from typing import Any
 
 from game.scales import default_highway_gate_straight_length, minimum_highway_passage_radius
-from game.map_schema import MapDocument, MapSchemaError, parse_map_document
+from game.map_schema import (
+    MapDocument,
+    MapFieldInstance,
+    MapSchemaError,
+    parse_map_document,
+)
 from game.field_generation import (
+    FieldAsset,
     FieldDefinition,
     FieldDefinitionError,
     GeneratedFieldObject,
     generate_field_objects,
-    parse_field_definition,
+    instantiate_field,
+    parse_field_asset,
 )
 from game.highway_geometry import RouteGate, build_route, transform_local_point
 
@@ -143,7 +150,7 @@ class MapDefinition:
     faction_id: str | None
     visible_by_default: bool
     galaxy_position: tuple[int, int, int]
-    fields: tuple[str, ...]
+    fields: tuple[MapFieldInstance, ...]
     stargates: tuple[str, ...]
     stations: tuple[str, ...]
     highways: tuple[str, ...]
@@ -334,7 +341,7 @@ def load_asset_definition(
 
 
 def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
-    """Load a schema-v2 map and resolve its referenced assets and resources."""
+    """Load a schema-v3 map and resolve its referenced assets and resources."""
     root = Path(project_root).expanduser().resolve()
     if not isinstance(map_id, str) or not _ID_PATTERN.fullmatch(map_id):
         raise AssetLoadError(f"Ungültige Map-ID: {map_id!r}")
@@ -356,7 +363,8 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
         for item in document.objects
     )
     field_definitions = tuple(
-        load_field_definition(root, field_id) for field_id in document.fields
+        instantiate_field(load_field_definition(root, instance.asset_id), instance)
+        for instance in document.fields
     )
     object_definitions = {
         item.asset_id: load_object_definition(root, item.asset_id)
@@ -463,9 +471,9 @@ def validate_map_document_assets(
     context = root / "assets" / "sols" / document.id / "map.json"
     for asset_id in {instance.asset_id for instance in document.objects}:
         load_object_definition(root, asset_id)
-    for field_id in document.fields:
-        field = load_field_definition(root, field_id)
-        for choice in field.object_choices:
+    for field in document.fields:
+        asset = load_field_definition(root, field.asset_id)
+        for choice in asset.object_choices:
             load_object_definition(root, choice.asset_id)
     for asset_id in {highway.gate_asset_id for highway in document.highways}:
         load_highway_gate_definition(root, asset_id)
@@ -474,7 +482,7 @@ def validate_map_document_assets(
     return _resource_path(root, document.skybox, "Skybox", context)
 
 
-def load_field_definition(project_root: str | Path, field_id: str) -> FieldDefinition:
+def load_field_definition(project_root: str | Path, field_id: str) -> FieldAsset:
     root = Path(project_root).expanduser().resolve()
     if not isinstance(field_id, str) or not _ID_PATTERN.fullmatch(field_id):
         raise AssetLoadError(f"Ungültige Field-ID: {field_id!r}")
@@ -482,7 +490,7 @@ def load_field_definition(project_root: str | Path, field_id: str) -> FieldDefin
     if not definition_path.is_file():
         raise AssetLoadError(f"Field-Asset '{field_id}' nicht gefunden: {definition_path}")
     try:
-        return parse_field_definition(_read_json(definition_path), field_id)
+        return parse_field_asset(_read_json(definition_path), field_id)
     except (FieldDefinitionError, OSError, ValueError) as error:
         raise AssetLoadError(
             f"Ungültige Field-Definition in {definition_path}: {error}"

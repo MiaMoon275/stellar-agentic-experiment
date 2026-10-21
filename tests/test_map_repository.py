@@ -25,7 +25,7 @@ class MapRepositoryTests(unittest.TestCase):
             "id": map_id,
             "name": map_id.title(),
             "asset_type": "map",
-            "schema_version": 2,
+            "schema_version": 3,
             "faction_id": None,
             "visible_by_default": True,
             "galaxy_position": {"x": position[0], "y": position[1], "z": position[2]},

@@ -5,7 +5,7 @@ The prototype is a directly controllable 3D flight and interaction environment. 
 
 The goal is a repeatable, playable technical prototype, not a complete campaign. The existing model viewer is a verified reference for rendering the available assets. Its Tkinter interface is not the game's GUI template.
 
-The project-wide minimum PC target is AMD Ryzen 5 5600, 16 GB RAM and NVIDIA GeForce RTX 2060 with 6 GB VRAM. A resolution/framerate guarantee is not yet established; see [Quality and Acceptance](quality-and-acceptance.md).
+The project-wide minimum PC target is AMD Ryzen 5 5600, 16 GB RAM and NVIDIA GeForce RTX 2060 with 6 GB VRAM. The project targets 1920x1068 at 60 FPS; an ad-hoc local run fell short, and formal benchmark acceptance remains open. See [Quality and Acceptance](quality-and-acceptance.md).
 
 ## Core loop
 1. Start the application and see the fully assembled ship in the test world.

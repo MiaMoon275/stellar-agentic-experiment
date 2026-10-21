@@ -21,6 +21,7 @@ class UserConfig:
     window_mode: str = "windowed"
     ui_scale: float = 1.0
     text_scale: float = 1.0
+    nebula_enabled: bool = True
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -51,6 +52,9 @@ def load_user_config(path: Path) -> UserConfig:
         raw.get("emergency_stop_key"),
         defaults.emergency_stop_key,
     )
+    nebula_enabled = raw.get("nebula_enabled", defaults.nebula_enabled)
+    if not isinstance(nebula_enabled, bool):
+        nebula_enabled = defaults.nebula_enabled
 
     return UserConfig(
         auto_level_enabled=auto_level_enabled,
@@ -69,6 +73,7 @@ def load_user_config(path: Path) -> UserConfig:
         window_mode=_window_mode(raw.get("window_mode"), defaults.window_mode),
         ui_scale=_bounded_number(raw.get("ui_scale"), defaults.ui_scale, 0.5, 2.0),
         text_scale=_bounded_number(raw.get("text_scale"), defaults.text_scale, 0.5, 2.0),
+        nebula_enabled=nebula_enabled,
     )
 
 

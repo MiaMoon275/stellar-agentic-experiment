@@ -15,7 +15,7 @@ class MapSchemaTests(unittest.TestCase):
             "id": "sol",
             "name": "Sol",
             "asset_type": "map",
-            "schema_version": 2,
+            "schema_version": 3,
             "faction_id": None,
             "visible_by_default": True,
             "galaxy_position": {"x": 0, "y": 0, "z": 1},
@@ -75,7 +75,7 @@ class MapSchemaTests(unittest.TestCase):
 
     def test_rejects_legacy_schema_and_non_integer_xyz(self) -> None:
         data = self._map_data()
-        data["schema_version"] = 3
+        data["schema_version"] = 2
         with self.assertRaisesRegex(MapSchemaError, "schema_version"):
             parse_map_document(data)
 
@@ -124,6 +124,40 @@ class MapSchemaTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaisesRegex(MapSchemaError, "field_clearance_margin"):
                     parse_map_document(data)
+
+    def test_map_field_instances_store_transform_size_and_seed(self) -> None:
+        data = self._map_data()
+        data["fields"] = [{
+            "instance_id": "belt_instance",
+            "asset_id": "asteroid_belt",
+            "position": {"x": 500, "y": 0, "z": 0},
+            "rotation_degrees": {"heading": 12, "pitch": 0, "roll": 0},
+            "size": {"x": 500, "y": 400, "z": 300},
+            "seed": 20261021,
+        }]
+        document = parse_map_document(data)
+        field = document.fields[0]
+        self.assertEqual(field.instance_id, "belt_instance")
+        self.assertEqual(field.asset_id, "asteroid_belt")
+        self.assertEqual(field.position, (500, 0, 0))
+        self.assertEqual(field.size, (500, 400, 300))
+        self.assertEqual(field.seed, 20261021)
+        self.assertEqual(parse_map_document(serialize_map_document(document)), document)
+
+        data["fields"] = ["asteroid_belt"]
+        with self.assertRaisesRegex(MapSchemaError, "Field-Instanz"):
+            parse_map_document(data)
+
+        data["fields"][0] = {
+            "instance_id": "asteroid_a",
+            "asset_id": "asteroid_belt",
+            "position": {"x": 0, "y": 0, "z": 0},
+            "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
+            "size": {"x": 1, "y": 1, "z": 1},
+            "seed": 1,
+        }
+        with self.assertRaisesRegex(MapSchemaError, "Doppelte map-lokale Instanz-ID"):
+            parse_map_document(data)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,24 @@ class UserConfigTests(unittest.TestCase):
                 config_path.write_text(json.dumps({"window_mode": mode}), encoding="utf-8")
                 self.assertEqual(load_user_config(config_path).window_mode, mode)
 
+    def test_nebula_enabled_setting_is_configurable_and_validated(self) -> None:
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as directory:
+                config_path = Path(directory) / "userconfig.json"
+                config_path.write_text(
+                    json.dumps({"nebula_enabled": enabled}), encoding="utf-8"
+                )
+                self.assertEqual(load_user_config(config_path).nebula_enabled, enabled)
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "userconfig.json"
+            config_path.write_text(
+                json.dumps({"nebula_enabled": "yes"}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                load_user_config(config_path).nebula_enabled, True
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

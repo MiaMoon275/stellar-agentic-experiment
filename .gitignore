@@ -1,4 +1,3 @@
 *.pyc
 /game/__pycache__
-*.pyc
 state/map-editor-logs/

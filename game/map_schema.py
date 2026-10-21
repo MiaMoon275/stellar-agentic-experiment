@@ -11,7 +11,7 @@ from game.highway_geometry import RouteGate, build_route
 from game.scales import default_highway_gate_straight_length
 
 
-MAP_SCHEMA_VERSION = 2
+MAP_SCHEMA_VERSION = 3
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
 
@@ -28,6 +28,16 @@ class MapObject:
 
 
 MapAsteroid = MapObject
+
+
+@dataclass(frozen=True)
+class MapFieldInstance:
+    instance_id: str
+    asset_id: str
+    position: tuple[float, float, float]
+    rotation_degrees: tuple[float, float, float]
+    size: tuple[float, float, float]
+    seed: int
 
 
 @dataclass(frozen=True)
@@ -57,7 +67,7 @@ class MapDocument:
     faction_id: str | None
     visible_by_default: bool
     galaxy_position: tuple[int, int, int]
-    fields: tuple[str, ...]
+    fields: tuple[MapFieldInstance, ...]
     stargates: tuple[str, ...]
     stations: tuple[str, ...]
     asteroids: tuple[MapObject, ...]
@@ -70,7 +80,7 @@ class MapDocument:
 
 
 def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocument:
-    """Validate and parse a schema-v2 map without resolving external resources."""
+    """Validate and parse a schema-v3 map without resolving external resources."""
     if not isinstance(value, dict):
         raise MapSchemaError("Map muss ein JSON-Objekt sein")
     required = {
@@ -107,13 +117,14 @@ def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocumen
     ):
         raise MapSchemaError("galaxy_position benötigt ganzzahlige x-, y- und z-Werte")
 
-    references = {
-        field: _parse_id_list(value[field], field)
-        for field in ("fields", "stargates", "stations")
-    }
     instances: set[str] = set()
+    fields = _parse_fields(value["fields"], instances)
     objects = _parse_objects(value["objects"], instances)
     highways = _parse_highways(value["highways"], instances)
+    references = {
+        field: _parse_id_list(value[field], field)
+        for field in ("stargates", "stations")
+    }
     skybox = value.get("skybox")
     if skybox is not None and (not isinstance(skybox, str) or not skybox.strip()):
         raise MapSchemaError("skybox muss ein nichtleerer Ressourcenpfad sein")
@@ -124,7 +135,7 @@ def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocumen
         faction_id=faction_id,
         visible_by_default=value["visible_by_default"],
         galaxy_position=tuple(galaxy_position[axis] for axis in ("x", "y", "z")),
-        fields=references["fields"],
+        fields=fields,
         stargates=references["stargates"],
         stations=references["stations"],
         asteroids=objects,
@@ -134,7 +145,7 @@ def parse_map_document(value: Any, expected_id: str | None = None) -> MapDocumen
 
 
 def serialize_map_document(document: MapDocument) -> dict[str, Any]:
-    """Convert validated map data into the canonical schema-v2 JSON shape."""
+    """Convert validated map data into the canonical schema-v3 JSON shape."""
     result: dict[str, Any] = {
         "id": document.id,
         "name": document.name,
@@ -143,7 +154,19 @@ def serialize_map_document(document: MapDocument) -> dict[str, Any]:
         "faction_id": document.faction_id,
         "visible_by_default": document.visible_by_default,
         "galaxy_position": dict(zip(("x", "y", "z"), document.galaxy_position)),
-        "fields": list(document.fields),
+        "fields": [
+            {
+                "instance_id": field.instance_id,
+                "asset_id": field.asset_id,
+                "position": dict(zip(("x", "y", "z"), field.position)),
+                "rotation_degrees": dict(zip(
+                    ("heading", "pitch", "roll"), field.rotation_degrees
+                )),
+                "size": dict(zip(("x", "y", "z"), field.size)),
+                "seed": field.seed,
+            }
+            for field in document.fields
+        ],
         "stargates": list(document.stargates),
         "stations": list(document.stations),
         "objects": [
@@ -208,6 +231,37 @@ def _parse_objects(values: Any, instance_ids: set[str]) -> tuple[MapObject, ...]
         )
         objects.append(MapObject(instance_id, asset_id, position, rotation))
     return tuple(objects)
+
+
+def _parse_fields(
+    values: Any, instance_ids: set[str]
+) -> tuple[MapFieldInstance, ...]:
+    if not isinstance(values, list):
+        raise MapSchemaError("fields muss eine Liste von Field-Instanzen sein")
+    fields = []
+    for index, value in enumerate(values):
+        context = f"fields[{index}]"
+        if not isinstance(value, dict) or set(value) != {
+            "instance_id", "asset_id", "position", "rotation_degrees", "size", "seed",
+        }:
+            raise MapSchemaError(f"Ungültige Field-Instanz in {context}")
+        instance_id = _claim_instance_id(value["instance_id"], instance_ids, context)
+        asset_id = _require_id(value["asset_id"], f"{context}.asset_id")
+        position = _parse_vector(value["position"], ("x", "y", "z"), f"{context}.position")
+        rotation = _parse_vector(
+            value["rotation_degrees"], ("heading", "pitch", "roll"),
+            f"{context}.rotation_degrees",
+        )
+        size = _parse_vector(value["size"], ("x", "y", "z"), f"{context}.size")
+        if any(axis <= 0.0 for axis in size):
+            raise MapSchemaError(f"{context}.size muss positive Halbachsen enthalten")
+        seed = value["seed"]
+        if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFFFFFFFFFF:
+            raise MapSchemaError(f"{context}.seed muss eine unsigned 64-bit Ganzzahl sein")
+        fields.append(MapFieldInstance(
+            instance_id, asset_id, position, rotation, size, seed
+        ))
+    return tuple(fields)
 
 
 def _parse_highways(values: Any, instance_ids: set[str]) -> tuple[MapHighway, ...]:

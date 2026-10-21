@@ -270,7 +270,7 @@ class AssetLoaderTests(unittest.TestCase):
             map_path = root / "assets/sols/test_map/map.json"
             map_path.parent.mkdir(parents=True)
             definition = {
-                "id": "test_map", "name": "Test", "asset_type": "map", "schema_version": 2,
+                "id": "test_map", "name": "Test", "asset_type": "map", "schema_version": 3,
                 "faction_id": None, "visible_by_default": True,
                 "galaxy_position": {"x": 0, "y": 0, "z": 0}, "fields": [], "stargates": [], "stations": [],
                 "objects": [], "highways": [{
@@ -369,14 +369,10 @@ class AssetLoaderTests(unittest.TestCase):
                 "name": "Asteroid Belt",
                 "asset_type": "field",
                 "schema_version": 1,
-                "position": {"x": 0, "y": 0, "z": 0},
-                "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
-                "size": {"x": 100, "y": 100, "z": 100},
-                "seed": 52,
                 "max_count": 3,
                 "functions": {
                     "objects": {
-                        "density": 20,
+                        "spacing": 20,
                         "assets": [{
                             "asset_id": "test_object",
                             "weight": 1,
@@ -399,11 +395,18 @@ class AssetLoaderTests(unittest.TestCase):
                 "id": "test_map",
                 "name": "Test",
                 "asset_type": "map",
-                "schema_version": 2,
+                "schema_version": 3,
                 "faction_id": None,
                 "visible_by_default": True,
                 "galaxy_position": {"x": 0, "y": 0, "z": 0},
-                "fields": ["asteroid_belt"],
+                "fields": [{
+                    "instance_id": "asteroid_belt",
+                    "asset_id": "asteroid_belt",
+                    "position": {"x": 0, "y": 0, "z": 0},
+                    "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
+                    "size": {"x": 100, "y": 100, "z": 100},
+                    "seed": 52,
+                }],
                 "stargates": [],
                 "stations": [],
                 "objects": [],
@@ -466,7 +469,7 @@ class AssetLoaderTests(unittest.TestCase):
             {(0.0, 0.0, 0.0)},
         )
 
-    def test_map_schema_v2_requires_xyz_and_rejects_invalid_object_instances(self) -> None:
+    def test_map_schema_v3_requires_xyz_and_rejects_invalid_object_instances(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             map_path = root / "assets/sols/test_map/map.json"
@@ -475,7 +478,7 @@ class AssetLoaderTests(unittest.TestCase):
                 "id": "test_map",
                 "name": "Test Map",
                 "asset_type": "map",
-                "schema_version": 2,
+                "schema_version": 3,
                 "faction_id": None,
                 "visible_by_default": True,
                 "galaxy_position": {"x": 0, "y": 0, "z": 0},
@@ -552,7 +555,7 @@ class AssetLoaderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssetLoadError, r"objects\[0\]\.position"):
                 load_map_definition(root, "test_map")
 
-            definition["schema_version"] = 3
+            definition["schema_version"] = 2
             map_path.write_text(json.dumps(definition), encoding="utf-8")
             with self.assertRaisesRegex(AssetLoadError, "schema_version"):
                 load_map_definition(root, "test_map")
@@ -634,7 +637,7 @@ class AssetLoaderTests(unittest.TestCase):
                         "id": "test_map",
                         "name": "Test Map",
                         "asset_type": "map",
-                        "schema_version": 2,
+                        "schema_version": 3,
                         "faction_id": None,
                         "visible_by_default": True,
                         "galaxy_position": {"x": 0, "y": 0, "z": 0},
