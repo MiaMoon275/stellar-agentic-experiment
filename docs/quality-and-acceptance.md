@@ -6,8 +6,11 @@ Test each work package against its criteria in the [Implementation Plan](impleme
 
 ## Overall acceptance criteria
 
+The project-wide minimum PC target is AMD Ryzen 5 5600, 16 GB RAM and NVIDIA GeForce RTX 2060 with 6 GB VRAM. This is a selected target specification, not a benchmark result. Resolution, minimum framerate and graphics-quality thresholds still require separate definition and measurement.
+
 | Area | Verifiable condition |
 |---|---|
+| Minimum PC target | The complete game is validated on a PC meeting at least the specified Ryzen 5 5600 / 16 GB / RTX 2060 6 GB target. Do not claim a resolution or framerate guarantee until those thresholds are separately defined and measured. |
 | Startup | Documented launch command starts the game runtime in a clean environment using declared dependencies. Errors identify the resource and cause. |
 | Runtime stability | The test world runs for 10 minutes without an unhandled error, continuously growing task/node count or critical log message. |
 | Ship and modules | Exactly one hull and exactly five correct modules: two Blasters, one Sentinel and two Boosters on the five defined anchors. No required asset is missing. |
