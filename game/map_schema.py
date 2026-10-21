@@ -47,6 +47,7 @@ class MapHighway:
     gate_straight_length: float
     curve_strength: float
     additional_arcs: int
+    field_clearance_margin: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,10 @@ def serialize_map_document(document: MapDocument) -> dict[str, Any]:
                 "gate_straight_length": highway.gate_straight_length,
                 "curve_strength": highway.curve_strength,
                 "additional_arcs": highway.additional_arcs,
+                **(
+                    {"field_clearance_margin": highway.field_clearance_margin}
+                    if highway.field_clearance_margin != 0.0 else {}
+                ),
                 "gates": [
                     {
                         "instance_id": gate.instance_id,
@@ -212,7 +217,10 @@ def _parse_highways(values: Any, instance_ids: set[str]) -> tuple[MapHighway, ..
     for index, value in enumerate(values):
         context = f"highways[{index}]"
         required = {"instance_id", "gate_asset_id", "max_speed", "acceleration", "gates"}
-        optional = {"gate_straight_length", "curve_strength", "additional_arcs"}
+        optional = {
+            "gate_straight_length", "curve_strength", "additional_arcs",
+            "field_clearance_margin",
+        }
         if not isinstance(value, dict) or not required <= set(value) or set(value) - required - optional:
             raise MapSchemaError(f"Ungültige Highway-Instanz in {context}")
         highway_id = _claim_instance_id(value["instance_id"], instance_ids, context)
@@ -225,6 +233,11 @@ def _parse_highways(values: Any, instance_ids: set[str]) -> tuple[MapHighway, ..
         additional_arcs = value.get("additional_arcs", 0)
         if type(additional_arcs) is not int or additional_arcs < 0:
             raise MapSchemaError(f"{context}.additional_arcs muss eine nichtnegative Ganzzahl sein")
+        field_clearance_margin = value.get("field_clearance_margin", 0.0)
+        if not _is_finite_number(field_clearance_margin) or field_clearance_margin < 0.0:
+            raise MapSchemaError(
+                f"{context}.field_clearance_margin muss endlich und nichtnegativ sein"
+            )
         raw_gates = value["gates"]
         if not isinstance(raw_gates, list) or len(raw_gates) < 2:
             raise MapSchemaError(f"Highway benötigt mindestens zwei Gates in {context}")
@@ -253,7 +266,7 @@ def _parse_highways(values: Any, instance_ids: set[str]) -> tuple[MapHighway, ..
             raise MapSchemaError(f"Ungültige Highway-Geometrie in {context}: {error}") from error
         highways.append(MapHighway(
             highway_id, gate_asset_id, max_speed, acceleration, tuple(gates),
-            straight_length, curve_strength, additional_arcs,
+            straight_length, curve_strength, additional_arcs, field_clearance_margin,
         ))
     return tuple(highways)
 

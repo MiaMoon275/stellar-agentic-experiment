@@ -111,6 +111,20 @@ class MapSchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(MapSchemaError, "Geometrie"):
             parse_map_document(data)
 
+    def test_highway_clearance_margin_roundtrips_and_rejects_invalid_values(self) -> None:
+        data = self._map_data()
+        data["highways"][0]["field_clearance_margin"] = 4.5
+        document = parse_map_document(data)
+        self.assertEqual(document.highways[0].field_clearance_margin, 4.5)
+        self.assertEqual(
+            parse_map_document(serialize_map_document(document)), document
+        )
+        for invalid in (-1.0, True, float("inf")):
+            data["highways"][0]["field_clearance_margin"] = invalid
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(MapSchemaError, "field_clearance_margin"):
+                    parse_map_document(data)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,62 @@
+{
+  "id": "asteroid_belt",
+  "name": "Lila Asteroidennebel",
+  "asset_type": "field",
+  "schema_version": 1,
+  "position": {
+    "x": 500,
+    "y": 0,
+    "z": 0
+  },
+  "rotation_degrees": {
+    "heading": 0,
+    "pitch": 0,
+    "roll": 0
+  },
+  "size": {
+    "x": 500,
+    "y": 500,
+    "z": 500
+  },
+  "seed": 20261021,
+  "max_count": 300,
+  "functions": {
+    "objects": {
+      "density": 10,
+      "assets": [
+        {
+          "asset_id": "asteroid_mk1",
+          "weight": 1,
+          "minimum_scale": 0.5,
+          "maximum_scale": 0.5
+        },
+        {
+          "asset_id": "asteroid_mk1",
+          "weight": 5,
+          "minimum_scale": 0.75,
+          "maximum_scale": 0.75
+        },
+        {
+          "asset_id": "asteroid_mk1",
+          "weight": 1,
+          "minimum_scale": 15,
+          "maximum_scale": 15
+        },
+        {
+          "asset_id": "stingray_mk1",
+          "weight": 1,
+          "minimum_scale": 1,
+          "maximum_scale": 1
+        }
+      ]
+    },
+    "nebula": {
+      "density": 1.0,
+      "color": {
+        "r": 0.55,
+        "g": 0.2,
+        "b": 0.85
+      }
+    }
+  }
+}

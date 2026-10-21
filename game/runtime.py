@@ -80,7 +80,11 @@ from game.interaction import (
 from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.target_system import TargetManager, TargetObject
-from game.map_presentation import build_route_visualization, create_equirectangular_skybox
+from game.map_presentation import (
+    build_route_visualization,
+    create_equirectangular_skybox,
+    create_field_nebula,
+)
 from game.targeting import (
     MountInterceptInput,
     ShooterLaunchState,
@@ -152,9 +156,10 @@ class GameRuntime(ShowBase):
         self.project_root = project_root.resolve()
         self.headless = headless
         self.map_definition: MapDefinition = load_map_definition(self.project_root, START_MAP_ID)
-        if any((self.map_definition.fields, self.map_definition.stargates,
-            self.map_definition.stations, self.map_definition.highways)):
-            raise RuntimeError(f"Map '{self.map_definition.id}' muss für den aktuellen Runtime-Start leer sein")
+        if any((self.map_definition.stargates, self.map_definition.stations)):
+            raise RuntimeError(
+                f"Map '{self.map_definition.id}' enthält noch nicht unterstützte Inhalte"
+            )
         self.user_config = load_user_config(self.project_root / "userconfig.json")
         self.video_config = load_video_config(self.project_root / "video_settings.json")
         fullscreen = self.user_config.window_mode == "fullscreen"
@@ -180,6 +185,7 @@ class GameRuntime(ShowBase):
         self.player_ship: NodePath | None = None
         self.module_nodes: dict[str, NodePath] = {}
         self.object_nodes: dict[str, NodePath] = {}
+        self.field_nodes: dict[str, NodePath] = {}
         self.asteroid_nodes = self.object_nodes
         self.object_definitions: dict[str, Any] = {}
         self.object_states: dict[str, WorldObjectState] = {}
@@ -311,6 +317,7 @@ class GameRuntime(ShowBase):
             self.scene_root.removeNode()
         self.module_nodes.clear()
         self.object_nodes.clear()
+        self.field_nodes.clear()
         self.object_definitions.clear()
         self.highway_gate_nodes.clear()
         self._highway_gate_definitions.clear()
@@ -384,6 +391,11 @@ class GameRuntime(ShowBase):
         player_target.damage_state = self.damage_system.get("player_ship_01")
         self._build_map_objects()
         self._build_map_highways()
+        for field in self.map_definition.field_definitions:
+            if field.nebula is not None:
+                self.field_nodes[field.id] = create_field_nebula(
+                    self.scene_root, field
+                )
         if self.follow_camera is not None:
             self.follow_camera.reset(self.flight_state)
         self._sync_skybox_to_camera()
@@ -391,6 +403,17 @@ class GameRuntime(ShowBase):
     def _build_map_objects(self) -> None:
         if self.scene_root is None:
             raise RuntimeError("Szenenwurzel fehlt für Map-Objekte")
+        generated_signatures = {
+            instance.instance_id: instance.generation_signature
+            for instance in self.map_definition.objects
+            if instance.field_id is not None
+        }
+        if any(signature is None for signature in generated_signatures.values()):
+            raise RuntimeError("Generierte Field-Instanz besitzt keine Signatur")
+        self.world_object_state_store.validate_generated_slots(
+            self.map_definition.id,
+            {key: value for key, value in generated_signatures.items() if value is not None},
+        )
         definitions = {}
         for instance in self.map_definition.objects:
             definition = definitions.get(instance.asset_id)
@@ -424,7 +447,7 @@ class GameRuntime(ShowBase):
         object_node = self.scene_root.attachNewNode(f"object-{instance.instance_id}")
         object_node.setPos(Vec3(*instance.position))
         object_node.setHpr(Vec3(*instance.rotation_degrees))
-        scale = definition.configs["scale"]
+        scale = definition.configs["scale"] * instance.scale_multiplier
         object_node.setScale(scale)
         model, center, texture_path = load_obj_model(
             self.loader,
@@ -1673,9 +1696,8 @@ class GameRuntime(ShowBase):
         expected_ids = tuple(module.anchor_id for module in assembly.modules)
         if self.map_definition.id != START_MAP_ID or self.map_definition.galaxy_position != (0, 0, 0):
             raise AssertionError("Start-Map-ID oder Galaxy-Position weicht von der geladenen Map ab")
-        if any((self.map_definition.fields, self.map_definition.stargates,
-                self.map_definition.stations, self.map_definition.highways)):
-            raise AssertionError("Start-Map enthält unerwartete Inhalte")
+        if self.map_definition.stargates or self.map_definition.stations:
+            raise AssertionError("Start-Map enthält noch nicht unterstützte Inhalte")
         if self.test_world_root is not None or self.cube_ids:
             raise AssertionError("Die Start-Map enthält unerwartet Testweltgeometrie")
         if self.collision_obstacles or self.world_bounds is not None:
@@ -1749,6 +1771,26 @@ class GameRuntime(ShowBase):
             state = self.damage_system.get(instance.instance_id)
             node = self.object_nodes[instance.instance_id]
             model = node.find(f"**/{definition.name}-model")
+            generated_position_matches = (
+                instance.field_id is not None
+                and _vector_matches(
+                    tuple(node.getPos(self.scene_root)), instance.position, 0.001
+                )
+            )
+            generated_rotation_matches = (
+                instance.field_id is not None
+                and _vector_matches(
+                    tuple(node.getHpr(self.scene_root)), instance.rotation_degrees, 0.001
+                )
+            )
+            generated_scale_matches = (
+                instance.field_id is not None
+                and _vector_matches(
+                    tuple(node.getScale()),
+                    (definition.configs["scale"] * instance.scale_multiplier,) * 3,
+                    0.000001,
+                )
+            )
             if (
                 target is None
                 or target.asset_id != definition.id
@@ -1756,13 +1798,24 @@ class GameRuntime(ShowBase):
                 or target.category != definition.category
                 or target.targetable != definition.targetable
                 or target.position != instance.position
-                or target.collision_radius != definition.configs["collision_radius"] * definition.configs["scale"]
+                or target.collision_radius != definition.configs["collision_radius"] * definition.configs["scale"] * instance.scale_multiplier
                 or target.scene_node != node
                 or node.isEmpty()
                 or node.getParent() != self.scene_root
-                or tuple(node.getPos(self.scene_root)) != instance.position
-                or tuple(node.getHpr(self.scene_root)) != instance.rotation_degrees
-                or tuple(node.getScale()) != (definition.configs["scale"],) * 3
+                or not (
+                    tuple(node.getPos(self.scene_root)) == instance.position
+                    or generated_position_matches
+                )
+                or not (
+                    tuple(node.getHpr(self.scene_root)) == instance.rotation_degrees
+                    or generated_rotation_matches
+                )
+                or not (
+                    tuple(node.getScale()) == (
+                        definition.configs["scale"] * instance.scale_multiplier,
+                    ) * 3
+                    or generated_scale_matches
+                )
                 or model.isEmpty()
                 or model.getTexture() is None
                 or model.getTexture().getName() != definition.textures["diffuse"].stem
@@ -1839,6 +1892,15 @@ def _model_center(vertices: list[Vec3]) -> Vec3:
     minimum = Vec3(*(min(vertex[index] for vertex in vertices) for index in range(3)))
     maximum = Vec3(*(max(vertex[index] for vertex in vertices) for index in range(3)))
     return (minimum + maximum) * 0.5
+
+
+def _vector_matches(
+    actual: tuple[float, ...], expected: tuple[float, ...], tolerance: float
+) -> bool:
+    return len(actual) == len(expected) and all(
+        math.isclose(left, right, rel_tol=0.0, abs_tol=tolerance)
+        for left, right in zip(actual, expected)
+    )
 
 
 def _node_bounds_radius(node: NodePath) -> float:

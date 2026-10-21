@@ -335,6 +335,95 @@ class AssetLoaderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssetLoadError, "nicht gefunden"):
                 load_map_definition(root, "test_map")
 
+    def test_map_field_references_resolve_and_generate_owned_objects(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            object_dir = root / "assets/objects/test_object"
+            object_dir.mkdir(parents=True)
+            for resource in (
+                "content/models/test.obj",
+                "content/textures/test.png",
+                "content/materials/test.mtl",
+            ):
+                path = root / resource
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("", encoding="utf-8")
+            object_asset = {
+                "id": "test_object",
+                "name": "Test Object",
+                "asset_type": "object",
+                "schema_version": 1,
+                "category": "asteroid",
+                "model": "content/models/test.obj",
+                "textures": {"diffuse": "content/textures/test.png"},
+                "materials": {"mtl": "content/materials/test.mtl"},
+                "configs": {"collision_radius": 2.0},
+            }
+            (object_dir / "object.json").write_text(
+                json.dumps(object_asset), encoding="utf-8"
+            )
+            field_dir = root / "assets/fields/asteroid_belt"
+            field_dir.mkdir(parents=True)
+            field_asset = {
+                "id": "asteroid_belt",
+                "name": "Asteroid Belt",
+                "asset_type": "field",
+                "schema_version": 1,
+                "position": {"x": 0, "y": 0, "z": 0},
+                "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
+                "size": {"x": 100, "y": 100, "z": 100},
+                "seed": 52,
+                "max_count": 3,
+                "functions": {
+                    "objects": {
+                        "density": 20,
+                        "assets": [{
+                            "asset_id": "test_object",
+                            "weight": 1,
+                            "minimum_scale": 0.75,
+                            "maximum_scale": 1.25,
+                        }],
+                    },
+                    "nebula": {
+                        "density": 0.5,
+                        "color": {"r": 0.2, "g": 0.4, "b": 0.8},
+                    },
+                },
+            }
+            (field_dir / "field.json").write_text(
+                json.dumps(field_asset), encoding="utf-8"
+            )
+            map_dir = root / "assets/sols/test_map"
+            map_dir.mkdir(parents=True)
+            map_data = {
+                "id": "test_map",
+                "name": "Test",
+                "asset_type": "map",
+                "schema_version": 2,
+                "faction_id": None,
+                "visible_by_default": True,
+                "galaxy_position": {"x": 0, "y": 0, "z": 0},
+                "fields": ["asteroid_belt"],
+                "stargates": [],
+                "stations": [],
+                "objects": [],
+                "highways": [],
+            }
+            (map_dir / "map.json").write_text(
+                json.dumps(map_data), encoding="utf-8"
+            )
+
+            loaded = load_map_definition(root, "test_map")
+
+            self.assertEqual(tuple(field.id for field in loaded.field_definitions), ("asteroid_belt",))
+            self.assertEqual(len(loaded.objects), 3)
+            self.assertTrue(all(item.field_id == "asteroid_belt" for item in loaded.objects))
+            self.assertEqual(
+                tuple(item.instance_id for item in loaded.objects),
+                tuple(f"field_asteroid_belt_slot_{index:04d}" for index in range(3)),
+            )
+            self.assertTrue(all(item.generation_signature for item in loaded.objects))
+
     def test_generic_object_asset_and_map_instances_load_with_real_resources(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
 

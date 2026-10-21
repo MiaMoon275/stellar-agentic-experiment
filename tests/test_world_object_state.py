@@ -163,6 +163,22 @@ class WorldObjectStateTests(unittest.TestCase):
                 lambda *_: 10.0, 30.0, 60.0,
             )
 
+    def test_generated_slot_changes_fail_closed_when_state_exists(self) -> None:
+        store = InMemoryWorldObjectStateStore()
+        state = create_world_object_state("sol", "field_belt_slot_0000", None)
+        store.write(state)
+        store.validate_generated_slots(
+            "sol", {"field_belt_slot_0000": "a" * 64}
+        )
+        self.assertEqual(store.read("sol", state.instance_id), state)
+
+        with self.assertRaisesRegex(ValueError, "Migration erforderlich"):
+            store.validate_generated_slots(
+                "sol", {"field_belt_slot_0000": "b" * 64}
+            )
+        with self.assertRaisesRegex(ValueError, "Migration erforderlich"):
+            store.validate_generated_slots("sol", {})
+
 
 if __name__ == "__main__":
     unittest.main()

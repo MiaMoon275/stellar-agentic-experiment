@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 from panda3d.core import (
+    CardMaker,
     Filename,
     Geom,
     GeomNode,
@@ -16,9 +17,11 @@ from panda3d.core import (
     LineSegs,
     NodePath,
     Texture,
+    TransparencyAttrib,
     Vec4,
 )
 
+from game.field_generation import FieldDefinition
 from game.highway_geometry import RouteSample
 from game.obj_pipeline import ModelLoadError
 
@@ -98,3 +101,76 @@ def build_route_visualization(
     route.setLightOff(1)
     route.setDepthWrite(False)
     return route
+
+
+def create_field_nebula(parent: NodePath, field: FieldDefinition) -> NodePath:
+    """Present a nebula as layered, field-bounded soft cards."""
+    if field.nebula is None:
+        raise ValueError(f"Field '{field.id}' hat keine nebula-Funktion")
+    root = parent.attachNewNode(f"field-nebula-{field.id}")
+    root.setPos(*field.position)
+    root.setHpr(*field.rotation_degrees)
+    texture = _create_soft_cloud_texture()
+    color = field.nebula.color
+    alpha = float(field.nebula.density) * 0.32
+    dimensions = field.size
+    planes = (
+        (0, dimensions[1], dimensions[2], (90.0, 90.0, 0.0)),
+        (1, dimensions[0], dimensions[2], (0.0, 90.0, 0.0)),
+        (2, dimensions[0], dimensions[1], (0.0, 0.0, 0.0)),
+    )
+    for normal_axis, width_radius, height_radius, hpr in planes:
+        for offset_fraction in (-0.52, 0.0, 0.52):
+            cross_section = math.sqrt(1.0 - offset_fraction * offset_fraction)
+            offset = dimensions[normal_axis] * offset_fraction
+            maker = CardMaker(f"nebula-layer-{normal_axis}")
+            maker.setFrame(
+                -width_radius * cross_section,
+                width_radius * cross_section,
+                -height_radius * cross_section,
+                height_radius * cross_section,
+            )
+            card = root.attachNewNode(maker.generate())
+            card.setHpr(*hpr)
+            if normal_axis == 0:
+                card.setX(offset)
+            elif normal_axis == 1:
+                card.setY(offset)
+            else:
+                card.setZ(offset)
+            card.setTexture(texture, 1)
+            card.setColor(color[0], color[1], color[2], alpha)
+            card.setTransparency(TransparencyAttrib.MAlpha)
+            card.setDepthWrite(False)
+            card.setTwoSided(True)
+            card.setBin("transparent", 10)
+    root.setLightOff(1)
+    return root
+
+
+def _create_soft_cloud_texture() -> Texture:
+    size = 64
+    pixels = bytearray()
+    for y in range(size):
+        for x in range(size):
+            nx = (x + 0.5) / size * 2.0 - 1.0
+            ny = (y + 0.5) / size * 2.0 - 1.0
+            radius_squared = nx * nx + ny * ny
+            if radius_squared >= 1.0:
+                opacity = 0
+            else:
+                cloud = (
+                    0.64
+                    + 0.20 * math.sin(nx * 9.0 + math.cos(ny * 5.0))
+                    + 0.16 * math.cos(ny * 11.0 - math.sin(nx * 7.0))
+                )
+                opacity = round(255 * (1.0 - radius_squared) ** 2 * max(0.0, cloud))
+            pixels.extend((255, 255, 255, opacity))
+    texture = Texture("field-soft-cloud")
+    texture.setup2dTexture(
+        size, size, Texture.T_unsigned_byte, Texture.F_rgba
+    )
+    texture.setRamImage(bytes(pixels))
+    texture.setMinfilter(Texture.FTLinearMipmapLinear)
+    texture.setMagfilter(Texture.FTLinear)
+    return texture

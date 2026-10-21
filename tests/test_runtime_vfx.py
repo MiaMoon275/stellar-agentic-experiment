@@ -9,16 +9,92 @@ from unittest.mock import patch
 from panda3d.core import ClockObject, Point2, Vec3
 
 from game.asset_loader import (
+    MapObjectInstance,
     load_asteroid_definition,
     load_highway_gate_definition,
     load_map_definition,
     load_object_definition,
 )
+from game.field_generation import generate_field_objects, parse_field_definition
 from game.runtime import GameRuntime
 from game.weapons import ProjectileHit, ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
 
 class RuntimeVfxIntegrationTests(unittest.TestCase):
+    def test_field_objects_share_runtime_target_lifecycle_and_nebula_presentation(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        map_definition = load_map_definition(root, "sol")
+        field = parse_field_definition({
+            "id": "test_field",
+            "name": "Test Field",
+            "asset_type": "field",
+            "schema_version": 1,
+            "position": {"x": 50, "y": 50, "z": 20},
+            "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
+            "size": {"x": 50, "y": 50, "z": 50},
+            "seed": 415,
+            "max_count": 2,
+            "functions": {
+                "objects": {
+                    "density": 1,
+                    "assets": [{
+                        "asset_id": "asteroid_mk1",
+                        "weight": 1,
+                        "minimum_scale": 1,
+                        "maximum_scale": 1,
+                    }],
+                },
+                "nebula": {
+                    "density": 0.5,
+                    "color": {"r": 0.3, "g": 0.4, "b": 0.8},
+                },
+            },
+        }, "test_field")
+        generated = generate_field_objects(
+            field,
+            {"asteroid_mk1": load_asteroid_definition(root, "asteroid_mk1")},
+        )
+        instances = tuple(
+            MapObjectInstance(
+                item.instance_id, item.asset_id, item.position,
+                item.rotation_degrees, item.field_id, item.scale_multiplier,
+                item.generation_signature,
+            )
+            for item in generated
+        )
+        map_definition = replace(
+            map_definition,
+            fields=("test_field",),
+            asteroids=(*map_definition.objects, *instances),
+            field_definitions=(field,),
+        )
+        with patch("game.runtime.load_map_definition", return_value=map_definition):
+            runtime = GameRuntime(headless=True)
+        try:
+            self.assertEqual(set(runtime.field_nodes), {"test_field"})
+            self.assertEqual(runtime.field_nodes["test_field"].getNumChildren(), 9)
+            self.assertEqual(
+                tuple(runtime.object_nodes)[-len(instances):],
+                tuple(item.instance_id for item in instances),
+            )
+            target = runtime.target_manager.get(instances[0].instance_id)
+            self.assertIsNotNone(target)
+            hit = ProjectileHit(
+                1, target.id, Vec3(*target.position), 1000.0, 1000.0,
+                "test-effect", "energy",
+                SimpleNamespace(hull_impact=None, destruction=None),
+            )
+            with patch.object(runtime, "_spawn_impact_flash"):
+                runtime._apply_projectile_hit(hit)
+            self.assertIsNone(runtime.target_manager.get(target.id))
+            self.assertNotIn(target.id, runtime.object_nodes)
+            runtime.rebuild_scene()
+            self.assertIsNone(runtime.target_manager.get(target.id))
+            self.assertNotIn(target.id, runtime.object_nodes)
+            self.assertEqual(runtime.field_nodes["test_field"].getNumChildren(), 9)
+        finally:
+            runtime.close_runtime()
+
     def test_generic_transform_scale_and_non_targetable_projectile_hit(self) -> None:
         root = Path(__file__).resolve().parents[1]
         map_definition = load_map_definition(root, "sol")

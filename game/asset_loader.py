@@ -13,6 +13,14 @@ from typing import Any
 
 from game.scales import default_highway_gate_straight_length, minimum_highway_passage_radius
 from game.map_schema import MapDocument, MapSchemaError, parse_map_document
+from game.field_generation import (
+    FieldDefinition,
+    FieldDefinitionError,
+    GeneratedFieldObject,
+    generate_field_objects,
+    parse_field_definition,
+)
+from game.highway_geometry import RouteGate, build_route, transform_local_point
 
 
 class AssetLoadError(ValueError):
@@ -81,6 +89,9 @@ class MapObjectInstance:
     asset_id: str
     position: tuple[float, float, float]
     rotation_degrees: tuple[float, float, float]
+    field_id: str | None = None
+    scale_multiplier: float = 1.0
+    generation_signature: str | None = None
 
 
 AsteroidDefinition = ObjectDefinition
@@ -122,6 +133,7 @@ class MapHighwayInstance:
     gate_straight_length: float
     curve_strength: float
     additional_arcs: int
+    field_clearance_margin: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -139,6 +151,7 @@ class MapDefinition:
     skybox_path: Path | None
     asteroids: tuple[MapObjectInstance, ...] = ()
     highway_instances: tuple[MapHighwayInstance, ...] = ()
+    field_definitions: tuple[FieldDefinition, ...] = ()
 
     @property
     def objects(self) -> tuple[MapObjectInstance, ...]:
@@ -336,12 +349,25 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
 
     skybox_path = validate_map_document_assets(root, document)
 
-    objects = tuple(
+    authored_objects = tuple(
         MapObjectInstance(
             item.instance_id, item.asset_id, item.position, item.rotation_degrees
         )
         for item in document.objects
     )
+    field_definitions = tuple(
+        load_field_definition(root, field_id) for field_id in document.fields
+    )
+    object_definitions = {
+        item.asset_id: load_object_definition(root, item.asset_id)
+        for item in authored_objects
+    }
+    for field in field_definitions:
+        for choice in field.object_choices:
+            if choice.asset_id not in object_definitions:
+                object_definitions[choice.asset_id] = load_object_definition(
+                    root, choice.asset_id
+                )
     highway_instances = tuple(
         MapHighwayInstance(
             highway.instance_id,
@@ -355,9 +381,62 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
             highway.gate_straight_length,
             highway.curve_strength,
             highway.additional_arcs,
+            highway.field_clearance_margin,
         )
         for highway in document.highways
     )
+    highway_corridors = []
+    gate_definitions = {}
+    for highway in document.highways:
+        gate_definition = gate_definitions.get(highway.gate_asset_id)
+        if gate_definition is None:
+            gate_definition = load_highway_gate_definition(root, highway.gate_asset_id)
+            gate_definitions[highway.gate_asset_id] = gate_definition
+        route_gates = tuple(
+            RouteGate(
+                transform_local_point(
+                    gate_definition.passage_center, gate.position, gate.rotation_degrees
+                ),
+                gate.rotation_degrees,
+            )
+            for gate in highway.gates
+        )
+        samples = build_route(
+            route_gates,
+            gate_straight_length=highway.gate_straight_length,
+            curve_strength=highway.curve_strength,
+            additional_arcs=highway.additional_arcs,
+        )
+        highway_corridors.append((
+            tuple(
+                tuple(_quantize_millimeters(coordinate) for coordinate in sample.position)
+                for sample in samples
+            ),
+            _quantize_millimeters(
+                gate_definition.passage_radius + highway.field_clearance_margin
+            ),
+        ))
+    generated_objects = tuple(
+        MapObjectInstance(
+            item.instance_id, item.asset_id, item.position, item.rotation_degrees,
+            item.field_id, item.scale_multiplier, item.generation_signature,
+        )
+        for field in field_definitions
+        for item in generate_field_objects(
+            field, object_definitions, tuple(highway_corridors)
+        )
+    )
+    authored_ids = {
+        instance_id
+        for instance_id in (
+            *(item.instance_id for item in authored_objects),
+            *(highway.instance_id for highway in highway_instances),
+            *(gate.instance_id for highway in highway_instances for gate in highway.gates),
+        )
+    }
+    if any(item.instance_id in authored_ids for item in generated_objects):
+        raise AssetLoadError("Generierte Field-Instanz-ID kollidiert mit einer Map-Instanz-ID")
+    objects = authored_objects + generated_objects
     return MapDefinition(
         id=document.id,
         name=document.name,
@@ -372,6 +451,7 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
         skybox_path=skybox_path,
         asteroids=objects,
         highway_instances=highway_instances,
+        field_definitions=field_definitions,
     )
 
 
@@ -383,11 +463,40 @@ def validate_map_document_assets(
     context = root / "assets" / "sols" / document.id / "map.json"
     for asset_id in {instance.asset_id for instance in document.objects}:
         load_object_definition(root, asset_id)
+    for field_id in document.fields:
+        field = load_field_definition(root, field_id)
+        for choice in field.object_choices:
+            load_object_definition(root, choice.asset_id)
     for asset_id in {highway.gate_asset_id for highway in document.highways}:
         load_highway_gate_definition(root, asset_id)
     if document.skybox is None:
         return None
     return _resource_path(root, document.skybox, "Skybox", context)
+
+
+def load_field_definition(project_root: str | Path, field_id: str) -> FieldDefinition:
+    root = Path(project_root).expanduser().resolve()
+    if not isinstance(field_id, str) or not _ID_PATTERN.fullmatch(field_id):
+        raise AssetLoadError(f"Ungültige Field-ID: {field_id!r}")
+    definition_path = root / "assets" / "fields" / field_id / "field.json"
+    if not definition_path.is_file():
+        raise AssetLoadError(f"Field-Asset '{field_id}' nicht gefunden: {definition_path}")
+    try:
+        return parse_field_definition(_read_json(definition_path), field_id)
+    except (FieldDefinitionError, OSError, ValueError) as error:
+        raise AssetLoadError(
+            f"Ungültige Field-Definition in {definition_path}: {error}"
+        ) from error
+
+
+def _quantize_millimeters(value: float) -> int:
+    from decimal import Decimal, ROUND_HALF_EVEN
+
+    return int(
+        (Decimal(str(value)) * 1000).quantize(
+            Decimal(1), rounding=ROUND_HALF_EVEN
+        )
+    )
 
 
 def load_highway_gate_definition(

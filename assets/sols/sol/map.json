@@ -10,7 +10,9 @@
     "y": 0,
     "z": 0
   },
-  "fields": [],
+  "fields": [
+    "asteroid_belt"
+  ],
   "stargates": [],
   "stations": [],
   "objects": [],

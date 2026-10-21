@@ -41,6 +41,7 @@ class InMemoryWorldObjectStateStore:
 
     def __init__(self) -> None:
         self._states: dict[tuple[str, str], dict[str, Any]] = {}
+        self._generated_slot_signatures: dict[tuple[str, str], str] = {}
 
     def read(self, map_id: str, instance_id: str) -> WorldObjectState | None:
         _validate_identity(map_id, instance_id)
@@ -50,6 +51,42 @@ class InMemoryWorldObjectStateStore:
     def write(self, state: WorldObjectState) -> None:
         data = serialize_world_object_state(state)
         self._states[(state.map_id, state.instance_id)] = data
+
+    def validate_generated_slots(
+        self, map_id: str, expected: Mapping[str, str]
+    ) -> None:
+        """Reject changed or removed generated slots while their state exists."""
+        if not isinstance(map_id, str) or not _ID_PATTERN.fullmatch(map_id):
+            raise ValueError("Ungültige map_id für generierte Field-Instanzen")
+        if any(
+            not isinstance(instance_id, str)
+            or not _ID_PATTERN.fullmatch(instance_id)
+            or not isinstance(signature, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", signature)
+            for instance_id, signature in expected.items()
+        ):
+            raise ValueError("Ungültige Field-Slot-Identität oder Signatur")
+        previous = {
+            instance_id: signature
+            for (stored_map_id, instance_id), signature
+            in self._generated_slot_signatures.items()
+            if stored_map_id == map_id
+        }
+        for instance_id, signature in previous.items():
+            if expected.get(instance_id) == signature:
+                continue
+            if (map_id, instance_id) in self._states:
+                raise ValueError(
+                    f"Field-Slot '{instance_id}' hat gespeicherten Zustand und "
+                    "wurde geändert oder entfernt; explizite Migration erforderlich"
+                )
+        for key in tuple(self._generated_slot_signatures):
+            if key[0] == map_id:
+                del self._generated_slot_signatures[key]
+        self._generated_slot_signatures.update(
+            ((map_id, instance_id), signature)
+            for instance_id, signature in expected.items()
+        )
 
 
 def create_world_object_state(
