@@ -10,8 +10,12 @@ import os
 import traceback
 from typing import Any
 
+ENABLE_LOGGING = True
 
 def create_session_logger(project_root: str | Path) -> tuple[logging.Logger, Path]:
+    if not ENABLE_LOGGING:
+        return logging.getLogger("dummy"), Path("/dev/null")
+    
     root = Path(project_root).expanduser().resolve()
     log_directory = root / "state" / "map-editor-logs"
     log_directory.mkdir(parents=True, exist_ok=True)
@@ -33,6 +37,8 @@ def log_event(
     level: int = logging.INFO,
     **details: Any,
 ) -> None:
+    if not ENABLE_LOGGING:
+        return
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "event": event,
