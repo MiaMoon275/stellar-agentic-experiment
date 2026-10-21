@@ -5,12 +5,17 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+from panda3d.core import Vec3
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "map-editor"))
 
+from game.map_repository import load_map_catalog
 from game.map_schema import MapAsteroid, MapHighway, MapHighwayGate, parse_map_document
 from editor_state import (
+    DUPLICATE_DRAG_THRESHOLD,
     EditorState,
     delete_map_objects,
+    discover_object_assets,
     discover_skyboxes,
     insert_gate_after,
     is_text_input_focus,
@@ -21,6 +26,14 @@ from editor import MapEditor
 
 
 class MapEditorWorkflowTests(unittest.TestCase):
+    @staticmethod
+    def _new_editor():
+        editor = object.__new__(MapEditor)
+        editor._log = lambda *_args, **_kwargs: None
+        editor._log_error = lambda *_args, **_kwargs: None
+        editor._viewport_drag = None
+        return editor
+
     @staticmethod
     def _document():
         return parse_map_document({
@@ -54,7 +67,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
 
     def test_f2_uses_only_the_session_last_opened_map(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
-            editor = object.__new__(MapEditor)
+            editor = self._new_editor()
             editor.state = EditorState(temporary_directory, (self._document(),))
             editor._last_opened_map_id = "sol"
             editor.mode = "map"
@@ -68,7 +81,9 @@ class MapEditorWorkflowTests(unittest.TestCase):
             self.assertEqual(refreshed, [True])
 
     def test_shortcuts_are_suppressed_for_text_entry_focus(self):
-        editor = object.__new__(MapEditor)
+        editor = self._new_editor()
+        editor._held_modifier_keys = set()
+        editor._last_mouse_modifiers = (False, False)
         called = []
         editor.root = SimpleNamespace(focus_get=lambda: SimpleNamespace(winfo_class=lambda: "TEntry"))
         editor._new_map = lambda: called.append("new")
@@ -77,6 +92,468 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertIsNone(editor._dispatch_shortcut(event))
         self.assertEqual(called, [])
         self.assertTrue(is_text_input_focus(SimpleNamespace(winfo_class=lambda: "Text")))
+
+    def test_shift_modifier_is_cleared_on_release_and_tracks_both_shift_keys(self):
+        editor = self._new_editor()
+        editor._held_modifier_keys = set()
+        editor._last_mouse_modifiers = (False, False)
+
+        editor._update_keyboard_modifiers("Shift_L", True, 0x1)
+        self.assertEqual(editor._last_mouse_modifiers, (False, True))
+        editor._update_keyboard_modifiers("Shift_R", True, 0x1)
+        editor._update_keyboard_modifiers("Shift_L", False, 0x1)
+        self.assertEqual(editor._last_mouse_modifiers, (False, True))
+        editor._update_keyboard_modifiers("Shift_R", False, 0x1)
+        self.assertEqual(editor._last_mouse_modifiers, (False, False))
+
+    def test_alt_tap_toggles_rotation_mode_once_without_holding(self):
+        editor = self._new_editor()
+        editor._alt_down_sources = set()
+        editor._rotation_mode = False
+        editor._update_gizmo = lambda: None
+        editor._update_status = lambda: None
+
+        editor._set_alt_key_state(True, "tk")
+        self.assertTrue(editor._rotation_mode)
+        editor._set_alt_key_state(True, "panda")
+        self.assertTrue(editor._rotation_mode)
+        editor._set_alt_key_state(False, "tk")
+        self.assertTrue(editor._rotation_mode)
+        editor._set_alt_key_state(False, "panda")
+        self.assertTrue(editor._rotation_mode)
+        editor._set_alt_key_state(True, "panda")
+        self.assertFalse(editor._rotation_mode)
+
+    def test_shift_pressed_during_existing_object_drag_arms_copy(self):
+        editor = self._new_editor()
+        editor._held_modifier_keys = set()
+        editor._last_mouse_modifiers = (False, False)
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: True, isButtonDown=lambda _key: True
+        )
+        editor._mouse_pixel_position = lambda: (12.0, 10.0)
+        editor._viewport_drag = {
+            "kind": "move",
+            "start": (0.0, 10.0),
+            "current": (0.0, 10.0),
+            "shift": False,
+            "selected_ids": ("object_a",),
+            "start_positions": {"object_a": Vec3(0, 0, 0)},
+        }
+        previews = []
+        editor._show_object_duplicate_previews = lambda drag: previews.append(drag["selected_ids"])
+
+        editor._update_keyboard_modifiers("Shift_L", True, 0x1)
+
+        self.assertTrue(editor._viewport_drag["shift"])
+        self.assertEqual(previews, [("object_a",)])
+
+    def test_shift_drag_from_empty_viewport_arms_copy_of_existing_selection(self):
+        class VisualNode:
+            def getPos(self, _relative_to):
+                return Vec3(1, 2, 3)
+
+        editor = self._new_editor()
+        editor.state = SimpleNamespace(
+            selected_object_ids=("object_a",),
+            selected_object_id="object_a",
+        )
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: True, isButtonDown=lambda _key: True
+        )
+        editor._mouse_pixel_position = lambda: (12.0, 0.0)
+        editor._viewport_drag = {
+            "kind": "box",
+            "start": (0.0, 0.0),
+            "current": (0.0, 0.0),
+        }
+        editor._selected_transform_ids = lambda: ("object_a",)
+        editor._visual_nodes = {"object_a": VisualNode()}
+        editor._scene_root = object()
+        editor.render = object()
+        editor._viewport_selection_box = None
+        previews = []
+        editor._show_object_duplicate_previews = lambda drag: previews.append(drag["selected_ids"])
+
+        editor._arm_shift_copy_drag()
+
+        self.assertEqual(editor._viewport_drag["kind"], "move")
+        self.assertTrue(editor._viewport_drag["shift"])
+        self.assertEqual(editor._viewport_drag["selected_ids"], ("object_a",))
+        self.assertEqual(previews, [("object_a",)])
+
+    def test_holding_shift_without_mouse_drag_does_not_arm_copy(self):
+        editor = self._new_editor()
+        editor._held_modifier_keys = set()
+        editor._last_mouse_modifiers = (False, False)
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: True, isButtonDown=lambda _key: False
+        )
+        editor._mouse_pixel_position = lambda: (20.0, 10.0)
+        editor._viewport_drag = {
+            "kind": "move",
+            "start": (0.0, 10.0),
+            "current": (0.0, 10.0),
+            "shift": False,
+            "selected_ids": ("object_a",),
+            "start_positions": {"object_a": Vec3(0, 0, 0)},
+        }
+        previews = []
+        editor._show_object_duplicate_previews = lambda drag: previews.append(True)
+
+        editor._update_keyboard_modifiers("Shift_L", True, 0x1)
+
+        self.assertFalse(editor._viewport_drag["shift"])
+        self.assertEqual(previews, [])
+
+    def test_refresh_all_keeps_unchanged_map_scene_instead_of_rebuilding_it(self):
+        document = self._document()
+        current = {"document": document}
+        editor = self._new_editor()
+        editor.mode = "map"
+        editor.state = SimpleNamespace(
+            selected_map_id="sol",
+            get_map=lambda _map_id: current["document"],
+        )
+        editor._rendered_document = document
+        rendered = []
+        highlighted = []
+        for method in (
+            "_refresh_tree", "_draw_galaxy", "_refresh_inspector",
+            "_refresh_selection_heading", "_refresh_menu_context", "_update_status",
+            "_refresh_grid_for_view",
+        ):
+            setattr(editor, method, lambda: None)
+        editor._render_map = lambda value: rendered.append(value)
+        editor._highlight_selected = lambda: highlighted.append(True)
+
+        editor._refresh_all()
+        self.assertEqual(rendered, [])
+        self.assertEqual(highlighted, [True])
+
+        current["document"] = replace(document, name="Updated")
+        editor._refresh_all()
+        self.assertEqual(rendered, [current["document"]])
+
+    def test_shift_creation_shortcuts_dispatch_to_generic_actions(self):
+        editor = self._new_editor()
+        editor._held_modifier_keys = set()
+        editor._last_mouse_modifiers = (False, False)
+        editor.root = SimpleNamespace(focus_get=lambda: None)
+        called = []
+        editor._add_object = lambda: called.append("object")
+        editor._add_highway = lambda: called.append("highway")
+        editor._add_gate = lambda: called.append("gate")
+
+        for key, expected in (("A", "object"), ("H", "highway"), ("G", "gate")):
+            event = SimpleNamespace(state=0x1, keysym=key)
+            self.assertEqual(editor._dispatch_shortcut(event), "break")
+            self.assertEqual(called[-1], expected)
+
+    def test_shortcuts_dispatch_when_the_panda_viewport_has_pointer_focus(self):
+        editor = self._new_editor()
+        editor.mode = "map"
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: True, isButtonDown=lambda _key: False
+        )
+        editor._mouse_pixel_position = lambda: (10.0, 20.0)
+        called = []
+        editor._add_object = lambda: called.append("object")
+        editor._add_highway = lambda: called.append("highway")
+        editor._add_gate = lambda: called.append("gate")
+        editor._last_mouse_modifiers = (False, True)
+
+        editor._dispatch_viewport_key("a")
+        editor._dispatch_viewport_key("h")
+        editor._dispatch_viewport_key("g")
+
+        self.assertEqual(called, ["object", "highway", "gate"])
+        editor.mode = "galaxy"
+        editor._dispatch_viewport_key("a")
+        self.assertEqual(called, ["object", "highway", "gate"])
+
+    def test_viewport_key_handler_routes_modifiers_before_camera_motion(self):
+        editor = self._new_editor()
+        editor.mode = "map"
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: True,
+            isButtonDown=lambda _key: False,
+        )
+        editor._mouse_pixel_position = lambda: (10.0, 20.0)
+        editor._last_mouse_modifiers = (False, True)
+        editor._held_camera_keys = set()
+        called = []
+        editor._add_object = lambda: called.append("object")
+        editor._save_all = lambda: called.append("save")
+
+        editor._handle_viewport_key("a")
+        self.assertEqual(called, ["object"])
+        self.assertEqual(editor._held_camera_keys, set())
+
+        editor._last_mouse_modifiers = (True, False)
+        editor._handle_viewport_key("s")
+        self.assertEqual(called, ["object", "save"])
+        self.assertEqual(editor._held_camera_keys, set())
+
+    def test_red_axis_gizmo_drag_uses_horizontal_pointer_motion(self):
+        class SceneNode:
+            def getPos(self, _relative_to):
+                return Vec3(0, 0, 0)
+
+        editor = self._new_editor()
+        editor.state = SimpleNamespace(
+            selected_object_id="object_a",
+            selected_object_ids=("object_a",),
+        )
+        editor._scene_root = object()
+        editor.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: True)
+        editor._selected_kind = "object"
+        editor._selected_gizmo_pivot = lambda: Vec3(0, 0, 0)
+        editor._gizmo_world_length = lambda _pivot: 40.0
+        editor._selected_transform_ids = lambda: ("object_a",)
+        editor._visual_nodes = {"object_a": SceneNode()}
+        editor.render = object()
+        editor._camera_mode = "top"
+        editor._world_units_per_pixel = lambda _pivot: 0.5
+        editor._project_to_viewport = lambda point: (point.x * 1.2, point.y * 1.2)
+        editor._mouse_pixel_position = lambda: (100.0, 100.0)
+        editor._held_camera_keys = set()
+
+        self.assertTrue(editor._begin_gizmo_drag("x"))
+        axis, screen_axis = editor._gizmo_drag["axes"][0]
+        self.assertEqual(tuple(axis), (1.0, 0.0, 0.0))
+        self.assertAlmostEqual(screen_axis[0], 1.2, places=5)
+        self.assertEqual(screen_axis[1], 0.0)
+
+        editor._gizmo_drag = None
+        self.assertTrue(editor._begin_gizmo_drag("z"))
+        _axis, z_screen_axis = editor._gizmo_drag["axes"][0]
+        self.assertGreater(z_screen_axis[0], 0.0)
+        self.assertLess(z_screen_axis[1], 0.0)
+        self.assertNotEqual(z_screen_axis[1], screen_axis[1])
+
+    def test_galaxy_middle_pan_moves_view_opposite_to_pointer(self):
+        editor = self._new_editor()
+        editor._pan_start = (20, 30)
+        editor.galaxy_pan = [0.0, 0.0]
+        editor._draw_galaxy = lambda: None
+
+        editor._drag_pan(SimpleNamespace(x=27, y=24))
+
+        self.assertEqual(editor.galaxy_pan, [-7.0, 6.0])
+        self.assertEqual(editor._pan_start, (27, 24))
+
+    def test_shift_drag_threshold_is_documented_click_boundary(self):
+        self.assertEqual(DUPLICATE_DRAG_THRESHOLD, 5.0)
+
+    def test_object_asset_discovery_returns_only_validated_generic_assets(self):
+        editor = self._new_editor()
+        editor.project_root = Path(__file__).resolve().parents[1]
+
+        self.assertEqual(editor._asset_ids("object"), ("asteroid_mk1",))
+
+    def test_object_asset_discovery_reports_invalid_definitions(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            definition = Path(temporary_directory) / "assets" / "objects" / "broken" / "object.json"
+            definition.parent.mkdir(parents=True)
+            definition.write_text("{}", encoding="utf-8")
+
+            valid_ids, errors = discover_object_assets(temporary_directory)
+
+            self.assertEqual(valid_ids, ())
+            self.assertEqual(len(errors), 1)
+            self.assertIn("Ungültige Objekt-Definition", errors[0])
+
+    def test_new_object_creates_a_generic_map_instance_with_validated_asset(self):
+        project_root = Path(__file__).resolve().parents[1]
+        document = next(item for item in load_map_catalog(project_root) if item.objects)
+        editor = self._new_editor()
+        editor.project_root = project_root
+        editor.state = EditorState(project_root, (document,))
+        editor.mode = "map"
+        editor._commit_inspector_before_selection = lambda: True
+        editor._refresh_all = lambda: None
+        errors = []
+        editor._show_error = errors.append
+
+        editor._add_object()
+
+        changed = editor.state.get_map(document.id)
+        self.assertEqual(len(changed.objects), len(document.objects) + 1)
+        self.assertEqual(changed.objects[-1].asset_id, "asteroid_mk1")
+        self.assertEqual(editor.state.selected_object_id, changed.objects[-1].instance_id)
+        self.assertEqual(errors, [])
+
+    def test_add_gate_inserts_a_distinct_gate_between_existing_route_gates(self):
+        project_root = Path(__file__).resolve().parents[1]
+        document = next(
+            item for item in load_map_catalog(project_root) if item.id == "sol"
+        )
+        highway = next(
+            item for item in document.highways
+            if item.instance_id == "highway_001"
+        )
+        editor = self._new_editor()
+        editor.project_root = project_root
+        editor.state = EditorState(project_root, (document,))
+        editor.state.select_map(document.id)
+        editor.state.select_object(highway.gates[0].instance_id)
+        editor.mode = "map"
+        editor._selected_kind = "gate"
+        editor._selected_id = highway.gates[0].instance_id
+        editor._commit_inspector_before_selection = lambda: True
+        editor._refresh_all = lambda: None
+        errors = []
+        editor._show_error = errors.append
+
+        editor._add_gate()
+
+        updated = editor.state.get_map(document.id)
+        updated_highway = next(
+            item for item in updated.highways
+            if item.instance_id == highway.instance_id
+        )
+        self.assertEqual(len(updated_highway.gates), len(highway.gates) + 1)
+        self.assertEqual(updated_highway.gates[0].instance_id, highway.gates[0].instance_id)
+        self.assertEqual(updated_highway.gates[2].instance_id, highway.gates[1].instance_id)
+        self.assertNotEqual(
+            updated_highway.gates[1].position,
+            updated_highway.gates[0].position,
+        )
+        self.assertEqual(errors, [])
+
+    def test_context_clone_copies_selected_map_object_as_one_undoable_action(self):
+        project_root = Path(__file__).resolve().parents[1]
+        document = next(item for item in load_map_catalog(project_root) if item.objects)
+        source = document.objects[0]
+        editor = self._new_editor()
+        editor.project_root = project_root
+        editor.state = EditorState(project_root, (document,))
+        editor.state.select_object(source.instance_id)
+        editor.mode = "map"
+        editor._selected_kind = "object"
+        editor._selected_id = source.instance_id
+        editor._commit_inspector_before_selection = lambda: True
+        editor._refresh_all = lambda: None
+        editor._show_error = self.fail
+
+        editor._clone_selected_objects()
+
+        updated = editor.state.get_map(document.id)
+        self.assertEqual(len(updated.objects), len(document.objects) + 1)
+        cloned = next(
+            item for item in updated.objects
+            if item.instance_id not in {value.instance_id for value in document.objects}
+        )
+        self.assertEqual(cloned.asset_id, source.asset_id)
+        self.assertEqual(cloned.position, source.position)
+        self.assertEqual(editor.state.selected_object_ids, (cloned.instance_id,))
+        self.assertEqual(editor.state.undo(), "Clone selected instances")
+        self.assertEqual(editor.state.get_map(document.id), document)
+
+    def test_shift_drag_object_copy_moves_original_and_keeps_copy_at_source(self):
+        project_root = Path(__file__).resolve().parents[1]
+        document = next(item for item in load_map_catalog(project_root) if item.objects)
+        item = document.objects[0]
+        editor = self._new_editor()
+        editor.state = EditorState(project_root, (document,))
+        editor.state.select_object(item.instance_id)
+        editor.mode = "map"
+        editor._scene_root = object()
+        editor.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: False)
+        editor.snap_enabled = SimpleNamespace(get=lambda: False)
+        editor.snap_step = SimpleNamespace(get=lambda: "50")
+        editor._viewport_selection_box = None
+        editor._preview_duplicate_nodes = []
+        editor._selected_kind = "object"
+        editor._show_error = self.fail
+        editor._refresh_all = lambda: None
+
+        class VisualNode:
+            def __init__(self, position):
+                self.position = Vec3(*position)
+
+            def getPos(self, _relative_to):
+                return self.position
+
+        moved_position = (item.position[0] + 50.0, item.position[1], item.position[2])
+        editor._visual_nodes = {
+            item.instance_id: VisualNode(moved_position),
+        }
+        editor._viewport_drag = {
+            "kind": "move",
+            "start": (10.0, 10.0),
+            "current": (20.0, 10.0),
+            "start_positions": {item.instance_id: Vec3(*item.position)},
+            "selected_ids": (item.instance_id,),
+            "target_id": item.instance_id,
+            "shift": True,
+            "pending_shift_click": False,
+        }
+
+        editor._end_viewport_drag()
+
+        updated = editor.state.get_map(document.id)
+        self.assertEqual(len(updated.objects), len(document.objects) + 1)
+        moved = next(value for value in updated.objects if value.instance_id == item.instance_id)
+        new_objects = [
+            value for value in updated.objects
+            if value.instance_id not in {source.instance_id for source in document.objects}
+        ]
+        self.assertEqual(len(new_objects), 1)
+        copied = new_objects[0]
+        self.assertEqual(moved.position, moved_position)
+        self.assertEqual(copied.position, item.position)
+        self.assertNotEqual(copied.instance_id, item.instance_id)
+        self.assertEqual(editor.state.undo(), "Duplicate and move instances")
+        self.assertEqual(editor.state.get_map(document.id), document)
+
+    def test_object_inspector_commits_asset_reference_transform_and_rotation(self):
+        class Variable:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+            def set(self, value):
+                self.value = value
+
+        project_root = Path(__file__).resolve().parents[1]
+        document = next(item for item in load_map_catalog(project_root) if item.objects)
+        world_object = document.objects[0]
+        editor = self._new_editor()
+        editor.project_root = project_root
+        editor.state = EditorState(project_root, (document,))
+        editor.mode = "map"
+        editor._camera_mode = "top"
+        editor._rotation_mode = False
+        editor.snap_enabled = Variable(False)
+        editor.snap_step = Variable("50")
+        editor._selected_kind = "object"
+        editor._selected_id = world_object.instance_id
+        editor._form = {
+            "asset_id": Variable("asteroid_mk1"),
+            "x": Variable("12.0"),
+            "y": Variable("34.0"),
+            "z": Variable("56.0"),
+            "heading": Variable("45.0"),
+            "pitch": Variable("10.0"),
+            "roll": Variable("-5.0"),
+        }
+        editor.inspector_error_var = Variable("")
+        editor.status_var = Variable("")
+        editor.editor_mode_var = Variable("")
+        editor.root = SimpleNamespace(title=lambda _text: None)
+        editor._refresh_tree = lambda: None
+        editor._draw_galaxy = lambda: None
+        editor._refresh_selection_heading = lambda: None
+
+        self.assertTrue(editor._apply_inspector(refresh=False))
+        updated = editor.state.get_map(document.id).objects[0]
+        self.assertEqual(updated.asset_id, "asteroid_mk1")
+        self.assertEqual(updated.position, (12.0, 34.0, 56.0))
+        self.assertEqual(updated.rotation_degrees, (45.0, 10.0, -5.0))
 
     def test_inspector_failure_keeps_typed_value_and_reports_error(self):
         class Variable:
@@ -90,10 +567,11 @@ class MapEditorWorkflowTests(unittest.TestCase):
                 self.value = value
 
         with tempfile.TemporaryDirectory() as temporary_directory:
-            editor = object.__new__(MapEditor)
+            editor = self._new_editor()
             editor.state = EditorState(temporary_directory, (self._document(),))
             editor.mode = "galaxy"
             editor._selected_kind = "map"
+            editor._selected_id = "sol"
             editor._form = {
                 "name": Variable("Sol"),
                 "x": Variable("not-an-integer"),
@@ -149,13 +627,13 @@ class MapEditorWorkflowTests(unittest.TestCase):
         changed = delete_map_objects(document, ("asteroid_a", "gate_b"))
         self.assertEqual(changed.asteroids, ())
         self.assertEqual(tuple(gate.instance_id for gate in changed.highways[0].gates), ("gate_a", "gate_c"))
-        with self.assertRaisesRegex(ValueError, "mindestens zwei Gates"):
+        with self.assertRaisesRegex(ValueError, "requires at least two gates"):
             delete_map_objects(document, ("gate_a", "gate_b"))
         self.assertEqual(len(document.highways[0].gates), 3)
 
     def test_delete_availability_follows_view_and_selection(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
-            editor = object.__new__(MapEditor)
+            editor = self._new_editor()
             editor.state = EditorState(temporary_directory, (self._document(),))
             editor.mode = "galaxy"
             self.assertTrue(editor._has_deletable_selection())
@@ -187,6 +665,8 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertFalse(menu_command_enabled("new_gate", "map", selected_kind="asteroid"))
         self.assertTrue(menu_command_enabled("new_gate", "map", selected_kind="gate"))
         self.assertFalse(menu_command_enabled("objects_menu", "galaxy"))
+        self.assertTrue(menu_command_enabled("new_object", "map"))
+        self.assertFalse(menu_command_enabled("new_object", "galaxy"))
 
     def test_viewport_resize_requests_zero_origin_and_exact_frame_size(self):
         class Viewport:
@@ -210,7 +690,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
             def requestProperties(self, properties):
                 self.requests.append(properties)
 
-        editor = object.__new__(MapEditor)
+        editor = self._new_editor()
         editor.win = Window()
         editor._resize_job = "queued"
         editor._camera_mode = "free"

@@ -6,6 +6,7 @@ import math
 import re
 import sys
 import tkinter as tk
+import traceback
 from dataclasses import replace
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -24,12 +25,16 @@ from panda3d.core import (
     CollisionSphere,
     CollisionTraverser,
     DirectionalLight,
+    KeyboardButton,
     LineSegs,
     MouseButton,
     NodePath,
     OrthographicLens,
     PerspectiveLens,
     Point2,
+    Point3,
+    Quat,
+    TextNode,
     Vec3,
     Vec4,
     WindowProperties,
@@ -37,16 +42,29 @@ from panda3d.core import (
 
 from editor_state import (
     EditorState,
+    DUPLICATE_DRAG_THRESHOLD,
     delete_map_objects,
+    discover_object_assets,
     discover_skyboxes,
+    duplicate_map_document,
+    duplicate_map_objects,
+    gate_position_after,
+    grid_line_coordinates,
+    highway_rotation_pivot,
     insert_gate_after,
+    insert_gate_before,
     is_text_input_focus,
     menu_command_enabled,
     move_map_objects,
+    pixels_to_world_translation,
+    rotate_hpr,
+    rotate_map_objects,
+    rotate_position,
 )
+from editor_logging import create_session_logger, log_event, log_exception
 from game.asset_loader import (
     AssetLoadError,
-    load_asteroid_definition,
+    load_object_definition,
     load_highway_gate_definition,
     validate_map_document_assets,
 )
@@ -57,7 +75,7 @@ from game.map_repository import (
     load_map_catalog,
     save_map_catalog_atomic,
 )
-from game.map_schema import MapAsteroid, MapDocument, MapHighway, MapHighwayGate
+from game.map_schema import MapDocument, MapHighway, MapHighwayGate, MapObject
 from game.obj_pipeline import ModelLoadError, load_obj_model
 from game.scales import default_highway_gate_straight_length
 
@@ -65,9 +83,21 @@ from game.scales import default_highway_gate_straight_length
 class MapEditor(ShowBase):
     def __init__(self) -> None:
         self.project_root = PROJECT_ROOT
-        documents = load_map_catalog(self.project_root)
+        self._logger, self._log_path = create_session_logger(self.project_root)
+        self._log("session_start", log_file=str(self._log_path))
+        print(f"Map Editor session log: {self._log_path}")
+        try:
+            documents = load_map_catalog(self.project_root)
+        except (AssetLoadError, MapRepositoryError) as error:
+            log_exception(
+                self._logger, "startup_map_load_failed", error,
+                project_root=str(self.project_root),
+            )
+            raise
         self.state = EditorState(self.project_root, documents)
+        self._log("maps_loaded", map_ids=[document.id for document in documents])
         self.mode = "galaxy"
+        self._log("editor_mode_initialized", mode=self.mode)
         self.galaxy_zoom = 1.0
         self.galaxy_pan = [0.0, 0.0]
         self._pan_start: tuple[int, int] | None = None
@@ -82,7 +112,14 @@ class MapEditor(ShowBase):
         self._galaxy_selection_box = None
         self._viewport_selection_box = None
         self._viewport_drag: dict | None = None
+        self._map_pan_drag: dict | None = None
+        self._context_click_start: tuple[float, float] | None = None
+        self._preview_duplicate_nodes: list[NodePath] = []
         self._last_mouse_modifiers = (False, False)
+        self._held_modifier_keys: set[str] = set()
+        self._rotation_mode = False
+        self._alt_down_sources: set[str] = set()
+        self._rotation_drag: dict | None = None
         self._menu_refs: dict[str, tk.Menu] = {}
         self._objects_menu_attached = False
         self._resize_job: str | None = None
@@ -90,6 +127,9 @@ class MapEditor(ShowBase):
         self._selected_id: str | None = self.state.selected_map_id
         self._hidden_instance_ids: set[str] = set()
         self._scene_root: NodePath | None = None
+        self._rendered_document: MapDocument | None = None
+        self._grid_node: NodePath | None = None
+        self._grid_signature: tuple | None = None
         self._skybox: NodePath | None = None
         self._visual_nodes: dict[str, NodePath] = {}
         self._picker_nodes: list[NodePath] = []
@@ -97,6 +137,7 @@ class MapEditor(ShowBase):
         self._held_camera_keys: set[str] = set()
         self._gizmo_root: NodePath | None = None
         self._gizmo_drag: dict | None = None
+        self._context_menus: dict[str, tk.Menu] = {}
         self._camera_target = Vec3(0, 0, 0)
         self._camera_distance = 450.0
         self._free_heading = 0.65
@@ -104,17 +145,24 @@ class MapEditor(ShowBase):
         self._camera_mode = "top"
 
         self.root = tk.Tk()
+        self.root.report_callback_exception = self._report_callback_exception
         self.snap_enabled = tk.BooleanVar(value=False)
-        self.snap_step = tk.StringVar(value="1")
+        self.snap_step = tk.StringVar(value="50")
         self.show_grid = tk.BooleanVar(value=True)
         self.selected_visible = tk.BooleanVar(value=True)
         self._skybox_choices = self._discover_skyboxes()
+        self._object_asset_errors: tuple[str, ...] = ()
         self.root.title("Space Map Editor")
         self.root.geometry("1440x900")
         self.root.minsize(1080, 680)
         self._build_ui()
         self.root.update_idletasks()
 
+        self._log(
+            "panda_window_create_start",
+            parent_window_id=self.viewport.winfo_id(),
+            viewport_size=[self.viewport.winfo_width(), self.viewport.winfo_height()],
+        )
         super().__init__(windowType="none")
         properties = WindowProperties()
         properties.setParentWindow(self.viewport.winfo_id())
@@ -126,8 +174,15 @@ class MapEditor(ShowBase):
         properties.setUndecorated(True)
         self.win = self.openWindow(props=properties, makeCamera=True)
         if self.win is None:
-            raise RuntimeError("Panda3D konnte das Map-Editor-Viewport nicht erstellen")
+            error = RuntimeError("Panda3D could not create the Map Editor viewport")
+            self._log_error("panda_window_create_failed", error)
+            raise error
         self.setupMouse(self.win)
+        self._log(
+            "panda_window_created",
+            width=self.win.getXSize(),
+            height=self.win.getYSize(),
+        )
         self.disableMouse()
         self.setBackgroundColor(0.035, 0.055, 0.064, 1.0)
         self._setup_lighting()
@@ -135,19 +190,37 @@ class MapEditor(ShowBase):
         self._setup_camera_lenses()
         self.accept("mouse1", self._pick_instance)
         self.accept("mouse1-up", self._end_mouse_drag)
+        self.accept("mouse2", self._begin_viewport_pan)
+        self.accept("mouse2-up", self._end_viewport_pan)
+        self.accept("mouse3", self._begin_context_click)
+        self.accept("mouse3-up", self._end_context_click)
         self.accept("control", self._set_mouse_modifier, [0, True])
         self.accept("control-up", self._set_mouse_modifier, [0, False])
         self.accept("shift", self._set_mouse_modifier, [1, True])
         self.accept("shift-up", self._set_mouse_modifier, [1, False])
+        self.accept("alt", self._set_alt_key_state, [True, "panda"])
+        self.accept("alt-up", self._set_alt_key_state, [False, "panda"])
+        for key in "hgnrsyz":
+            self.accept(key, self._dispatch_viewport_key, [key])
+        for key in "wasd":
+            self.accept(key, self._handle_viewport_key, [key])
+            self.accept(f"{key}-up", self._set_camera_key, [key, False])
+        for key in (
+            "delete", "f1", "f2", "kp_5", "kp_up", "kp_right",
+            "kp_subtract", "kp_add",
+        ):
+            self.accept(key, self._dispatch_viewport_key, [key])
         self.accept("wheel_up", self._zoom_view, [-1])
         self.accept("wheel_down", self._zoom_view, [1])
-        for key in "wasd":
-            self.accept(key, self._set_camera_key, [key, True])
-            self.accept(f"{key}-up", self._set_camera_key, [key, False])
         self.viewport.bind("<Configure>", self._resize_viewport)
         self.root.bind_all("<KeyPress>", self._dispatch_shortcut, add="+")
+        self.root.bind_all("<KeyRelease>", self._dispatch_key_release, add="+")
+        self.root.bind_all("<ButtonPress>", self._log_tk_pointer_event, add="+")
+        self.root.bind_all("<ButtonRelease>", self._log_tk_pointer_event, add="+")
+        self.root.bind("<FocusOut>", self._on_toplevel_focus_out, add="+")
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self._refresh_all()
+        self._log("editor_ready", map_count=len(self.state.maps))
         self.root.after(16, self._step_panda)
 
     def _build_ui(self) -> None:
@@ -183,6 +256,7 @@ class MapEditor(ShowBase):
         self.object_tree = ttk.Treeview(left, show="tree", selectmode="extended")
         self.object_tree.pack(fill="both", expand=True, padx=7, pady=(0, 8))
         self.object_tree.bind("<Button-1>", self._tree_click, add="+")
+        self.object_tree.bind("<Button-3>", self._tree_context_menu, add="+")
         self.object_tree.bind("<Double-Button-1>", self._tree_double_click, add="+")
         self.object_tree.bind("<<TreeviewSelect>>", self._on_tree_selected)
 
@@ -193,8 +267,10 @@ class MapEditor(ShowBase):
         self.galaxy_canvas.bind("<Button-1>", self._galaxy_press)
         self.galaxy_canvas.bind("<B1-Motion>", self._galaxy_motion)
         self.galaxy_canvas.bind("<ButtonRelease-1>", self._galaxy_release)
-        self.galaxy_canvas.bind("<Button-3>", self._begin_pan)
-        self.galaxy_canvas.bind("<B3-Motion>", self._drag_pan)
+        self.galaxy_canvas.bind("<Button-2>", self._begin_pan)
+        self.galaxy_canvas.bind("<B2-Motion>", self._drag_pan)
+        self.galaxy_canvas.bind("<ButtonRelease-2>", self._end_pan)
+        self.galaxy_canvas.bind("<Button-3>", self._galaxy_context_menu)
         self.galaxy_canvas.bind("<MouseWheel>", self._galaxy_wheel)
         self.viewport = tk.Frame(center, background="#0e1618")
 
@@ -205,13 +281,64 @@ class MapEditor(ShowBase):
         self.inspector = tk.Frame(right, background="#252d2b", padx=10, pady=5)
         self.inspector.pack(fill="both", expand=True)
 
-        self.status_var = tk.StringVar(value="Bereit")
-        self.status_bar = tk.Label(
-            self.root, textvariable=self.status_var, anchor="w", background="#252d2b",
-            foreground="#b8c5bd", padx=10, pady=5,
+        self.status_var = tk.StringVar(value="Ready")
+        self.status_bar = tk.Frame(
+            self.root, background="#252d2b", height=26, padx=10,
         )
         self.status_bar.pack(fill="x")
+        self.status_bar.pack_propagate(False)
+        self.status_message_label = tk.Label(
+            self.status_bar, textvariable=self.status_var, anchor="w",
+            background="#252d2b", foreground="#b8c5bd",
+        )
+        self.status_message_label.pack(side="left", fill="both", expand=True)
+        self.editor_mode_var = tk.StringVar(value="")
+        self.editor_mode_label = tk.Label(
+            self.status_bar, textvariable=self.editor_mode_var, anchor="e",
+            background="#252d2b", foreground="#d0a55a", padx=10,
+        )
+        self.editor_mode_label.pack(side="right")
         self.galaxy_canvas.pack(fill="both", expand=True)
+
+    def _log(self, event: str, **details) -> None:
+        state = getattr(self, "state", None)
+        record = {
+            "mode": getattr(self, "mode", None),
+            "camera": getattr(self, "_camera_mode", None),
+            "selected_map": state.selected_map_id if state is not None else None,
+            "selected_kind": getattr(self, "_selected_kind", None),
+            "selected_id": getattr(self, "_selected_id", None),
+            "selected_instances": (
+                list(state.selected_object_ids) if state is not None else []
+            ),
+            "modifiers": list(getattr(self, "_last_mouse_modifiers", (False, False))),
+            "rotation_mode": getattr(self, "_rotation_mode", False),
+        }
+        if hasattr(self, "snap_enabled"):
+            record["snap_enabled"] = self.snap_enabled.get()
+            record["snap_spacing"] = self.snap_step.get()
+        record.update(details)
+        log_event(self._logger, event, **record)
+
+    def _log_error(self, event: str, error: BaseException, **details) -> None:
+        record = {
+            "mode": getattr(self, "mode", None),
+            "camera": getattr(self, "_camera_mode", None),
+            "selected_map": (
+                self.state.selected_map_id if hasattr(self, "state") else None
+            ),
+            "selected_id": getattr(self, "_selected_id", None),
+            **details,
+        }
+        log_exception(self._logger, event, error, **record)
+
+    def _report_callback_exception(self, exception_type, error, tb) -> None:
+        self._log_error(
+            "tk_callback_exception",
+            error,
+            exception_type=exception_type.__name__,
+        )
+        traceback.print_exception(exception_type, error, tb)
 
     def _build_menus(self) -> None:
         menubar = tk.Menu(self.root)
@@ -240,7 +367,9 @@ class MapEditor(ShowBase):
         view_menu.add_command(label="Focus (KP_Add)", command=self._focus_selection)
         view_menu.add_separator()
         view_menu.add_checkbutton(label="Show Grid", variable=self.show_grid, command=self._toggle_grid)
-        view_menu.add_checkbutton(label="Snap", variable=self.snap_enabled)
+        view_menu.add_checkbutton(
+            label="Snap", variable=self.snap_enabled, command=self._toggle_snap
+        )
         spacing_menu = tk.Menu(view_menu, tearoff=False)
         for value in ("0.1", "1", "10", "50"):
             spacing_menu.add_radiobutton(
@@ -254,51 +383,186 @@ class MapEditor(ShowBase):
         )
         menubar.add_cascade(label="View", menu=view_menu)
         objects_menu = tk.Menu(menubar, tearoff=False)
-        objects_menu.add_command(label="New Asteroid", command=self._add_asteroid, accelerator="Ctrl+A")
-        objects_menu.add_command(label="New Highway", command=self._add_highway, accelerator="Ctrl+H")
-        objects_menu.add_command(label="New Gate", command=self._add_gate, accelerator="Ctrl+G")
+        objects_menu.add_command(label="New Object", command=self._add_object, accelerator="Shift+A")
+        objects_menu.add_command(label="New Highway", command=self._add_highway, accelerator="Shift+H")
+        objects_menu.add_command(label="New Gate", command=self._add_gate, accelerator="Shift+G")
+        help_menu = tk.Menu(menubar, tearoff=False)
+        help_menu.add_command(label="Keyboard and mouse controls", command=self._show_help)
+        help_menu.add_command(label="Show session log location", command=self._show_log_location)
+        menubar.add_cascade(label="Help", menu=help_menu)
         self.root.configure(menu=menubar)
         self._menu_refs = {
             "file": file_menu, "edit": edit_menu, "view": view_menu,
-            "objects": objects_menu, "menubar": menubar,
+            "objects": objects_menu, "help": help_menu, "menubar": menubar,
         }
+        self._build_context_menus()
 
     def _dispatch_shortcut(self, event):
+        self._update_keyboard_modifiers(event.keysym, True, event.state)
         focus = self.root.focus_get()
         if is_text_input_focus(focus):
             return None
         key = event.keysym.lower()
         control = bool(event.state & 0x4)
+        shift = bool(event.state & 0x1)
         commands = {
-            (True, "n"): self._new_map,
-            (True, "r"): self._reload_all,
-            (True, "s"): self._save_all,
-            (True, "z"): self._undo,
-            (True, "y"): self._redo,
-            (True, "a"): self._add_asteroid,
-            (True, "h"): self._add_highway,
-            (True, "g"): self._add_gate,
-            (False, "Delete"): self._delete_selection,
-            (False, "F1"): self._show_galaxy,
-            (False, "F2"): self._open_last_map,
-            (False, "KP_5"): lambda: self._set_camera_mode("top"),
-            (False, "KP_Up"): lambda: self._set_camera_mode("front"),
-            (False, "KP_Right"): lambda: self._set_camera_mode("side"),
-            (False, "KP_Subtract"): lambda: self._set_camera_mode("free"),
-            (False, "KP_Add"): self._focus_selection,
+            (True, False, "n"): self._new_map,
+            (True, False, "r"): self._reload_all,
+            (True, False, "s"): self._save_all,
+            (True, False, "z"): self._undo,
+            (True, False, "y"): self._redo,
+            (False, True, "a"): self._add_object,
+            (False, True, "h"): self._add_highway,
+            (False, True, "g"): self._add_gate,
+            (False, False, "delete"): self._delete_selection,
+            (False, False, "f1"): self._show_galaxy,
+            (False, False, "f2"): self._open_last_map,
+            (False, False, "kp_5"): lambda: self._set_camera_mode("top"),
+            (False, False, "kp_up"): lambda: self._set_camera_mode("front"),
+            (False, False, "kp_right"): lambda: self._set_camera_mode("side"),
+            (False, False, "kp_subtract"): lambda: self._set_camera_mode("free"),
+            (False, False, "kp_add"): self._focus_selection,
         }
-        command = commands.get((control, event.keysym if not control else key))
+        if event.keysym in {"Alt_L", "Alt_R"}:
+            self._set_alt_key_state(True, "tk")
+            return "break"
+        command = commands.get((control, shift, key))
         if command is None or (key.startswith("kp_") and self.mode != "map"):
             return None
+        self._log(
+            "shortcut",
+            source="tk",
+            key=event.keysym,
+            control=control,
+            shift=shift,
+            action=getattr(command, "__name__", "camera_command"),
+            focus_class=focus.winfo_class() if focus is not None else None,
+        )
         command()
         return "break"
+
+    def _dispatch_key_release(self, event):
+        self._update_keyboard_modifiers(event.keysym, False, event.state)
+        if event.keysym in {"Alt_L", "Alt_R"}:
+            self._set_alt_key_state(False, "tk")
+        return None
+
+    def _log_tk_pointer_event(self, event) -> None:
+        self._log(
+            "tk_pointer_event",
+            phase="press" if event.type == tk.EventType.ButtonPress else "release",
+            button=event.num,
+            widget_class=event.widget.winfo_class(),
+            widget=event.widget.winfo_name(),
+            pointer=[event.x_root, event.y_root],
+            control=bool(event.state & 0x4),
+            shift=bool(event.state & 0x1),
+        )
+
+    def _dispatch_viewport_key(self, key: str) -> None:
+        if self.mode != "map" or not self.mouseWatcherNode.hasMouse():
+            return
+        control = (
+            self._last_mouse_modifiers[0]
+            or self.mouseWatcherNode.isButtonDown(KeyboardButton.control())
+        )
+        shift = (
+            self._last_mouse_modifiers[1]
+            or self.mouseWatcherNode.isButtonDown(KeyboardButton.shift())
+        )
+        command = None
+        if shift:
+            command = {"a": "new_object", "h": "new_highway", "g": "new_gate"}.get(key)
+        elif control:
+            command = {
+                "n": "new_map", "r": "reload", "s": "save",
+                "z": "undo", "y": "redo",
+            }.get(key)
+        elif key == "delete":
+            command = "delete"
+        else:
+            command = {
+                "f1": "galaxy", "f2": "map",
+                "kp_5": "top", "kp_up": "front", "kp_right": "side",
+                "kp_subtract": "free", "kp_add": "focus",
+            }.get(key)
+        if command is None:
+            return
+        self._log(
+            "shortcut",
+            source="panda_viewport",
+            key=key,
+            command=command,
+            control=control,
+            shift=shift,
+            pointer=self._mouse_pixel_position(),
+        )
+        actions = {
+            "new_object": self._add_object,
+            "new_highway": self._add_highway,
+            "new_gate": self._add_gate,
+            "new_map": self._new_map,
+            "reload": self._reload_all,
+            "save": self._save_all,
+            "undo": self._undo,
+            "redo": self._redo,
+            "delete": self._delete_selection,
+            "galaxy": self._show_galaxy,
+            "map": self._open_last_map,
+            "top": lambda: self._set_camera_mode("top"),
+            "front": lambda: self._set_camera_mode("front"),
+            "side": lambda: self._set_camera_mode("side"),
+            "free": lambda: self._set_camera_mode("free"),
+            "focus": self._focus_selection,
+        }
+        actions[command]()
+
+    def _handle_viewport_key(self, key: str) -> None:
+        self._dispatch_viewport_key(key)
+        self._set_camera_key(key, True)
+
+    def _update_keyboard_modifiers(self, keysym: str, pressed: bool, state: int) -> None:
+        previous = self._last_mouse_modifiers
+        if keysym in {"Shift_L", "Shift_R", "Control_L", "Control_R"}:
+            if pressed:
+                self._held_modifier_keys.add(keysym)
+            else:
+                self._held_modifier_keys.discard(keysym)
+        shift_down = bool(self._held_modifier_keys & {"Shift_L", "Shift_R"})
+        control_down = bool(self._held_modifier_keys & {"Control_L", "Control_R"})
+        if keysym not in {"Shift_L", "Shift_R"}:
+            shift_down = shift_down or bool(state & 0x1)
+        if keysym not in {"Control_L", "Control_R"}:
+            control_down = control_down or bool(state & 0x4)
+        self._last_mouse_modifiers = control_down, shift_down
+        if self._last_mouse_modifiers != previous:
+            self._log(
+                "modifier_change",
+                source="tk",
+                keysym=keysym,
+                pressed=pressed,
+                control=control_down,
+                shift=shift_down,
+            )
+            if shift_down and not previous[1]:
+                self._arm_shift_copy_drag()
+
+    def _on_toplevel_focus_out(self, event) -> None:
+        if event.widget is not self.root:
+            return
+        self._log("window_focus_lost")
+        self._held_modifier_keys.clear()
+        self._last_mouse_modifiers = (False, False)
+        self._held_camera_keys.clear()
+        self._orbit_last = None
+        self._alt_down_sources.clear()
 
     def _refresh_menu_context(self) -> None:
         map_state = "normal" if menu_command_enabled("objects_menu", self.mode) else "disabled"
         view = self._menu_refs["view"]
         for index in (3, 4, 5, 6, 7, 9, 10, 11, 12):
             view.entryconfigure(index, state=map_state)
-        self._menu_refs["objects"].entryconfigure(0, state="normal" if menu_command_enabled("new_asteroid", self.mode) else "disabled")
+        self._menu_refs["objects"].entryconfigure(0, state="normal" if menu_command_enabled("new_object", self.mode) else "disabled")
         self._menu_refs["objects"].entryconfigure(1, state="normal" if menu_command_enabled("new_highway", self.mode) else "disabled")
         self._menu_refs["objects"].entryconfigure(
             2, state="normal" if menu_command_enabled("new_gate", self.mode, selected_kind=self._selected_kind) else "disabled"
@@ -316,7 +580,7 @@ class MapEditor(ShowBase):
             menubar.add_cascade(label="Objects", menu=self._menu_refs["objects"])
             self._objects_menu_attached = True
         elif self.mode != "map" and self._objects_menu_attached:
-            menubar.delete(3)
+            menubar.delete(4)
             self._objects_menu_attached = False
         self.open_map_button.pack_forget()
         if self.mode == "galaxy":
@@ -341,6 +605,197 @@ class MapEditor(ShowBase):
         button = ttk.Button(parent, text=text, command=command)
         button.pack(side="left", padx=2)
         return button
+
+    def _build_context_menus(self) -> None:
+        galaxy = tk.Menu(self.root, tearoff=False)
+        galaxy.add_command(label="New Map", command=self._new_map)
+        galaxy.add_command(label="Open Map", command=self._open_map)
+        galaxy.add_command(label="Delete selected map(s)", command=self._delete_map)
+        hierarchy = tk.Menu(self.root, tearoff=False)
+        hierarchy.add_command(label="New Object", command=self._add_object)
+        hierarchy.add_command(label="New Highway", command=self._add_highway)
+        hierarchy.add_command(label="New Gate", command=self._add_gate)
+        hierarchy.add_separator()
+        hierarchy.add_command(label="Gate Up", command=lambda: self._move_gate(-1))
+        hierarchy.add_command(label="Gate Down", command=lambda: self._move_gate(1))
+        hierarchy.add_command(label="Delete selected", command=self._delete_object)
+        hierarchy.add_command(label="Clone selected", command=self._clone_selected_objects)
+        viewport = tk.Menu(self.root, tearoff=False)
+        viewport.add_command(label="New Object", command=self._add_object)
+        viewport.add_command(label="New Highway", command=self._add_highway)
+        viewport.add_command(label="New Gate", command=self._add_gate)
+        viewport.add_separator()
+        viewport.add_command(label="Gate Up", command=lambda: self._move_gate(-1))
+        viewport.add_command(label="Gate Down", command=lambda: self._move_gate(1))
+        viewport.add_command(label="Delete selected", command=self._delete_object)
+        self._context_menus = {
+            "galaxy": galaxy, "hierarchy": hierarchy, "viewport": viewport,
+        }
+
+    def _show_help(self) -> None:
+        self._log("help_opened")
+        messagebox.showinfo(
+            "Map Editor – Controls",
+            "Shift+A: New Object    Shift+H: New Highway    Shift+G: New Gate\n"
+            "F1: Galaxy    F2: last opened map    Delete: delete selection\n"
+            "Ctrl+Z / Ctrl+Y: Undo / Redo\n"
+            "WASD: move camera    Mouse wheel: zoom\n"
+            "Middle-drag: pan view    Right-drag: orbit Free camera\n"
+            "Shift-click: extend selection    Shift-drag: duplicate and move\n"
+            "Alt: toggle Move/Rotate    Snap uses the displayed grid spacing",
+            parent=self.root,
+        )
+
+    def _show_log_location(self) -> None:
+        self._log("log_location_opened", log_file=str(self._log_path))
+        messagebox.showinfo(
+            "Editor session log",
+            f"Session log file:\n{self._log_path}",
+            parent=self.root,
+        )
+
+    def _set_context_menu_state(self, menu: tk.Menu, galaxy: bool = False) -> None:
+        if galaxy:
+            menu.entryconfigure(0, state="normal")
+            menu.entryconfigure(
+                1,
+                state="normal" if menu_command_enabled(
+                    "open_map", self.mode, selected_map_count=len(self.state.selected_map_ids)
+                ) else "disabled",
+            )
+            menu.entryconfigure(
+                2,
+                state="normal" if self.state.selected_map_ids else "disabled",
+            )
+            return
+        new_object_state = "normal" if self.mode == "map" else "disabled"
+        menu.entryconfigure(0, state=new_object_state)
+        menu.entryconfigure(1, state=new_object_state)
+        menu.entryconfigure(
+            2,
+            state="normal" if menu_command_enabled(
+                "new_gate", self.mode, selected_kind=self._selected_kind
+            ) else "disabled",
+        )
+        if menu.index("end") is not None:
+            menu.entryconfigure(
+                4, state="normal" if self._gate_move_available(-1) else "disabled"
+            )
+            menu.entryconfigure(
+                5, state="normal" if self._gate_move_available(1) else "disabled"
+            )
+        menu.entryconfigure(
+            6,
+            state="normal" if self.mode == "map" and self.state.selected_object_ids else "disabled",
+        )
+        if menu is self._context_menus["hierarchy"]:
+            menu.entryconfigure(
+                7,
+                state="normal" if self.mode == "map" and self.state.selected_object_ids else "disabled",
+            )
+
+    def _gate_move_available(self, direction: int) -> bool:
+        if self.mode != "map" or self._selected_kind != "gate":
+            return False
+        try:
+            document = self.state.get_map(self.state.selected_map_id)
+            highway, gate = self._find_gate(document, self.state.selected_object_id)
+        except KeyError:
+            return False
+        index = next(
+            index for index, item in enumerate(highway.gates)
+            if item.instance_id == gate.instance_id
+        )
+        return index > 0 if direction < 0 else index < len(highway.gates) - 1
+
+    def _tree_context_menu(self, event) -> str:
+        iid = self.object_tree.identify_row(event.y)
+        if iid in self._tree_records:
+            if iid not in self.object_tree.selection():
+                self._tree_click(event)
+            else:
+                record = self._tree_records[iid]
+                if record[2] is not None:
+                    if not self._commit_inspector_before_selection():
+                        return "break"
+                    self._select_instance(record[2])
+        menu = self._context_menus["hierarchy"]
+        self._set_context_menu_state(menu)
+        self._log(
+            "context_menu_opened",
+            context="hierarchy",
+            item=self._tree_records.get(iid),
+        )
+        menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    def _galaxy_context_menu(self, event) -> str:
+        overlapping = self.galaxy_canvas.find_overlapping(
+            event.x - 2, event.y - 2, event.x + 2, event.y + 2
+        )
+        map_id = None
+        for item in reversed(overlapping):
+            map_id = next(
+                (tag[4:] for tag in self.galaxy_canvas.gettags(item) if tag.startswith("map_")),
+                None,
+            )
+            if map_id in {document.id for document in self.state.maps}:
+                break
+            map_id = None
+        if map_id is not None:
+            if not self._commit_inspector_before_selection():
+                return "break"
+            self.state.select_map(map_id)
+            self._selected_kind, self._selected_id = "map", map_id
+            self._refresh_all()
+        menu = self._context_menus["galaxy"]
+        self._set_context_menu_state(menu, galaxy=True)
+        self._log("context_menu_opened", context="galaxy", target_map=map_id)
+        menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    def _begin_context_click(self) -> None:
+        if self.mode == "map" and self.mouseWatcherNode.hasMouse():
+            self._context_click_start = self._mouse_pixel_position()
+            self._log("viewport_context_click_start", pointer=self._context_click_start)
+
+    def _end_context_click(self) -> None:
+        start, self._context_click_start = self._context_click_start, None
+        if start is None or self.mode != "map" or not self.mouseWatcherNode.hasMouse():
+            return
+        current = self._mouse_pixel_position()
+        if math.dist(start, current) > 5.0:
+            return
+        self._ray_path.node().modifySolid(0).setFromLens(
+            self.camNode, *self.mouseWatcherNode.getMouse()
+        )
+        self._pick_queue.clearEntries()
+        if self._scene_root is not None:
+            self._pick_traverser.traverse(self._scene_root)
+            self._pick_queue.sortEntries()
+            item_entry = next((
+                self._pick_queue.getEntry(index)
+                for index in range(self._pick_queue.getNumEntries())
+                if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag(
+                    "map-instance-id"
+                ).isEmpty()
+            ), None)
+            if item_entry is not None:
+                tag = item_entry.getIntoNodePath().findNetPythonTag("map-instance-id")
+                instance_id = tag.getPythonTag("map-instance-id")
+                if instance_id not in self.state.selected_object_ids:
+                    self._select_instance(instance_id)
+        menu = self._context_menus["viewport"]
+        self._set_context_menu_state(menu)
+        x = self.viewport.winfo_rootx() + int(current[0])
+        y = self.viewport.winfo_rooty() + int(current[1])
+        self._log(
+            "context_menu_opened",
+            context="viewport",
+            pointer=current,
+            selected_ids=list(self.state.selected_object_ids),
+        )
+        menu.tk_popup(x, y)
 
     def _setup_lighting(self) -> None:
         ambient = AmbientLight("map-editor-ambient")
@@ -379,6 +834,13 @@ class MapEditor(ShowBase):
     def _set_camera_mode(self, mode: str) -> None:
         if mode not in {"top", "front", "side", "free"}:
             raise ValueError(mode)
+        previous_mode = self._camera_mode
+        if mode != previous_mode:
+            self._log(
+                "camera_mode_change_started",
+                previous=previous_mode,
+                requested=mode,
+            )
         self._camera_mode = mode
         if mode == "free":
             self.cam.node().setLens(self._perspective_lens)
@@ -396,6 +858,11 @@ class MapEditor(ShowBase):
             else:
                 self.camera.setPos(target + Vec3(-self._camera_distance, 0, 0))
                 self.camera.lookAt(target, Vec3(0, 0, 1))
+        self._refresh_grid_for_view()
+        self._update_gizmo()
+        self._update_status()
+        if mode != previous_mode:
+            self._log("camera_mode_changed", previous=previous_mode, current=mode)
 
     def _position_free_camera(self) -> None:
         cosine_pitch = math.cos(self._free_pitch)
@@ -408,12 +875,26 @@ class MapEditor(ShowBase):
         self.camera.lookAt(self._camera_target)
 
     def _zoom_view(self, direction: int) -> None:
+        previous_distance = self._camera_distance
+        self._log(
+            "camera_zoom_started",
+            direction="in" if direction < 0 else "out",
+            camera_distance=previous_distance,
+        )
         factor = 0.86 if direction < 0 else 1.16
         self._camera_distance = min(5000.0, max(10.0, self._camera_distance * factor))
         if self._camera_mode == "free":
             self._position_free_camera()
         else:
             self._set_camera_mode(self._camera_mode)
+        self._refresh_grid_for_view()
+        self._update_gizmo()
+        self._log(
+            "camera_zoom",
+            direction="in" if direction < 0 else "out",
+            previous_distance=previous_distance,
+            camera_distance=self._camera_distance,
+        )
 
     def _resize_viewport(self, event) -> None:
         if self.win is None or event.width < 2 or event.height < 2:
@@ -437,6 +918,7 @@ class MapEditor(ShowBase):
             size = self._camera_distance * 1.15
             self._orthographic_lens.setFilmSize(size * aspect, size)
             self._orthographic_lens.setAspectRatio(aspect)
+        self._refresh_grid_for_view()
 
     def _step_panda(self) -> None:
         if not self.root.winfo_exists():
@@ -449,6 +931,16 @@ class MapEditor(ShowBase):
                 self._update_gizmo_drag()
             else:
                 self._end_gizmo_drag()
+        elif self._rotation_drag is not None:
+            if self.mouseWatcherNode.hasMouse() and self.mouseWatcherNode.isButtonDown(MouseButton.one()):
+                self._update_rotation_drag()
+            else:
+                self._end_rotation_drag()
+        elif self._map_pan_drag is not None:
+            if self.mouseWatcherNode.hasMouse() and self.mouseWatcherNode.isButtonDown(MouseButton.two()):
+                self._update_map_pan()
+            else:
+                self._end_viewport_pan()
         elif self._viewport_drag is not None:
             if self.mouseWatcherNode.hasMouse() and self.mouseWatcherNode.isButtonDown(MouseButton.one()):
                 self._update_viewport_drag()
@@ -463,22 +955,98 @@ class MapEditor(ShowBase):
                         1.45, max(-1.45, self._free_pitch + (mouse.y - self._orbit_last[1]) * 2.2)
                     )
                     self._position_free_camera()
+                    self._refresh_grid_for_view()
                 self._orbit_last = (mouse.x, mouse.y)
             else:
+                if self._orbit_last is not None:
+                    self._log(
+                        "free_camera_orbit_end",
+                        heading=self._free_heading,
+                        pitch=self._free_pitch,
+                        camera_distance=self._camera_distance,
+                    )
                 self._orbit_last = None
         self.taskMgr.step()
         self.root.after(16, self._step_panda)
 
     def _set_camera_key(self, key: str, pressed: bool) -> None:
         if pressed:
-            self._held_camera_keys.add(key)
+            if not any(self._last_mouse_modifiers) and not (
+                self.mouseWatcherNode.isButtonDown(KeyboardButton.shift())
+                or self.mouseWatcherNode.isButtonDown(KeyboardButton.control())
+            ):
+                was_held = key in self._held_camera_keys
+                self._held_camera_keys.add(key)
+                if not was_held:
+                    self._log("camera_key_down", source="panda_viewport", key=key)
         else:
+            was_held = key in self._held_camera_keys
             self._held_camera_keys.discard(key)
+            if was_held:
+                self._log("camera_key_up", source="panda_viewport", key=key)
 
     def _set_mouse_modifier(self, index: int, pressed: bool) -> None:
+        previous = self._last_mouse_modifiers
         modifiers = list(self._last_mouse_modifiers)
         modifiers[index] = pressed
         self._last_mouse_modifiers = tuple(modifiers)
+        if self._last_mouse_modifiers != previous:
+            self._log(
+                "modifier_change",
+                source="panda",
+                key="control" if index == 0 else "shift",
+                pressed=pressed,
+            )
+            if index == 1 and pressed:
+                self._arm_shift_copy_drag()
+
+    def _modifier_is_down(self, index: int) -> bool:
+        if self._last_mouse_modifiers[index]:
+            return True
+        if not self.mouseWatcherNode.hasMouse():
+            return False
+        key = KeyboardButton.control() if index == 0 else KeyboardButton.shift()
+        return self.mouseWatcherNode.isButtonDown(key)
+
+    def _arm_shift_copy_drag(self) -> None:
+        drag = self._viewport_drag
+        if (
+            drag is None
+            or not self.mouseWatcherNode.hasMouse()
+            or not self.mouseWatcherNode.isButtonDown(MouseButton.one())
+        ):
+            return
+        current = self._mouse_pixel_position()
+        if math.dist(drag["start"], current) < DUPLICATE_DRAG_THRESHOLD:
+            return
+        if drag["kind"] == "box":
+            if not self.state.selected_object_ids:
+                return
+            drag["kind"] = "move"
+            drag["selected_ids"] = tuple(self.state.selected_object_ids)
+            drag["start_positions"] = {
+                instance_id: Vec3(self._visual_nodes[instance_id].getPos(self.render))
+                for instance_id in self._selected_transform_ids()
+                if instance_id in self._visual_nodes
+            }
+            drag["target_id"] = self.state.selected_object_id
+            if self._viewport_selection_box is not None and not self._viewport_selection_box.isEmpty():
+                self._viewport_selection_box.removeNode()
+            self._viewport_selection_box = None
+        if drag["kind"] != "move" or not drag["start_positions"]:
+            return
+        if drag.get("shift"):
+            return
+        drag["shift"] = True
+        drag["current"] = current
+        self._show_object_duplicate_previews(drag)
+        self._log(
+            "shift_duplicate_armed",
+            target_id=drag.get("target_id"),
+            selected_ids=list(drag.get("selected_ids", ())),
+            start_pointer=drag["start"],
+            current_pointer=current,
+        )
 
     def _move_camera_from_keys(self) -> None:
         if not self._held_camera_keys or self.mode != "map" or self._gizmo_drag is not None:
@@ -523,6 +1091,7 @@ class MapEditor(ShowBase):
         self._camera_target += movement
         self.camera.setPos(self.render, self.camera.getPos(self.render) + movement)
         self._update_gizmo()
+        self._refresh_grid_for_view()
 
     def _render_map(self, document: MapDocument) -> None:
         self._clear_preview()
@@ -533,19 +1102,25 @@ class MapEditor(ShowBase):
             self._scene_root,
             validate_map_document_assets(self.project_root, document),
         )
-        for asteroid in document.asteroids:
-            definition = load_asteroid_definition(self.project_root, asteroid.asset_id)
-            node = self._scene_root.attachNewNode(f"asteroid-{asteroid.instance_id}")
-            node.setPos(*asteroid.position)
-            node.setPythonTag("map-instance-id", asteroid.instance_id)
+        for item in document.objects:
+            definition = load_object_definition(self.project_root, item.asset_id)
+            node = self._scene_root.attachNewNode(f"object-{item.instance_id}")
+            node.setPos(*item.position)
+            node.setHpr(*item.rotation_degrees)
+            node.setPythonTag("map-instance-id", item.instance_id)
             model, center, _ = load_obj_model(
                 self.loader, node, definition.model_path,
                 f"{definition.name}-model", definition.textures.get("diffuse"),
             )
             model.setPos(-center)
-            self._add_picker(node, asteroid.instance_id, definition.configs["collision_radius"])
-            self._visual_nodes[asteroid.instance_id] = node
-            if asteroid.instance_id in self._hidden_instance_ids:
+            scale = definition.configs["scale"]
+            model.setScale(scale)
+            self._add_picker(
+                node, item.instance_id,
+                definition.configs["collision_radius"] * scale,
+            )
+            self._visual_nodes[item.instance_id] = node
+            if item.instance_id in self._hidden_instance_ids:
                 node.hide()
 
         for highway in document.highways:
@@ -584,6 +1159,7 @@ class MapEditor(ShowBase):
                 name=f"route-{highway.instance_id}",
             )
         self._highlight_selected()
+        self._rendered_document = document
 
     def _clear_preview(self) -> None:
         for picker in self._picker_nodes:
@@ -593,32 +1169,114 @@ class MapEditor(ShowBase):
         self._visual_nodes.clear()
         self._gizmo_root = None
         self._gizmo_drag = None
+        self._rotation_drag = None
         self._viewport_drag = None
+        self._preview_duplicate_nodes.clear()
         if self._viewport_selection_box is not None and not self._viewport_selection_box.isEmpty():
             self._viewport_selection_box.removeNode()
         self._viewport_selection_box = None
         if self._scene_root is not None and not self._scene_root.isEmpty():
             self._scene_root.removeNode()
         self._scene_root = None
+        self._grid_node = None
+        self._grid_signature = None
+        self._rendered_document = None
         self._skybox = None
 
     def _draw_preview_grid(self, parent: NodePath) -> None:
         if not self.show_grid.get():
+            self._grid_signature = None
             return
         lines = LineSegs("map-editor-xy-grid")
         lines.setThickness(1.0)
         lines.setColor(Vec4(0.25, 0.34, 0.33, 0.45))
         spacing = float(self.snap_step.get())
-        extent = spacing * 50
-        for index in range(-50, 51):
-            coordinate = index * spacing
-            lines.moveTo(-extent, coordinate, -1)
-            lines.drawTo(extent, coordinate, -1)
-            lines.moveTo(coordinate, -extent, -1)
-            lines.drawTo(coordinate, extent, -1)
-        grid = parent.attachNewNode(lines.create())
-        grid.setLightOff(1)
-        grid.setDepthWrite(False)
+        origin, axis_u, axis_v = self._grid_plane()
+        bounds = self._grid_plane_view_bounds(origin, axis_u, axis_v)
+        if bounds is None:
+            self._grid_signature = None
+            return
+        coordinates_u, coordinates_v = grid_line_coordinates(bounds, spacing)
+        min_u, min_v, max_u, max_v = bounds
+        for coordinate in coordinates_u:
+            lines.moveTo(origin + axis_u * coordinate + axis_v * min_v)
+            lines.drawTo(origin + axis_u * coordinate + axis_v * max_v)
+        for coordinate in coordinates_v:
+            lines.moveTo(origin + axis_u * min_u + axis_v * coordinate)
+            lines.drawTo(origin + axis_u * max_u + axis_v * coordinate)
+        self._grid_node = parent.attachNewNode(lines.create())
+        self._grid_node.setLightOff(1)
+        self._grid_node.setDepthWrite(False)
+        self._grid_node.setDepthTest(True)
+        self._grid_signature = self._current_grid_signature()
+
+    def _grid_plane(self) -> tuple[Vec3, Vec3, Vec3]:
+        if self._camera_mode == "front":
+            return Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 0, 1)
+        if self._camera_mode == "side":
+            return Vec3(0, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1)
+        return Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0)
+
+    def _grid_plane_view_bounds(
+        self, origin: Vec3, axis_u: Vec3, axis_v: Vec3
+    ) -> tuple[float, float, float, float] | None:
+        lens = self.camNode.getLens()
+        normal = axis_u.cross(axis_v)
+        projected = []
+        for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            near, far = Point3(), Point3()
+            if not lens.extrude(Point2(x, y), near, far):
+                continue
+            near_world = self.render.getRelativePoint(self.cam, near)
+            far_world = self.render.getRelativePoint(self.cam, far)
+            direction = far_world - near_world
+            denominator = direction.dot(normal)
+            if abs(denominator) < 1e-7:
+                continue
+            amount = (origin - near_world).dot(normal) / denominator
+            if not 0.0 <= amount <= 1.0:
+                continue
+            point = near_world + direction * amount
+            offset = point - origin
+            projected.append((offset.dot(axis_u), offset.dot(axis_v)))
+        if len(projected) < 3:
+            return None
+        return (
+            min(point[0] for point in projected),
+            min(point[1] for point in projected),
+            max(point[0] for point in projected),
+            max(point[1] for point in projected),
+        )
+
+    def _current_grid_signature(self) -> tuple:
+        spacing = max(float(self.snap_step.get()), 1e-6)
+        return (
+            self._camera_mode,
+            round(self._camera_distance, 1),
+            round(self._free_heading, 3),
+            round(self._free_pitch, 3),
+            max(self.win.getXSize(), 1),
+            max(self.win.getYSize(), 1),
+            tuple(round(value / spacing) for value in self._camera_target),
+            spacing,
+        )
+
+    def _refresh_grid_for_view(self) -> None:
+        if getattr(self, "mode", None) != "map" or self._scene_root is None:
+            return
+        if not self.show_grid.get():
+            if self._grid_node is not None and not self._grid_node.isEmpty():
+                self._grid_node.removeNode()
+            self._grid_node = None
+            self._grid_signature = None
+            return
+        signature = self._current_grid_signature()
+        if signature == self._grid_signature:
+            return
+        if self._grid_node is not None and not self._grid_node.isEmpty():
+            self._grid_node.removeNode()
+        self._grid_node = None
+        self._draw_preview_grid(self._scene_root)
 
     def _add_picker(self, parent: NodePath, instance_id: str, radius: float) -> None:
         collision = CollisionNode(f"pick-{instance_id}")
@@ -636,48 +1294,72 @@ class MapEditor(ShowBase):
             self.mode != "map"
             or self._scene_root is None
             or self.state.selected_object_id is None
-            or self._selected_kind not in {"asteroid", "gate"}
+            or self._selected_kind not in {"object", "gate", "highway"}
         ):
             return
-        selected = self._visual_nodes.get(self.state.selected_object_id)
-        if selected is None:
+        pivot = self._selected_gizmo_pivot()
+        if pivot is None:
             return
-        if self._camera_mode == "free":
-            lens = self.camNode.getLens()
-            camera_position = self.cam.getRelativePoint(self.render, selected.getPos(self.render))
-            depth = max(1.0, camera_position.y)
-            length = 2.0 * depth * math.tan(math.radians(lens.getFov().y * 0.5)) * 0.075
-        else:
-            length = self._camera_distance * 1.15 * 0.075
-        length = max(0.1, length)
-        self._gizmo_root = self._scene_root.attachNewNode("editor-translate-gizmo")
-        self._gizmo_root.setPos(self._scene_root, selected.getPos(self._scene_root))
+        length = self._gizmo_world_length(pivot)
+        mode_name = "rotate" if self._rotation_mode else "translate"
+        self._gizmo_root = self._scene_root.attachNewNode(f"editor-{mode_name}-gizmo")
+        self._gizmo_root.setPos(self._scene_root, pivot)
         axes = (
             ("x", Vec3(1, 0, 0), Vec3(0, 1, 0), Vec4(0.96, 0.3, 0.25, 1)),
             ("y", Vec3(0, 1, 0), Vec3(0, 0, 1), Vec4(0.35, 0.88, 0.48, 1)),
             ("z", Vec3(0, 0, 1), Vec3(1, 0, 0), Vec4(0.34, 0.62, 1, 1)),
         )
+        if self._rotation_mode:
+            self._draw_rotation_gizmo(axes, length)
+            return
         for axis_name, direction, perpendicular, color in axes:
+            tip = direction * length
+            start_screen = self._project_to_viewport(pivot)
+            tip_screen = self._project_to_viewport(pivot + tip)
+            if start_screen is not None and tip_screen is not None:
+                screen_length = math.hypot(
+                    tip_screen[0] - start_screen[0], tip_screen[1] - start_screen[1]
+                )
+            else:
+                screen_length = 0.0
+            display_direction = direction
+            if screen_length < 5.0:
+                camera_quat = self.camera.getQuat(self._scene_root)
+                display_direction = camera_quat.getRight() + camera_quat.getUp()
+                if display_direction.lengthSquared() < 1e-8:
+                    display_direction = camera_quat.getRight()
+                display_direction.normalize()
+            display_tip = display_direction * (length * 0.65 if screen_length < 5.0 else length)
             lines = LineSegs(f"editor-gizmo-{axis_name}")
             lines.setThickness(4.0)
             lines.setColor(color)
-            tip = direction * length
-            head = direction * (length * 0.78)
-            side = perpendicular * (length * 0.055)
+            head = display_tip * 0.78
+            side_direction = perpendicular
+            if screen_length < 5.0:
+                side_direction = self.camera.getQuat(self._scene_root).getRight()
+            side = side_direction * (length * 0.08)
             lines.moveTo(0, 0, 0)
-            lines.drawTo(tip)
-            lines.moveTo(tip)
+            lines.drawTo(display_tip)
+            lines.moveTo(display_tip)
             lines.drawTo(head + side)
-            lines.moveTo(tip)
+            lines.moveTo(display_tip)
             lines.drawTo(head - side)
             self._gizmo_root.attachNewNode(lines.create()).setLightOff(1)
 
             handle = CollisionNode(f"editor-gizmo-handle-{axis_name}")
             handle.setFromCollideMask(0)
             handle.setIntoCollideMask(0x4)
-            handle.addSolid(CollisionSphere(*tip, length * 0.12))
+            handle.addSolid(CollisionSphere(*display_tip, length * 0.12))
             handle_path = self._gizmo_root.attachNewNode(handle)
             handle_path.setPythonTag("editor-gizmo-axis", axis_name)
+            label = TextNode(f"editor-gizmo-label-{axis_name}")
+            label.setText(axis_name.upper())
+            label.setTextColor(color)
+            label_path = self._gizmo_root.attachNewNode(label)
+            label_path.setPos(display_tip * 1.12)
+            label_path.setScale(max(0.03, length * 0.09))
+            label_path.setBillboardPointEye()
+            label_path.setLightOff(1)
         if self._camera_mode != "free":
             camera_quat = self.camera.getQuat(self._scene_root)
             right, up = camera_quat.getRight(), camera_quat.getUp()
@@ -693,9 +1375,92 @@ class MapEditor(ShowBase):
             handle = CollisionNode("editor-gizmo-handle-view-plane")
             handle.setFromCollideMask(0)
             handle.setIntoCollideMask(0x4)
-            handle.addSolid(CollisionSphere(0, 0, 0, length * 0.13))
+            handle.addSolid(CollisionSphere(0, 0, 0, length * 0.065))
             handle_path = self._gizmo_root.attachNewNode(handle)
             handle_path.setPythonTag("editor-gizmo-axis", "view-plane")
+
+    def _selected_transform_ids(self) -> tuple[str, ...]:
+        selected_ids = list(self.state.selected_object_ids)
+        document = self.state.get_map(self.state.selected_map_id)
+        for selected_id in tuple(selected_ids):
+            highway = next(
+                (item for item in document.highways if item.instance_id == selected_id),
+                None,
+            )
+            if highway is not None:
+                selected_ids.extend(gate.instance_id for gate in highway.gates)
+        return tuple(
+            item_id for item_id in dict.fromkeys(selected_ids)
+            if item_id in self._visual_nodes
+        )
+
+    def _selected_gizmo_pivot(self) -> Vec3 | None:
+        document = self.state.get_map(self.state.selected_map_id)
+        if self._selected_kind == "highway":
+            highway = next(
+                (item for item in document.highways if item.instance_id == self.state.selected_object_id),
+                None,
+            )
+            if highway is None or not highway.gates:
+                return None
+            return Vec3(*highway_rotation_pivot(
+                gate.position for gate in highway.gates
+            ))
+        selected = self._visual_nodes.get(self.state.selected_object_id)
+        return selected.getPos(self._scene_root) if selected is not None else None
+
+    def _gizmo_world_length(self, pivot: Vec3) -> float:
+        if self._camera_mode == "free":
+            lens = self.camNode.getLens()
+            camera_position = self.cam.getRelativePoint(self.render, pivot)
+            depth = max(1.0, camera_position.y)
+            length = 2.0 * depth * math.tan(math.radians(lens.getFov().y * 0.5)) * 0.075
+        else:
+            length = self._camera_distance * 1.15 * 0.075
+        return max(0.1, length)
+
+    def _draw_rotation_gizmo(self, axes, length: float) -> None:
+        for axis_name, normal, _perpendicular, color in axes:
+            first = Vec3(0, 1, 0) if axis_name == "x" else Vec3(1, 0, 0)
+            if abs(first.dot(normal)) > 0.9:
+                first = Vec3(0, 0, 1)
+            second = normal.cross(first)
+            lines = LineSegs(f"editor-rotation-ring-{axis_name}")
+            lines.setThickness(5.0)
+            lines.setColor(color)
+            subdivisions = 64
+            handles = CollisionNode(f"editor-rotation-handle-{axis_name}")
+            handles.setFromCollideMask(0)
+            handles.setIntoCollideMask(0x4)
+            for index in range(subdivisions + 1):
+                angle = math.tau * index / subdivisions
+                point = (first * math.cos(angle) + second * math.sin(angle)) * length
+                if index == 0:
+                    lines.moveTo(point)
+                else:
+                    lines.drawTo(point)
+                if index % 8 == 0:
+                    handles.addSolid(CollisionSphere(*point, length * 0.13))
+            marker_base = first * length
+            marker_tip = marker_base + second * (length * 0.2)
+            marker_side = first * (length * 0.08)
+            lines.moveTo(marker_base)
+            lines.drawTo(marker_tip)
+            lines.moveTo(marker_tip)
+            lines.drawTo(marker_tip - second * (length * 0.1) + marker_side)
+            lines.moveTo(marker_tip)
+            lines.drawTo(marker_tip - second * (length * 0.1) - marker_side)
+            self._gizmo_root.attachNewNode(lines.create()).setLightOff(1)
+            handle_path = self._gizmo_root.attachNewNode(handles)
+            handle_path.setPythonTag("editor-gizmo-rotation-axis", axis_name)
+            label = TextNode(f"editor-rotation-label-{axis_name}")
+            label.setText({"x": "P", "y": "R", "z": "H"}[axis_name])
+            label.setTextColor(color)
+            label_path = self._gizmo_root.attachNewNode(label)
+            label_path.setPos(marker_tip * 1.08)
+            label_path.setScale(max(0.03, length * 0.1))
+            label_path.setBillboardPointEye()
+            label_path.setLightOff(1)
 
     def _project_to_viewport(self, world_position: Vec3) -> tuple[float, float] | None:
         camera_position = self.cam.getRelativePoint(self.render, world_position)
@@ -717,33 +1482,49 @@ class MapEditor(ShowBase):
         instance_id = self.state.selected_object_id
         if instance_id is None or self._scene_root is None or not self.mouseWatcherNode.hasMouse():
             return False
-        if self._selected_kind not in {"asteroid", "gate"}:
+        if self._selected_kind not in {"object", "gate", "highway"}:
             return False
-        node = self._visual_nodes.get(instance_id)
-        if node is None:
+        pivot = self._selected_gizmo_pivot()
+        if pivot is None:
             return False
+        length = self._gizmo_world_length(pivot)
         start_positions = {
             selected_id: Vec3(self._visual_nodes[selected_id].getPos(self.render))
-            for selected_id in self.state.selected_object_ids
+            for selected_id in self._selected_transform_ids()
             if selected_id in self._visual_nodes
         }
+        if not start_positions:
+            return False
         if axis_name == "view-plane":
             camera_quat = self.camera.getQuat(self.render)
             axes = (camera_quat.getRight(), camera_quat.getUp())
         else:
             axes = ({"x": Vec3(1, 0, 0), "y": Vec3(0, 1, 0), "z": Vec3(0, 0, 1)}[axis_name],)
-        start_position = node.getPos(self.render)
-        screen_start = self._project_to_viewport(start_position)
+        screen_start = self._project_to_viewport(pivot)
         if screen_start is None:
             return False
         screen_axes = []
-        for axis in axes:
-            screen_end = self._project_to_viewport(start_position + axis)
+        for axis_index, axis in enumerate(axes):
+            if axis_name == "view-plane":
+                scale = 1.0 / self._world_units_per_pixel(pivot)
+                screen_axis = (scale, 0.0) if axis_index == 0 else (0.0, -scale)
+                screen_axes.append((axis, screen_axis))
+                continue
+            screen_end = self._project_to_viewport(pivot + axis * length)
             if screen_end is None:
-                return False
-            screen_axis = (screen_end[0] - screen_start[0], screen_end[1] - screen_start[1])
-            if screen_axis[0] * screen_axis[0] + screen_axis[1] * screen_axis[1] < 0.01:
-                return False
+                screen_end = screen_start
+            screen_delta = (
+                screen_end[0] - screen_start[0], screen_end[1] - screen_start[1]
+            )
+            screen_length = math.hypot(*screen_delta)
+            screen_axis = (
+                screen_delta[0] / length,
+                screen_delta[1] / length,
+            )
+            if screen_length < 5.0:
+                units_per_pixel = self._world_units_per_pixel(pivot)
+                component = 1.0 / (math.sqrt(2.0) * units_per_pixel)
+                screen_axis = (component, -component)
             screen_axes.append((axis, screen_axis))
         self._gizmo_drag = {
             "instance_ids": tuple(start_positions),
@@ -752,7 +1533,152 @@ class MapEditor(ShowBase):
             "start_positions": start_positions,
         }
         self._held_camera_keys.clear()
+        self._log(
+            "gizmo_drag_start",
+            axis=axis_name,
+            pivot=tuple(float(value) for value in pivot),
+            instance_ids=list(start_positions),
+            start_positions={
+                key: tuple(float(value) for value in value)
+                for key, value in start_positions.items()
+            },
+        )
         return True
+
+    def _world_units_per_pixel(self, world_position: Vec3) -> float:
+        height = max(self.win.getYSize(), 1)
+        if self._camera_mode != "free":
+            return max(float(self._orthographic_lens.getFilmSize().y) / height, 1e-6)
+        camera_position = self.cam.getRelativePoint(self.render, world_position)
+        depth = max(camera_position.y, 1.0)
+        fov = math.radians(self.camNode.getLens().getFov().y)
+        return max(2.0 * depth * math.tan(fov * 0.5) / height, 1e-6)
+
+    def _begin_rotation_drag(self, axis_name: str) -> bool:
+        if self._scene_root is None or not self.mouseWatcherNode.hasMouse():
+            return False
+        if self._selected_kind not in {"object", "gate", "highway"}:
+            return False
+        document = self.state.get_map(self.state.selected_map_id)
+        instance_ids = self._selected_transform_ids()
+        if not instance_ids:
+            return False
+        pivot = self._selected_gizmo_pivot()
+        if pivot is None:
+            return False
+        start_transforms = {}
+        for instance_id in instance_ids:
+            item = next(
+                (item for item in document.objects if item.instance_id == instance_id),
+                None,
+            )
+            if item is not None:
+                start_transforms[instance_id] = (item.position, item.rotation_degrees)
+                continue
+            _highway, gate = self._find_gate(document, instance_id)
+            start_transforms[instance_id] = (gate.position, gate.rotation_degrees)
+        screen_pivot = self._project_to_viewport(pivot)
+        if screen_pivot is None:
+            return False
+        mouse_x, mouse_y = self._mouse_pixel_position()
+        if math.hypot(mouse_x - screen_pivot[0], mouse_y - screen_pivot[1]) < 3.0:
+            return False
+        self._rotation_drag = {
+            "axis": axis_name,
+            "pivot": tuple(float(value) for value in pivot),
+            "screen_pivot": screen_pivot,
+            "start_angle": math.atan2(mouse_y - screen_pivot[1], mouse_x - screen_pivot[0]),
+            "start_transforms": start_transforms,
+            "rotate_positions": self._selected_kind == "highway" or len(instance_ids) > 1,
+        }
+        self._held_camera_keys.clear()
+        self._log(
+            "rotation_drag_start",
+            axis=axis_name,
+            pivot=tuple(float(value) for value in pivot),
+            instance_ids=list(start_transforms),
+            rotate_positions=self._rotation_drag["rotate_positions"],
+        )
+        return True
+
+    def _update_rotation_drag(self) -> None:
+        drag = self._rotation_drag
+        if drag is None:
+            return
+        mouse_x, mouse_y = self._mouse_pixel_position()
+        pivot_x, pivot_y = drag["screen_pivot"]
+        angle = math.atan2(mouse_y - pivot_y, mouse_x - pivot_x)
+        delta = (angle - drag["start_angle"] + math.pi) % math.tau - math.pi
+        degrees = -math.degrees(delta)
+        pivot = drag["pivot"]
+        transforms = {}
+        for instance_id, (position, rotation) in drag["start_transforms"].items():
+            new_position = (
+                rotate_position(position, pivot, drag["axis"], degrees)
+                if drag["rotate_positions"] else position
+            )
+            new_rotation = rotate_hpr(rotation, drag["axis"], degrees)
+            transforms[instance_id] = (new_position, new_rotation)
+            node = self._visual_nodes.get(instance_id)
+            if node is not None:
+                node.setPos(*new_position)
+                node.setHpr(*new_rotation)
+        drag["transforms"] = transforms
+        self._update_gizmo()
+
+    def _end_rotation_drag(self) -> None:
+        drag, self._rotation_drag = self._rotation_drag, None
+        if drag is None:
+            return
+        transforms = drag.get("transforms")
+        if not transforms:
+            self._log(
+                "rotation_drag_end",
+                changed=False,
+                axis=drag["axis"],
+                instance_ids=list(drag["start_transforms"]),
+            )
+            self._refresh_all()
+            return
+        try:
+            document = self.state.get_map(self.state.selected_map_id)
+            changed = rotate_map_objects(document, transforms)
+            self.state.update_map(changed, "Rotate instances")
+            self._log(
+                "rotation_drag_end",
+                changed=True,
+                axis=drag["axis"],
+                transforms=transforms,
+            )
+            self._refresh_all()
+        except (ValueError, AssetLoadError, MapRepositoryError) as error:
+            self._show_error(str(error))
+            self._refresh_all()
+
+    def _set_rotation_mode(self, enabled: bool) -> None:
+        if self._rotation_mode == enabled:
+            return
+        self._rotation_mode = enabled
+        self._log(
+            "transform_mode_change_started",
+            requested="rotate" if enabled else "move",
+        )
+        self._update_gizmo()
+        self._update_status()
+        self._log("transform_mode_changed", mode="rotate" if enabled else "move")
+
+    def _set_alt_key_state(self, pressed: bool, source: str) -> None:
+        was_down = bool(self._alt_down_sources)
+        if pressed:
+            self._alt_down_sources.add(source)
+        else:
+            self._alt_down_sources.discard(source)
+        is_down = bool(self._alt_down_sources)
+        if pressed and not was_down and is_down:
+            self._log("alt_pressed", source=source)
+            self._set_rotation_mode(not self._rotation_mode)
+        elif not pressed:
+            self._log("alt_released", source=source, still_down=is_down)
 
     def _update_gizmo_drag(self) -> None:
         drag = self._gizmo_drag
@@ -786,12 +1712,23 @@ class MapEditor(ShowBase):
             all(abs(left - right) < 1e-5 for left, right in zip(positions.get(instance_id, ()), initial))
             for instance_id, initial in drag["start_positions"].items()
         ):
+            self._log(
+                "gizmo_drag_end",
+                changed=False,
+                instance_ids=list(drag["instance_ids"]),
+            )
             self._update_gizmo()
             return
         document = self.state.get_map(self.state.selected_map_id)
         try:
             changed = self._document_with_object_positions(document, positions)
-            self.state.update_map(changed, "Instanz verschieben")
+            self.state.update_map(changed, "Move instance")
+            self._log(
+                "gizmo_drag_end",
+                changed=True,
+                instance_ids=list(drag["instance_ids"]),
+                positions=positions,
+            )
             self._refresh_all()
         except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
@@ -800,6 +1737,8 @@ class MapEditor(ShowBase):
     def _end_mouse_drag(self) -> None:
         if self._gizmo_drag is not None:
             self._end_gizmo_drag()
+        elif self._rotation_drag is not None:
+            self._end_rotation_drag()
         elif self._viewport_drag is not None:
             self._end_viewport_drag()
 
@@ -809,19 +1748,61 @@ class MapEditor(ShowBase):
     def _pick_instance(self) -> None:
         if self.mode != "map" or not self.mouseWatcherNode.hasMouse():
             return
+        control, shift = self._last_mouse_modifiers
+        if self.mouseWatcherNode.hasMouse():
+            control = control or self.mouseWatcherNode.isButtonDown(KeyboardButton.control())
+            shift = shift or self.mouseWatcherNode.isButtonDown(KeyboardButton.shift())
+        self._log(
+            "viewport_click",
+            pointer=self._mouse_pixel_position(),
+            control=control,
+            shift=shift,
+        )
         self._ray_path.node().modifySolid(0).setFromLens(self.camNode, *self.mouseWatcherNode.getMouse())
         self._pick_queue.clearEntries()
         if self._scene_root is None:
             return
         self._pick_traverser.traverse(self._scene_root)
         self._pick_queue.sortEntries()
+        rotation_entry = next((
+            self._pick_queue.getEntry(index)
+            for index in range(self._pick_queue.getNumEntries())
+            if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag(
+                "editor-gizmo-rotation-axis"
+            ).isEmpty()
+        ), None)
+        if rotation_entry is not None and self._rotation_mode:
+            handle = rotation_entry.getIntoNodePath().findNetPythonTag(
+                "editor-gizmo-rotation-axis"
+            )
+            self._log(
+                "gizmo_handle_pick",
+                kind="rotation",
+                axis=handle.getPythonTag("editor-gizmo-rotation-axis"),
+            )
+            if not self._commit_inspector_before_selection():
+                return
+            if self._begin_rotation_drag(handle.getPythonTag("editor-gizmo-rotation-axis")):
+                return
         gizmo_entry = next((
             self._pick_queue.getEntry(index)
             for index in range(self._pick_queue.getNumEntries())
             if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag("editor-gizmo-axis").isEmpty()
         ), None)
-        if gizmo_entry is not None:
+        if shift and self.state.selected_object_ids and (
+            rotation_entry is not None or gizmo_entry is not None
+        ):
+            if not self._commit_inspector_before_selection():
+                return
+            self._start_selected_group_drag(source="gizmo")
+            return
+        if gizmo_entry is not None and not self._rotation_mode:
             handle = gizmo_entry.getIntoNodePath().findNetPythonTag("editor-gizmo-axis")
+            self._log(
+                "gizmo_handle_pick",
+                kind="translation",
+                axis=handle.getPythonTag("editor-gizmo-axis"),
+            )
             if not self._commit_inspector_before_selection():
                 return
             if self._begin_gizmo_drag(handle.getPythonTag("editor-gizmo-axis")):
@@ -832,7 +1813,11 @@ class MapEditor(ShowBase):
             if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag("map-instance-id").isEmpty()
         ), None)
         if object_entry is None:
+            self._log("viewport_pick_miss")
             if not self._commit_inspector_before_selection():
+                return
+            if shift and self.state.selected_object_ids:
+                self._start_selected_group_drag(source="empty_viewport")
                 return
             pixel = self._mouse_pixel_position()
             self._viewport_drag = {"kind": "box", "start": pixel, "current": pixel}
@@ -840,21 +1825,69 @@ class MapEditor(ShowBase):
             return
         instance = object_entry.getIntoNodePath().findNetPythonTag("map-instance-id")
         instance_id = instance.getPythonTag("map-instance-id")
+        self._log("viewport_pick_hit", instance_id=instance_id)
         if not self._commit_inspector_before_selection():
             return
-        modifiers = self._last_mouse_modifiers
-        control, shift = modifiers
-        self._select_instance(instance_id, control=control, shift=shift)
+        pending_shift_click = shift and instance_id in self.state.selected_object_ids
+        if not pending_shift_click:
+            self._select_instance(instance_id, control=control, shift=shift)
         if instance_id not in self.state.selected_object_ids:
             return
         start_positions = {
             selected_id: Vec3(self._visual_nodes[selected_id].getPos(self.render))
-            for selected_id in self.state.selected_object_ids if selected_id in self._visual_nodes
+            for selected_id in self._selected_transform_ids()
+            if selected_id in self._visual_nodes
         }
+        self._start_selected_group_drag(
+            start_positions=start_positions,
+            shift=shift,
+            pending_shift_click=pending_shift_click,
+            target_id=instance_id,
+            control=control,
+            source="object",
+        )
+
+    def _start_selected_group_drag(
+        self,
+        *,
+        start_positions: dict[str, Vec3] | None = None,
+        shift: bool = True,
+        pending_shift_click: bool = False,
+        target_id: str | None = None,
+        control: bool = False,
+        source: str = "selected_group",
+    ) -> None:
+        if start_positions is None:
+            start_positions = {
+                selected_id: Vec3(self._visual_nodes[selected_id].getPos(self.render))
+                for selected_id in self._selected_transform_ids()
+                if selected_id in self._visual_nodes
+            }
+        if not start_positions:
+            return
+        pointer = self._mouse_pixel_position()
         self._viewport_drag = {
-            "kind": "move", "start": self._mouse_pixel_position(),
+            "kind": "move",
+            "start": pointer,
+            "current": pointer,
             "start_positions": start_positions,
+            "shift": shift,
+            "selected_ids": tuple(self.state.selected_object_ids),
+            "pending_shift_click": pending_shift_click,
+            "target_id": target_id or self.state.selected_object_id,
         }
+        self._log(
+            "object_drag_start",
+            target_id=self._viewport_drag["target_id"],
+            shift=shift,
+            control=control,
+            source=source,
+            selected_ids=list(self.state.selected_object_ids),
+            start_positions={
+                key: tuple(float(value) for value in value)
+                for key, value in start_positions.items()
+            },
+        )
 
     def _update_viewport_drag(self) -> None:
         drag = self._viewport_drag
@@ -863,29 +1896,68 @@ class MapEditor(ShowBase):
         current = self._mouse_pixel_position()
         drag["current"] = current
         if drag["kind"] == "box":
-            self._draw_viewport_selection_box()
-            return
+            if (
+                self.state.selected_object_ids
+                and self._modifier_is_down(1)
+                and math.dist(drag["start"], current) >= DUPLICATE_DRAG_THRESHOLD
+            ):
+                self._arm_shift_copy_drag()
+                drag = self._viewport_drag
+                if drag is None or drag["kind"] != "move":
+                    self._draw_viewport_selection_box()
+                    return
+                drag["current"] = current
+            else:
+                self._draw_viewport_selection_box()
+                return
         dx, dy = current[0] - drag["start"][0], current[1] - drag["start"][1]
-        height = max(self.win.getYSize(), 1)
-        if self._camera_mode == "free":
-            fov = math.radians(self.camNode.getLens().getFov().y)
-            units_per_pixel = 2.0 * self._camera_distance * math.tan(fov * 0.5) / height
-        else:
-            units_per_pixel = self._camera_distance * 2.3 / height
         camera_quat = self.camera.getQuat(self.render)
-        horizontal = camera_quat.getRight()
-        horizontal.z = 0.0
-        if horizontal.lengthSquared() < 1e-8:
-            horizontal = Vec3(1, 0, 0)
-        else:
-            horizontal.normalize()
-        vertical = Vec3(-horizontal.y, horizontal.x, 0)
-        translation = horizontal * (dx * units_per_pixel) + vertical * (-dy * units_per_pixel)
+        selected_position = self._selected_gizmo_pivot()
+        if selected_position is None:
+            selected_position = Vec3(self._camera_target)
+        units_per_pixel = self._world_units_per_pixel(selected_position)
+        translation = Vec3(*pixels_to_world_translation(
+            dx, dy,
+            tuple(camera_quat.getRight()),
+            tuple(camera_quat.getUp()),
+            units_per_pixel,
+        ))
         for instance_id, start_position in drag["start_positions"].items():
             node = self._visual_nodes.get(instance_id)
             if node is not None:
                 node.setPos(self.render, start_position + translation)
         self._update_gizmo()
+        self._refresh_grid_for_view()
+        if (
+            math.hypot(dx, dy) >= DUPLICATE_DRAG_THRESHOLD
+            and self._modifier_is_down(1)
+        ):
+            drag["shift"] = True
+        if drag.get("shift") and math.hypot(dx, dy) >= DUPLICATE_DRAG_THRESHOLD:
+            self._show_object_duplicate_previews(drag)
+        else:
+            self._clear_duplicate_previews()
+
+    def _show_object_duplicate_previews(self, drag: dict) -> None:
+        if self._preview_duplicate_nodes:
+            return
+        for instance_id in drag["start_positions"]:
+            original = self._visual_nodes.get(instance_id)
+            if original is None:
+                continue
+            preview = original.copyTo(self._scene_root)
+            preview.setPythonTag("map-instance-id", f"preview-{instance_id}")
+            preview.setColorScale(0.45, 0.75, 1.0, 0.6)
+            for collision_path in preview.findAllMatches("**/+CollisionNode"):
+                collision_path.node().setIntoCollideMask(0)
+                collision_path.node().setFromCollideMask(0)
+            self._preview_duplicate_nodes.append(preview)
+
+    def _clear_duplicate_previews(self) -> None:
+        for preview in self._preview_duplicate_nodes:
+            if not preview.isEmpty():
+                preview.removeNode()
+        self._preview_duplicate_nodes.clear()
 
     def _draw_viewport_selection_box(self) -> None:
         if self._viewport_selection_box is not None and not self._viewport_selection_box.isEmpty():
@@ -899,7 +1971,7 @@ class MapEditor(ShowBase):
         x1, y1 = drag["current"]
         lines = LineSegs("editor-selection-box")
         lines.setThickness(1.5)
-        lines.setColor(Vec4(0.85, 0.66, 0.31, 1))
+        lines.setColor(Vec4(1.0, 1.0, 1.0, 1.0))
         points = (
             (x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0),
         )
@@ -912,14 +1984,31 @@ class MapEditor(ShowBase):
         self._viewport_selection_box = self.render2d.attachNewNode(lines.create())
         self._viewport_selection_box.setDepthTest(False)
         self._viewport_selection_box.setDepthWrite(False)
+        self._viewport_selection_box.setBin("fixed", 100)
 
     def _end_viewport_drag(self) -> None:
         drag, self._viewport_drag = self._viewport_drag, None
         if drag is None:
             return
+        if drag["kind"] == "move" and self.mouseWatcherNode.hasMouse():
+            drag["current"] = self._mouse_pixel_position()
+        if (
+            drag["kind"] == "move"
+            and drag.get("pending_shift_click")
+            and math.dist(drag["start"], drag["current"]) < DUPLICATE_DRAG_THRESHOLD
+        ):
+            self._select_instance(drag["target_id"], shift=True)
+            self._log(
+                "shift_click_selection",
+                target_id=drag["target_id"],
+                selected_ids=list(self.state.selected_object_ids),
+            )
+            self._refresh_all()
+            return
         if self._viewport_selection_box is not None and not self._viewport_selection_box.isEmpty():
             self._viewport_selection_box.removeNode()
         self._viewport_selection_box = None
+        self._clear_duplicate_previews()
         if drag["kind"] == "box":
             x0, y0 = drag["start"]
             x1, y1 = drag["current"]
@@ -933,6 +2022,11 @@ class MapEditor(ShowBase):
                     if point and bounds[0] <= point[0] <= bounds[2] and bounds[1] <= point[1] <= bounds[3]:
                         selected.append(instance_id)
                 self.state.select_objects(tuple(selected))
+            self._log(
+                "viewport_selection_box",
+                bounds=[x0, y0, x1, y1],
+                selected_ids=list(self.state.selected_object_ids),
+            )
         else:
             positions = {
                 instance_id: self._snap_position(tuple(float(value) for value in self._visual_nodes[instance_id].getPos(self._scene_root)))
@@ -940,7 +2034,36 @@ class MapEditor(ShowBase):
             }
             changed = self._document_with_object_positions(self.state.get_map(self.state.selected_map_id), positions)
             try:
-                self.state.update_map(changed, "Instanzen verschieben")
+                dx = drag["current"][0] - drag["start"][0]
+                dy = drag["current"][1] - drag["start"][1]
+                duplicate = (
+                    (drag.get("shift") or self._modifier_is_down(1))
+                    and math.hypot(dx, dy) >= DUPLICATE_DRAG_THRESHOLD
+                )
+                if duplicate:
+                    original = self.state.get_map(self.state.selected_map_id)
+                    copies = duplicate_map_objects(
+                        original,
+                        drag["selected_ids"],
+                        self._next_instance_id,
+                    )
+                    changed = self._document_with_object_positions(copies, positions)
+                    self.state.update_map(changed, "Duplicate and move instances")
+                    self._log(
+                        "object_group_duplicated",
+                        source_ids=list(drag["selected_ids"]),
+                        new_ids=sorted(self._all_instance_ids(changed) - self._all_instance_ids(original)),
+                        delta_pixels=[dx, dy],
+                        final_positions=positions,
+                    )
+                elif positions:
+                    self.state.update_map(changed, "Move instances")
+                    self._log(
+                        "object_group_moved",
+                        instance_ids=list(positions),
+                        delta_pixels=[dx, dy],
+                        final_positions=positions,
+                    )
             except (ValueError, AssetLoadError, MapRepositoryError) as error:
                 self._show_error(str(error))
         self._refresh_all()
@@ -958,7 +2081,12 @@ class MapEditor(ShowBase):
         self._draw_galaxy()
         self._refresh_inspector()
         if self.mode == "map" and self.state.selected_map_id is not None:
-            self._render_map(self.state.get_map(self.state.selected_map_id))
+            document = self.state.get_map(self.state.selected_map_id)
+            if self._rendered_document != document:
+                self._render_map(document)
+            else:
+                self._highlight_selected()
+                self._refresh_grid_for_view()
         self._refresh_selection_heading()
         self._refresh_menu_context()
         self._update_status()
@@ -979,11 +2107,11 @@ class MapEditor(ShowBase):
             root_iid = f"map|{document.id}"
             self.object_tree.insert("", "end", iid=root_iid, text=document.name, open=True)
             self._tree_records[root_iid] = ("map", document.id, None)
-            for asteroid in document.asteroids:
-                iid = f"asteroid|{asteroid.instance_id}"
-                self.object_tree.insert(root_iid, "end", iid=iid, text=f"Asteroid: {asteroid.instance_id}")
-                self._tree_records[iid] = ("asteroid", document.id, asteroid.instance_id)
-                self._instance_items[asteroid.instance_id] = iid
+            for item in document.objects:
+                iid = f"object|{item.instance_id}"
+                self.object_tree.insert(root_iid, "end", iid=iid, text=f"Object: {item.instance_id}")
+                self._tree_records[iid] = ("object", document.id, item.instance_id)
+                self._instance_items[item.instance_id] = iid
             for highway in document.highways:
                 iid = f"highway|{highway.instance_id}"
                 self.object_tree.insert(root_iid, "end", iid=iid, text=f"Highway: {highway.instance_id}", open=True)
@@ -1117,6 +2245,13 @@ class MapEditor(ShowBase):
         self.object_tree.see(iid)
         self._selected_kind, _map_id, object_id = self._tree_records[iid]
         self._selected_id = object_id
+        self._log(
+            "object_selected",
+            instance_id=instance_id,
+            control=control,
+            shift=shift,
+            selected_ids=list(self.state.selected_object_ids),
+        )
         self._refresh_inspector()
         self._refresh_selection_heading()
         self._refresh_menu_context()
@@ -1149,6 +2284,19 @@ class MapEditor(ShowBase):
             preview = self._galaxy_drag.get("preview", {})
         else:
             preview = {}
+        if (
+            self._galaxy_drag
+            and self._galaxy_drag.get("kind") == "move"
+            and self._galaxy_drag.get("shift")
+            and self._galaxy_drag.get("duplicate_preview")
+        ):
+            for position in self._galaxy_drag["positions"].values():
+                ghost_x = origin_x + position[0] * spacing
+                ghost_y = origin_y - position[1] * spacing
+                canvas.create_oval(
+                    ghost_x - 10, ghost_y - 10, ghost_x + 10, ghost_y + 10,
+                    fill="", outline="#e2f0e8", width=2, dash=(3, 2),
+                )
         for document in self.state.maps:
             grid_x, grid_y, grid_z = preview.get(document.id, document.galaxy_position)
             x = origin_x + grid_x * spacing
@@ -1181,6 +2329,13 @@ class MapEditor(ShowBase):
                 break
             map_id = None
         control, shift = bool(event.state & 0x4), bool(event.state & 0x1)
+        self._log(
+            "galaxy_click",
+            pointer=[event.x, event.y],
+            target_map=map_id,
+            control=control,
+            shift=shift,
+        )
         if map_id is not None:
             if not self._commit_inspector_before_selection():
                 return "break"
@@ -1202,7 +2357,8 @@ class MapEditor(ShowBase):
                 self._galaxy_drag = {
                     "kind": "move", "start": (event.x, event.y),
                     "positions": {item: self.state.get_map(item).galaxy_position for item in self.state.selected_map_ids},
-                    "preview": {}, "moved": False,
+                    "preview": {}, "moved": False, "shift": shift,
+                    "duplicate_preview": False,
                 }
         else:
             if not self._commit_inspector_before_selection():
@@ -1234,6 +2390,10 @@ class MapEditor(ShowBase):
                 for map_id, position in drag["positions"].items()
             }
             drag["moved"] = drag["moved"] or abs(dx) > 3 or abs(dy) > 3
+            drag["duplicate_preview"] = (
+                drag["shift"]
+                and math.hypot(dx, dy) >= DUPLICATE_DRAG_THRESHOLD
+            )
         self._draw_galaxy()
         if drag["kind"] == "box":
             self._galaxy_selection_box = self.galaxy_canvas.create_rectangle(
@@ -1241,18 +2401,61 @@ class MapEditor(ShowBase):
             )
 
     def _galaxy_release(self, event) -> None:
+        self._galaxy_motion(event)
         drag, self._galaxy_drag = self._galaxy_drag, None
         if drag is None:
             return
+        self._log(
+            "galaxy_drag_end",
+            kind=drag["kind"],
+            start=drag["start"],
+            end=drag.get("current"),
+            shift=drag.get("shift", False),
+            moved=drag.get("moved", False),
+            final_positions=drag.get("preview", {}),
+        )
         if drag["kind"] == "move" and drag["moved"]:
             self._last_galaxy_click_id = None
         try:
             if drag["kind"] == "move" and drag["moved"]:
-                updates = tuple(
-                    replace(self.state.get_map(map_id), galaxy_position=position)
-                    for map_id, position in drag["preview"].items()
-                )
-                self.state.update_maps(updates, "Maps verschieben")
+                if drag["shift"] and drag["duplicate_preview"]:
+                    updated = {
+                        document.id: replace(
+                            document,
+                            galaxy_position=drag["preview"].get(
+                                document.id, document.galaxy_position
+                            ),
+                        )
+                        for document in self.state.maps
+                    }
+                    copies = []
+                    existing_ids = set(updated)
+                    for map_id in drag["positions"]:
+                        copy_id = self._next_instance_id("map_copy", existing_ids)
+                        existing_ids.add(copy_id)
+                        copies.append(
+                            duplicate_map_document(
+                                self.state.get_map(map_id),
+                                copy_id,
+                                self._next_instance_id,
+                            )
+                        )
+                    self.state.update_catalog(
+                        (*updated.values(), *copies),
+                        "Duplicate and move maps",
+                    )
+                    self._log(
+                        "maps_duplicated",
+                        source_map_ids=list(drag["positions"]),
+                        copied_map_ids=[document.id for document in copies],
+                        final_positions=drag["preview"],
+                    )
+                else:
+                    updates = tuple(
+                        replace(self.state.get_map(map_id), galaxy_position=position)
+                        for map_id, position in drag["preview"].items()
+                    )
+                    self.state.update_maps(updates, "Move maps")
             elif drag["kind"] == "box":
                 x0, y0 = drag["start"]
                 x1, y1 = drag["current"]
@@ -1263,7 +2466,7 @@ class MapEditor(ShowBase):
                     and bounds[1] <= self._galaxy_point(document.id)[1] <= bounds[3]
                 )
                 self.state.select_maps(ids)
-        except (ValueError, MapRepositoryError) as error:
+        except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
         if self._galaxy_selection_box is not None:
             self.galaxy_canvas.delete(self._galaxy_selection_box)
@@ -1277,7 +2480,7 @@ class MapEditor(ShowBase):
 
     def _open_last_map(self) -> None:
         if self._last_opened_map_id not in {document.id for document in self.state.maps}:
-            self.status_var.set("In dieser Sitzung wurde noch keine Map geöffnet")
+            self.status_var.set("No map has been opened in this session")
             return
         if not self._commit_inspector_before_selection():
             return
@@ -1292,9 +2495,9 @@ class MapEditor(ShowBase):
         if self.mode == "map" and self.state.selected_object_id is not None:
             document = self.state.get_map(self.state.selected_map_id)
             item_id = self.state.selected_object_id
-            asteroid = next((item for item in document.asteroids if item.instance_id == item_id), None)
-            if asteroid is not None:
-                name = f"Asteroid: {item_id}"
+            world_object = next((item for item in document.objects if item.instance_id == item_id), None)
+            if world_object is not None:
+                name = f"Object: {item_id}"
             else:
                 highway = next((item for item in document.highways if item.instance_id == item_id), None)
                 name = f"Highway: {item_id}" if highway else f"Gate: {item_id}"
@@ -1313,30 +2516,109 @@ class MapEditor(ShowBase):
         return discover_skyboxes(self.project_root)
 
     def _toggle_grid(self) -> None:
+        self._log("grid_visibility_changed", visible=self.show_grid.get())
         if self.mode == "map" and self.state.selected_map_id is not None:
-            self._render_map(self.state.get_map(self.state.selected_map_id))
+            self._grid_signature = None
+            self._refresh_grid_for_view()
+
+    def _toggle_snap(self) -> None:
+        self._log(
+            "snap_toggled",
+            enabled=self.snap_enabled.get(),
+            spacing=self.snap_step.get(),
+        )
+        self._update_status()
 
     def _grid_spacing_changed(self) -> None:
+        self._log(
+            "grid_spacing_changed",
+            spacing=self.snap_step.get(),
+            snap_enabled=self.snap_enabled.get(),
+        )
         if self.mode == "map" and self.state.selected_map_id is not None:
-            self._render_map(self.state.get_map(self.state.selected_map_id))
+            self._grid_signature = None
+            self._refresh_grid_for_view()
+        self._update_status()
 
     def _begin_pan(self, event) -> None:
         self._pan_start = (event.x, event.y)
+        self._log("galaxy_pan_start", pointer=[event.x, event.y])
 
     def _drag_pan(self, event) -> None:
         if self._pan_start is None:
             return
-        self.galaxy_pan[0] += event.x - self._pan_start[0]
-        self.galaxy_pan[1] += event.y - self._pan_start[1]
+        self.galaxy_pan[0] -= event.x - self._pan_start[0]
+        self.galaxy_pan[1] -= event.y - self._pan_start[1]
         self._pan_start = (event.x, event.y)
         self._draw_galaxy()
 
+    def _end_pan(self, _event=None) -> None:
+        if self._pan_start is not None:
+            self._log("galaxy_pan_end", pan=list(self.galaxy_pan))
+        self._pan_start = None
+
+    def _begin_viewport_pan(self) -> None:
+        if self.mode != "map" or not self.mouseWatcherNode.hasMouse():
+            return
+        pointer = self._mouse_pixel_position()
+        self._map_pan_drag = {"start": pointer, "last": pointer}
+        self._log(
+            "map_pan_start",
+            pointer=self._map_pan_drag["last"],
+            camera_target=tuple(float(value) for value in self._camera_target),
+        )
+        self._held_camera_keys.clear()
+        self._orbit_last = None
+
+    def _update_map_pan(self) -> None:
+        if self._map_pan_drag is None:
+            return
+        current = self._mouse_pixel_position()
+        last = self._map_pan_drag["last"]
+        dx, dy = current[0] - last[0], current[1] - last[1]
+        self._map_pan_drag["last"] = current
+        if abs(dx) < 0.01 and abs(dy) < 0.01:
+            return
+        pivot = Vec3(self._camera_target)
+        units_per_pixel = self._world_units_per_pixel(pivot)
+        camera_quat = self.camera.getQuat(self.render)
+        translation = Vec3(*pixels_to_world_translation(
+            -dx, dy,
+            tuple(camera_quat.getRight()),
+            tuple(camera_quat.getUp()),
+            units_per_pixel,
+        ))
+        self._camera_target += translation
+        if self._camera_mode == "free":
+            self._position_free_camera()
+        else:
+            self._set_camera_mode(self._camera_mode)
+        self._refresh_grid_for_view()
+
+    def _end_viewport_pan(self) -> None:
+        if self._map_pan_drag is not None:
+            self._log(
+                "map_pan_end",
+                start_pointer=self._map_pan_drag["start"],
+                end_pointer=self._map_pan_drag["last"],
+                camera_target=tuple(float(value) for value in self._camera_target),
+            )
+        self._map_pan_drag = None
+
     def _galaxy_wheel(self, event) -> None:
+        previous_zoom = self.galaxy_zoom
         self.galaxy_zoom = min(2.5, max(0.35, self.galaxy_zoom * (1.12 if event.delta > 0 else 0.89)))
+        self._log(
+            "galaxy_zoom",
+            direction="in" if event.delta > 0 else "out",
+            previous_zoom=previous_zoom,
+            zoom=self.galaxy_zoom,
+        )
         self._draw_galaxy()
 
     def _select_map(self, map_id: str) -> None:
         self.state.select_map(map_id)
+        self._log("map_selected", map_id=map_id)
         self._selected_kind = "map"
         self._selected_id = map_id
         self._refresh_tree()
@@ -1356,23 +2638,37 @@ class MapEditor(ShowBase):
             justify="left", wraplength=260, background="#252d2b", foreground="#ff9584",
         ).pack(fill="x")
         if self.state.selected_map_id is None:
-            tk.Label(self.inspector, text="Keine Map vorhanden", background="#252d2b", foreground="#c1ccc4").pack(anchor="w")
+            tk.Label(self.inspector, text="No map available", background="#252d2b", foreground="#c1ccc4").pack(anchor="w")
             return
         document = self.state.get_map(self.state.selected_map_id)
         if self.mode == "galaxy" or self._selected_kind == "map":
             self._add_map_form(document)
-        elif self._selected_kind == "asteroid":
-            item = next(item for item in document.asteroids if item.instance_id == self._selected_id)
-            self._add_heading(f"Asteroid  {item.instance_id}")
-            self._add_combo("Asset", "asset_id", item.asset_id, self._asset_ids("asteroid"))
-            definition = load_asteroid_definition(self.project_root, item.asset_id)
+        elif self._selected_kind == "object":
+            item = next(item for item in document.objects if item.instance_id == self._selected_id)
+            self._add_heading(f"Object  {item.instance_id}")
+            self._add_combo("Asset", "asset_id", item.asset_id, self._asset_ids("object"))
+            definition = load_object_definition(self.project_root, item.asset_id)
+            invalid_asset_warning = (
+                "\nInvalid object assets:\n" + "\n".join(self._object_asset_errors)
+                if self._object_asset_errors else ""
+            )
             self._add_asset_details(
                 f"{definition.name}\n{definition.model_path.relative_to(self.project_root).as_posix()}\n"
+                f"Category: {definition.category}\n"
+                f"Targetable: {'yes' if definition.targetable else 'no'}\n"
+                f"Scale: {definition.configs['scale']:g}\n"
                 f"Collision radius: {definition.configs['collision_radius']:g} m\n"
-                f"Maximum hull: {definition.configs['damage']['maximum_hull']:g}"
+                f"Maximum hull: {definition.configs.get('damage', {}).get('maximum_hull', 'n/a')}"
+                f"{invalid_asset_warning}"
             )
             for label, axis, value in zip(("X m", "Y m", "Z m"), "xyz", item.position):
                 self._add_entry(label, axis, value)
+            for label, key, value in zip(
+                ("Heading", "Pitch", "Roll"),
+                ("heading", "pitch", "roll"),
+                item.rotation_degrees,
+            ):
+                self._add_entry(label, key, value)
             self._add_delete_inspector_action()
         elif self._selected_kind == "highway":
             item = next(item for item in document.highways if item.instance_id == self._selected_id)
@@ -1469,6 +2765,9 @@ class MapEditor(ShowBase):
     def _focus_text_field(self, event) -> None:
         self._held_camera_keys.clear()
         self._orbit_last = None
+        self._held_modifier_keys.clear()
+        self._last_mouse_modifiers = (False, False)
+        self._alt_down_sources.clear()
         event.widget.after_idle(event.widget.focus_force)
 
     def _add_inspector_action(self, label: str, command) -> None:
@@ -1502,7 +2801,7 @@ class MapEditor(ShowBase):
             if self.mode == "galaxy" or self._selected_kind == "map":
                 name = self._form["name"].get().strip()
                 if not name:
-                    raise ValueError("Map-Name darf nicht leer sein")
+                    raise ValueError("Map name cannot be empty")
                 position = tuple(int(self._form[axis].get()) for axis in "xyz")
                 skybox_value = self._form["skybox"].get()
                 document = replace(
@@ -1511,22 +2810,36 @@ class MapEditor(ShowBase):
                     galaxy_position=position,
                     skybox=None if skybox_value == "None" else skybox_value,
                 )
-                label = "Map-Eigenschaften ändern"
-            elif self._selected_kind == "asteroid":
+                label = "Edit map properties"
+            elif self._selected_kind == "object":
                 object_id = self._selected_id
                 position = self._snap_position(
                     tuple(float(self._form[axis].get()) for axis in "xyz")
                 )
-                asteroid = next(item for item in document.asteroids if item.instance_id == object_id)
-                changed = replace(asteroid, asset_id=self._form["asset_id"].get(), position=position)
-                document = replace(document, asteroids=tuple(changed if item.instance_id == object_id else item for item in document.asteroids))
-                label = "Asteroid ändern"
+                item = next(item for item in document.objects if item.instance_id == object_id)
+                changed = replace(
+                    item,
+                    asset_id=self._form["asset_id"].get(),
+                    position=position,
+                    rotation_degrees=tuple(
+                        float(self._form[key].get())
+                        for key in ("heading", "pitch", "roll")
+                    ),
+                )
+                document = replace(
+                    document,
+                    asteroids=tuple(
+                        changed if value.instance_id == object_id else value
+                        for value in document.objects
+                    ),
+                )
+                label = "Edit object"
             elif self._selected_kind == "highway":
                 object_id = self._selected_id
                 highway = next(item for item in document.highways if item.instance_id == object_id)
                 arcs_text = self._form["additional_arcs"].get()
                 if not re.fullmatch(r"[0-9]+", arcs_text):
-                    raise ValueError("Additional Arcs muss eine nichtnegative Ganzzahl sein")
+                    raise ValueError("Additional Arcs must be a non-negative integer")
                 changed = replace(
                     highway,
                     gate_asset_id=self._form["gate_asset_id"].get(),
@@ -1537,7 +2850,7 @@ class MapEditor(ShowBase):
                     additional_arcs=int(arcs_text),
                 )
                 document = replace(document, highways=tuple(changed if item.instance_id == object_id else item for item in document.highways))
-                label = "Highway ändern"
+                label = "Edit highway"
             else:
                 object_id = self._selected_id
                 gate = MapHighwayGate(
@@ -1552,8 +2865,15 @@ class MapEditor(ShowBase):
                     gates = tuple(gate if item.instance_id == object_id else item for item in highway.gates)
                     highways.append(replace(highway, gates=gates))
                 document = replace(document, highways=tuple(highways))
-                label = "Gate-Transform ändern"
+                label = "Edit gate transform"
             self.state.update_map(document, label)
+            self._log(
+                "inspector_commit",
+                action=label,
+                selected_kind=self._selected_kind,
+                selected_id=self._selected_id,
+                fields=sorted(self._form),
+            )
             self._inspector_error = ""
             if hasattr(self, "inspector_error_var"):
                 self.inspector_error_var.set("")
@@ -1564,9 +2884,15 @@ class MapEditor(ShowBase):
                 self._draw_galaxy()
                 self._refresh_selection_heading()
                 self._update_status()
-            self.status_var.set(f"{label} (ungespeichert)")
+            self.status_var.set(f"{label} (unsaved)")
             return True
         except (ValueError, KeyError, AssetLoadError, MapRepositoryError) as error:
+            self._log(
+                "inspector_validation_failed",
+                error_type=type(error).__name__,
+                selected_id=self._selected_id,
+                fields=sorted(self._form),
+            )
             self._inspector_error = str(error)
             if hasattr(self, "inspector_error_var"):
                 self.inspector_error_var.set(str(error))
@@ -1574,11 +2900,15 @@ class MapEditor(ShowBase):
             return False
 
     def _asset_ids(self, asset_type: str) -> tuple[str, ...]:
-        if asset_type == "asteroid":
-            root = self.project_root / "assets" / "asteroids"
-        else:
+        if asset_type == "object":
+            asset_ids, self._object_asset_errors = discover_object_assets(self.project_root)
+            return asset_ids
+        if asset_type == "highway":
             root = self.project_root / "assets" / "infrastructure" / "highway_gates"
-        return tuple(sorted(path.name for path in root.iterdir() if path.is_dir()))
+            if not root.is_dir():
+                return ()
+            return tuple(sorted(path.name for path in root.iterdir() if path.is_dir()))
+        raise ValueError(f"Unknown asset type: {asset_type}")
 
     @staticmethod
     def _find_gate(document: MapDocument, instance_id: str | None) -> tuple[MapHighway, MapHighwayGate]:
@@ -1610,8 +2940,13 @@ class MapEditor(ShowBase):
         try:
             self.state.create_map(document)
             self._selected_kind, self._selected_id = "map", map_id
+            self._log(
+                "map_created",
+                map_id=map_id,
+                galaxy_position=document.galaxy_position,
+            )
             self._refresh_all()
-            self.status_var.set(f"Map '{map_id}' erstellt (ungespeichert)")
+            self.status_var.set(f"Map '{map_id}' created (unsaved)")
         except (ValueError, MapRepositoryError, AssetLoadError) as error:
             self._show_error(str(error))
 
@@ -1622,15 +2957,16 @@ class MapEditor(ShowBase):
         if not self._commit_inspector_before_selection():
             return
         names = [self.state.get_map(map_id).name for map_id in map_ids]
-        prompt = f"{names[0]!r} aus dem Projekt entfernen?" if len(names) == 1 else f"{len(names)} ausgewählte Maps aus dem Projekt entfernen?"
-        if not messagebox.askyesno("Map löschen", prompt, parent=self.root):
+        prompt = f"Remove {names[0]!r} from the project?" if len(names) == 1 else f"Remove {len(names)} selected maps from the project?"
+        if not messagebox.askyesno("Delete map", prompt, parent=self.root):
             return
         try:
             self.state.delete_maps(map_ids)
+            self._log("maps_deleted", map_ids=list(map_ids))
             self._selected_kind = "map"
             self._selected_id = self.state.selected_map_id
             self._refresh_all()
-            self.status_var.set(f"{len(map_ids)} Map(s) gelöscht (ungespeichert)")
+            self.status_var.set(f"{len(map_ids)} map(s) deleted (unsaved)")
         except (ValueError, MapRepositoryError, AssetLoadError) as error:
             self._show_error(str(error))
 
@@ -1643,6 +2979,7 @@ class MapEditor(ShowBase):
             return
         self.mode = "map"
         self._last_opened_map_id = self.state.selected_map_id
+        self._log("map_opened", map_id=self.state.selected_map_id)
         self.galaxy_canvas.pack_forget()
         self.viewport.pack(fill="both", expand=True)
         self._selected_kind, self._selected_id = "map", self.state.selected_map_id
@@ -1654,28 +2991,40 @@ class MapEditor(ShowBase):
         if not self._commit_inspector_before_selection():
             return
         self.mode = "galaxy"
+        self._log("galaxy_view_opened")
         self.viewport.pack_forget()
         self.galaxy_canvas.pack(fill="both", expand=True)
         self.state.select_objects(())
         self._selected_kind, self._selected_id = "map", self.state.selected_map_id
         self._refresh_all()
 
-    def _add_asteroid(self) -> None:
+    def _add_object(self) -> None:
         if self.mode != "map" or self.state.selected_map_id is None:
             return
+        self._log("create_object_requested")
         if not self._commit_inspector_before_selection():
             return
         document = self.state.get_map(self.state.selected_map_id)
-        assets = self._asset_ids("asteroid")
+        assets = self._asset_ids("object")
         if not assets:
-            self._show_error("Kein Asteroiden-Asset vorhanden")
+            detail = "\n".join(self._object_asset_errors)
+            self._show_error(
+                "No valid object asset is available"
+                + (f":\n{detail}" if detail else "")
+            )
             return
-        instance_id = self._next_instance_id("asteroid", self._all_instance_ids(document))
-        item = MapAsteroid(instance_id, assets[0], (0.0, 40.0, 0.0))
+        instance_id = self._next_instance_id("object", self._all_instance_ids(document))
+        item = MapObject(instance_id, assets[0], (0.0, 40.0, 0.0))
         try:
-            self.state.update_map(replace(document, asteroids=(*document.asteroids, item)), "Asteroid erstellen")
+            self.state.update_map(replace(document, asteroids=(*document.objects, item)), "Create object")
             self.state.select_object(instance_id)
-            self._selected_kind, self._selected_id = "asteroid", instance_id
+            self._selected_kind, self._selected_id = "object", instance_id
+            self._log(
+                "object_created",
+                instance_id=instance_id,
+                asset_id=item.asset_id,
+                position=item.position,
+            )
             self._refresh_all()
         except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
@@ -1683,12 +3032,13 @@ class MapEditor(ShowBase):
     def _add_highway(self) -> None:
         if self.mode != "map" or self.state.selected_map_id is None:
             return
+        self._log("create_highway_requested")
         if not self._commit_inspector_before_selection():
             return
         document = self.state.get_map(self.state.selected_map_id)
         assets = self._asset_ids("highway")
         if not assets:
-            self._show_error("Kein Highway-Gate-Asset vorhanden")
+            self._show_error("No Highway Gate asset is available")
             return
         used = self._all_instance_ids(document)
         highway_id = self._next_instance_id("highway", used)
@@ -1704,9 +3054,15 @@ class MapEditor(ShowBase):
             default_highway_gate_straight_length(), 1.0, 0,
         )
         try:
-            self.state.update_map(replace(document, highways=(*document.highways, highway)), "Highway erstellen")
+            self.state.update_map(replace(document, highways=(*document.highways, highway)), "Create Highway")
             self.state.select_object(highway_id)
             self._selected_kind, self._selected_id = "highway", highway_id
+            self._log(
+                "highway_created",
+                highway_id=highway_id,
+                gate_ids=[gate.instance_id for gate in gates],
+                asset_id=highway.gate_asset_id,
+            )
             self._refresh_all()
         except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
@@ -1714,6 +3070,7 @@ class MapEditor(ShowBase):
     def _add_gate(self) -> None:
         if self.mode != "map" or self._selected_kind not in {"highway", "gate"}:
             return
+        self._log("create_gate_requested", highway_or_gate_id=self._selected_id)
         if not self._commit_inspector_before_selection():
             return
         document = self.state.get_map(self.state.selected_map_id)
@@ -1728,16 +3085,40 @@ class MapEditor(ShowBase):
             len(highway.gates) - 1,
         )
         reference = highway.gates[selected_index]
-        position = (reference.position[0], reference.position[1] + 100.0, reference.position[2])
+        gate_definition = load_highway_gate_definition(
+            self.project_root, highway.gate_asset_id
+        )
+        gate_centers = tuple(
+            transform_local_point(
+                gate_definition.passage_center,
+                gate.position,
+                gate.rotation_degrees,
+            )
+            for gate in highway.gates
+        )
+        local_passage_offset = transform_local_point(
+            gate_definition.passage_center,
+            (0.0, 0.0, 0.0),
+            reference.rotation_degrees,
+        )
+        position = gate_position_after(
+            gate_centers, selected_index, local_passage_offset
+        )
         gate = MapHighwayGate(gate_id, position, reference.rotation_degrees)
         changed = replace(
             highway,
             gates=insert_gate_after(highway.gates, self._selected_id, gate),
         )
         try:
-            self._replace_highway(document, changed, "Highway-Gate erstellen")
+            self._replace_highway(document, changed, "Create Highway Gate")
             self.state.select_object(gate_id)
             self._selected_kind, self._selected_id = "gate", gate_id
+            self._log(
+                "gate_created",
+                gate_id=gate_id,
+                highway_id=highway.instance_id,
+                position=gate.position,
+            )
             self._refresh_all()
         except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
@@ -1751,9 +3132,70 @@ class MapEditor(ShowBase):
         document = self.state.get_map(self.state.selected_map_id)
         try:
             changed = delete_map_objects(document, tuple(selected_ids))
-            self.state.update_map(changed, "Objekte löschen")
+            self.state.update_map(changed, "Delete objects")
+            self._log("objects_deleted", instance_ids=sorted(selected_ids))
             self.state.select_objects(())
             self._selected_kind, self._selected_id = "map", document.id
+            self._refresh_all()
+        except (ValueError, KeyError, AssetLoadError, MapRepositoryError) as error:
+            self._show_error(str(error))
+
+    def _clone_selected_objects(self) -> None:
+        selected_ids = tuple(self.state.selected_object_ids)
+        if self.mode != "map" or self.state.selected_map_id is None or not selected_ids:
+            return
+        if not self._commit_inspector_before_selection():
+            return
+        document = self.state.get_map(self.state.selected_map_id)
+        try:
+            changed = duplicate_map_objects(
+                document, selected_ids, self._next_instance_id
+            )
+            old_ids = self._all_instance_ids(document)
+            new_objects = [
+                item.instance_id for item in changed.objects
+                if item.instance_id not in old_ids
+            ]
+            new_highways = [
+                highway.instance_id for highway in changed.highways
+                if highway.instance_id not in old_ids
+            ]
+            cloned_route_gate_ids = {
+                gate.instance_id
+                for highway in changed.highways
+                if highway.instance_id not in old_ids
+                for gate in highway.gates
+            }
+            new_gates = [
+                gate.instance_id
+                for highway in changed.highways
+                for gate in highway.gates
+                if gate.instance_id not in old_ids
+                and gate.instance_id not in cloned_route_gate_ids
+            ]
+            clone_ids = tuple((*new_objects, *new_highways, *new_gates))
+            if not clone_ids:
+                self._log(
+                    "clone_skipped",
+                    reason="selection_has_no_cloneable_instances",
+                    selected_ids=list(selected_ids),
+                )
+                return
+            self.state.update_map(changed, "Clone selected instances")
+            self.state.select_objects(clone_ids)
+            last_id = clone_ids[-1]
+            if last_id in {item.instance_id for item in changed.objects}:
+                self._selected_kind = "object"
+            elif last_id in {item.instance_id for item in changed.highways}:
+                self._selected_kind = "highway"
+            else:
+                self._selected_kind = "gate"
+            self._selected_id = last_id
+            self._log(
+                "instances_cloned",
+                source_ids=list(selected_ids),
+                clone_ids=list(clone_ids),
+            )
             self._refresh_all()
         except (ValueError, KeyError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
@@ -1772,7 +3214,14 @@ class MapEditor(ShowBase):
             return
         gates[index], gates[target] = gates[target], gates[index]
         try:
-            self._replace_highway(document, replace(highway, gates=tuple(gates)), "Gate-Reihenfolge ändern")
+            self._replace_highway(document, replace(highway, gates=tuple(gates)), "Change gate order")
+            self._log(
+                "gate_order_changed",
+                highway_id=highway.instance_id,
+                gate_id=self._selected_id,
+                from_index=index,
+                to_index=target,
+            )
             self._refresh_all()
         except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
@@ -1787,7 +3236,7 @@ class MapEditor(ShowBase):
     @staticmethod
     def _all_instance_ids(document: MapDocument) -> set[str]:
         return (
-            {item.instance_id for item in document.asteroids}
+            {item.instance_id for item in document.objects}
             | {highway.instance_id for highway in document.highways}
             | {gate.instance_id for highway in document.highways for gate in highway.gates}
         )
@@ -1803,14 +3252,16 @@ class MapEditor(ShowBase):
         if not self._commit_inspector_before_selection():
             return
         if self.state.can_undo:
-            self.state.undo()
+            label = self.state.undo()
+            self._log("undo", label=label)
             self._refresh_all()
 
     def _redo(self) -> None:
         if not self._commit_inspector_before_selection():
             return
         if self.state.can_redo:
-            self.state.redo()
+            label = self.state.redo()
+            self._log("redo", label=label)
             self._refresh_all()
 
     def _save_all(self) -> None:
@@ -1819,8 +3270,10 @@ class MapEditor(ShowBase):
         try:
             dirty_ids = self.state.dirty_map_ids
             if not dirty_ids:
-                self.status_var.set("Keine ungespeicherten Änderungen")
+                self._log("save_skipped", reason="no_unsaved_changes")
+                self.status_var.set("No unsaved changes")
                 return
+            self._log("save_started", map_ids=sorted(dirty_ids))
             save_map_catalog_atomic(self.project_root, self.state.maps)
             current_ids = {document.id for document in self.state.maps}
             for map_id in dirty_ids:
@@ -1829,16 +3282,18 @@ class MapEditor(ShowBase):
                 else:
                     self.state.mark_deleted_saved(map_id)
             self._refresh_all()
-            self.status_var.set("Alle Änderungen gespeichert")
+            self._log("save_completed", map_ids=sorted(dirty_ids))
+            self.status_var.set("All changes saved")
         except (MapRepositoryError, AssetLoadError, OSError) as error:
             self._show_error(str(error))
 
     def _reload_all(self) -> None:
         if not self._commit_inspector_before_selection():
             return
+        self._log("reload_requested", dirty=self.state.is_dirty)
         if self.state.is_dirty and not messagebox.askyesno(
-            "Ungespeicherte Änderungen",
-            "Alle ungespeicherten Änderungen verwerfen und Maps neu laden?",
+            "Unsaved changes",
+            "Discard all unsaved changes and reload maps?",
             parent=self.root,
         ):
             return
@@ -1855,15 +3310,23 @@ class MapEditor(ShowBase):
             self._selected_kind = "map"
             self._selected_id = self.state.selected_map_id
             self._refresh_all()
-            self.status_var.set("Maps aus Projektdateien neu geladen")
+            self._log("reload_completed", map_ids=[document.id for document in catalog])
+            self.status_var.set("Maps reloaded from project files")
         except (MapRepositoryError, AssetLoadError) as error:
             self._show_error(str(error))
 
     def _update_status(self) -> None:
+        camera = self._camera_mode.title() if self.mode == "map" else "Galaxy"
+        transform = "Rotate" if self._rotation_mode else "Move"
+        snap = "on" if self.snap_enabled.get() else "off"
+        if hasattr(self, "editor_mode_var"):
+            self.editor_mode_var.set(
+                f"{camera} | {transform} | Snap {snap} ({self.snap_step.get()} m)"
+            )
         if self.state.is_dirty:
             self.root.title("Space Map Editor *")
             dirty = ", ".join(sorted(self.state.dirty_map_ids))
-            self.status_var.set(f"Ungespeichert: {dirty}")
+            self.status_var.set(f"Unsaved: {dirty}")
         else:
             self.root.title("Space Map Editor")
 
@@ -1872,7 +3335,7 @@ class MapEditor(ShowBase):
             self._camera_target = Vec3(0, 0, 0)
             return
         document = self.state.get_map(self.state.selected_map_id)
-        points = [Vec3(*item.position) for item in document.asteroids]
+        points = [Vec3(*item.position) for item in document.objects]
         points.extend(Vec3(*gate.position) for highway in document.highways for gate in highway.gates)
         if points:
             total = Vec3(0, 0, 0)
@@ -1892,12 +3355,12 @@ class MapEditor(ShowBase):
         elif instance_id in self._visual_nodes and self._scene_root is not None:
             self._camera_target = self._visual_nodes[instance_id].getPos(self._scene_root)
         else:
-            asteroid = next(
-                (item for item in document.asteroids if item.instance_id == instance_id),
+            world_object = next(
+                (item for item in document.objects if item.instance_id == instance_id),
                 None,
             )
-            if asteroid is not None:
-                self._camera_target = Vec3(*asteroid.position)
+            if world_object is not None:
+                self._camera_target = Vec3(*world_object.position)
             else:
                 _highway, gate = self._find_gate(document, instance_id)
                 self._camera_target = Vec3(*gate.position)
@@ -1905,6 +3368,11 @@ class MapEditor(ShowBase):
             self._position_free_camera()
         else:
             self._set_camera_mode(self._camera_mode)
+        self._log(
+            "camera_focused",
+            instance_id=instance_id,
+            camera_target=tuple(float(value) for value in self._camera_target),
+        )
 
     def _toggle_selected_visibility(self) -> None:
         instance_id = self.state.selected_object_id
@@ -1918,26 +3386,42 @@ class MapEditor(ShowBase):
         else:
             self._hidden_instance_ids.add(instance_id)
             node.hide()
+        self._log(
+            "instance_visibility_changed",
+            instance_id=instance_id,
+            visible=self.selected_visible.get(),
+        )
 
     def _show_error(self, text: str) -> None:
+        self._log("user_error", message=text)
         self.status_var.set(text)
         messagebox.showerror("Map Editor", text, parent=self.root)
 
     def _close(self) -> None:
         if not self._commit_inspector_before_selection():
+            self._log("close_blocked", reason="inspector_validation_failed")
             return
         if self.state.is_dirty:
             choice = messagebox.askyesnocancel(
-                "Ungespeicherte Änderungen",
-                "Änderungen vor dem Schließen speichern?",
+                "Unsaved changes",
+                "Save changes before closing?",
                 parent=self.root,
             )
             if choice is None:
+                self._log("close_cancelled", reason="user_cancelled")
                 return
             if choice:
                 self._save_all()
                 if self.state.is_dirty:
+                    self._log("close_blocked", reason="save_failed")
                     return
+            else:
+                self._log("close_discarded_unsaved_changes")
+        self._log("session_end", dirty=self.state.is_dirty)
+        for handler in tuple(self._logger.handlers):
+            handler.flush()
+            handler.close()
+            self._logger.removeHandler(handler)
         self.destroy()
         self.root.destroy()
 
@@ -1948,7 +3432,7 @@ def main() -> None:
     except (MapRepositoryError, AssetLoadError, ModelLoadError, RuntimeError) as error:
         root = tk.Tk()
         root.withdraw()
-        messagebox.showerror("Map Editor konnte nicht starten", str(error), parent=root)
+        messagebox.showerror("Map Editor failed to start", str(error), parent=root)
         root.destroy()
         raise
     editor.root.mainloop()

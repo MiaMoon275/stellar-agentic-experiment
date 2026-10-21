@@ -137,3 +137,8 @@ The following entries record approved documentation updates. P16 also changed so
 | DOC-024 | `docs/implementation-plan.md`, `docs/quality-and-acceptance.md`, `docs/asset-system.md` and `docs/README.md`: P33 visible acceptance for rendering, selection, scaling, destruction and respawn; this document: player-ship/world-object collision deferred until a collision system is defined |
 | DOC-025 | `docs/asset-system.md`: current generic object asset catalog; `docs/map-editor.md` and `docs/implementation-plan.md`: P34 replaces New Asteroid with New Object and adds an Inspector dropdown over all validated generic object assets |
 | DOC-026 | `docs/map-editor.md` and `docs/implementation-plan.md`: P34 map-view grid defaults to 50 m spacing and renders viewport-clipped, unbounded helper lines with Snap sharing the spacing |
+| DOC-027 | `docs/implementation-plan.md`, `docs/README.md` and `docs/map-editor.md`: P34 implementation status and remaining visible desktop acceptance |
+| DOC-028 | `docs/map-editor.md`: timestamped JSONL Editor session diagnostics, Help-menu log location and no Inspector text-entry logging |
+| DOC-029 | `docs/map-editor.md` and `docs/implementation-plan.md`: Shift may be pressed before or during object-group drag; viewport drag diagnostics, Top-view depth-axis gizmo proxy, and map-pan error correction |
+| DOC-030 | `docs/map-editor.md` and `docs/implementation-plan.md`: content hierarchy right-click offers undoable Clone selected as a duplicate workflow independent of Shift-drag |
+| DOC-031 | `docs/map-editor.md` and `docs/implementation-plan.md`: New Gate inserts after the selected gate and chooses a distinct route-center midpoint or endpoint extrapolation |
