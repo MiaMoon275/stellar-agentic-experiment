@@ -1,5 +1,6 @@
 import tempfile
 import sys
+import tkinter as tk
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -92,6 +93,27 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertIsNone(editor._dispatch_shortcut(event))
         self.assertEqual(called, [])
         self.assertTrue(is_text_input_focus(SimpleNamespace(winfo_class=lambda: "Text")))
+
+    def test_pointer_event_logger_handles_widget_path_strings(self):
+        editor = self._new_editor()
+        logged = []
+        editor._log = lambda event, **details: logged.append((event, details))
+        event = SimpleNamespace(
+            type=tk.EventType.ButtonPress,
+            num=1,
+            widget=".",
+            x_root=20,
+            y_root=30,
+            state=0,
+        )
+
+        editor._log_tk_pointer_event(event)
+
+        self.assertEqual(len(logged), 1)
+        self.assertEqual(logged[0][0], "tk_pointer_event")
+        self.assertEqual(logged[0][1]["widget_class"], None)
+        self.assertEqual(logged[0][1]["widget"], ".")
+        self.assertEqual(logged[0][1]["phase"], "press")
 
     def test_shift_modifier_is_cleared_on_release_and_tracks_both_shift_keys(self):
         editor = self._new_editor()

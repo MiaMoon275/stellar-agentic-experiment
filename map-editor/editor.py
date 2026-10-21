@@ -448,12 +448,14 @@ class MapEditor(ShowBase):
         return None
 
     def _log_tk_pointer_event(self, event) -> None:
+        widget = event.widget
+        is_tk_widget = isinstance(widget, tk.Misc)
         self._log(
             "tk_pointer_event",
             phase="press" if event.type == tk.EventType.ButtonPress else "release",
             button=event.num,
-            widget_class=event.widget.winfo_class(),
-            widget=event.widget.winfo_name(),
+            widget_class=widget.winfo_class() if is_tk_widget else None,
+            widget=widget.winfo_name() if is_tk_widget else str(widget),
             pointer=[event.x_root, event.y_root],
             control=bool(event.state & 0x4),
             shift=bool(event.state & 0x1),
