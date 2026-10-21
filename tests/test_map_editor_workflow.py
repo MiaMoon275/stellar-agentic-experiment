@@ -5,8 +5,9 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from panda3d.core import ButtonThrower, KeyboardButton, ModifierButtons, Vec3
+from panda3d.core import ButtonThrower, KeyboardButton, ModifierButtons, MouseButton, Vec3
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "map-editor"))
 
@@ -292,7 +293,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._refresh_all()
         self.assertEqual(rendered, [current["document"]])
 
-    def test_shift_creation_shortcuts_dispatch_to_generic_actions(self):
+    def test_control_creation_shortcuts_dispatch_to_generic_actions(self):
         editor = self._new_editor()
         editor._held_modifier_keys = set()
         editor._last_mouse_modifiers = (False, False)
@@ -303,7 +304,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._add_gate = lambda: called.append("gate")
 
         for key, expected in (("A", "object"), ("H", "highway"), ("G", "gate")):
-            event = SimpleNamespace(state=0x1, keysym=key)
+            event = SimpleNamespace(state=0x4, keysym=key)
             self.assertEqual(editor._dispatch_shortcut(event), "break")
             self.assertEqual(called[-1], expected)
 
@@ -318,7 +319,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._add_object = lambda: called.append("object")
         editor._add_highway = lambda: called.append("highway")
         editor._add_gate = lambda: called.append("gate")
-        editor._last_mouse_modifiers = (False, True)
+        editor._last_mouse_modifiers = (True, False)
 
         editor._dispatch_viewport_key("a")
         editor._dispatch_viewport_key("h")
@@ -379,7 +380,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
             isButtonDown=lambda _key: False,
         )
         editor._mouse_pixel_position = lambda: (10.0, 20.0)
-        editor._last_mouse_modifiers = (False, True)
+        editor._last_mouse_modifiers = (True, False)
         editor._held_camera_keys = set()
         called = []
         editor._add_object = lambda: called.append("object")
@@ -441,6 +442,172 @@ class MapEditorWorkflowTests(unittest.TestCase):
 
         self.assertEqual(editor.galaxy_pan, [-7.0, 6.0])
         self.assertEqual(editor._pan_start, (27, 24))
+
+    def test_free_camera_orbit_follows_vertical_mouse_drag_direction(self):
+        editor = self._new_editor()
+        editor.root = SimpleNamespace(winfo_exists=lambda: True, after=lambda *_args: None)
+        editor.taskMgr = SimpleNamespace(step=lambda: None)
+        editor.mode = "map"
+        editor._skybox = None
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: True,
+            getMouse=lambda: SimpleNamespace(x=0.0, y=0.25),
+            isButtonDown=lambda button: button == MouseButton.three(),
+        )
+        editor._camera_mode = "free"
+        editor._gizmo_drag = None
+        editor._rotation_drag = None
+        editor._map_pan_drag = None
+        editor._viewport_drag = None
+        editor._orbit_last = (0.0, 0.0)
+        editor._free_pitch = 0.45
+        editor._free_heading = 0.65
+        editor._move_camera_from_keys = lambda: None
+        editor._position_free_camera = lambda: None
+        editor._refresh_grid_for_view = lambda: None
+
+        editor._step_panda()
+
+        self.assertLess(editor._free_pitch, 0.45)
+
+    def test_free_camera_movement_uses_forward_and_local_vertical_directions(self):
+        class Orientation:
+            @staticmethod
+            def getForward():
+                return Vec3(0, 1, 1)
+
+            @staticmethod
+            def getRight():
+                return Vec3(1, 0, 0)
+
+            @staticmethod
+            def getUp():
+                return Vec3(0, -1, 1)
+
+        class Camera:
+            def __init__(self):
+                self.position = Vec3(0, 0, 0)
+
+            def getQuat(self, _relative_to):
+                return Orientation()
+
+            def getPos(self, _relative_to):
+                return self.position
+
+            def setPos(self, _relative_to, position):
+                self.position = Vec3(position)
+
+        editor = self._new_editor()
+        editor.root = SimpleNamespace(focus_get=lambda: None)
+        editor.mode = "map"
+        editor._camera_mode = "free"
+        editor._gizmo_drag = None
+        editor._held_camera_keys = set()
+        editor._last_mouse_modifiers = (False, False)
+        editor.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: False)
+        editor._camera_distance = 50.0
+        editor._camera_target = Vec3(0, 0, 0)
+        editor.camera = Camera()
+        editor.render = object()
+        editor._update_gizmo = lambda: None
+        editor._refresh_grid_for_view = lambda: None
+        expected_direction = {
+            "w": (1, 1),
+            "s": (-1, -1),
+            "space": (-1, 1),
+            "c": (1, -1),
+        }
+        clock = SimpleNamespace(getDt=lambda: 0.1)
+
+        with patch("editor.ClockObject", SimpleNamespace(getGlobalClock=lambda: clock)):
+            for key, (expected_y, expected_z) in expected_direction.items():
+                editor._camera_target = Vec3(0, 0, 0)
+                editor.camera.position = Vec3(0, 0, 0)
+                editor._held_camera_keys = {key}
+
+                editor._move_camera_from_keys()
+
+                self.assertEqual(editor._camera_target.x, 0.0)
+                self.assertEqual((editor._camera_target.y > 0) - (editor._camera_target.y < 0), expected_y)
+                self.assertEqual((editor._camera_target.z > 0) - (editor._camera_target.z < 0), expected_z)
+
+    def test_shift_speed_boost_is_live_and_shift_can_precede_movement(self):
+        class Orientation:
+            @staticmethod
+            def getForward():
+                return Vec3(0, 1, 0)
+
+            @staticmethod
+            def getRight():
+                return Vec3(1, 0, 0)
+
+            @staticmethod
+            def getUp():
+                return Vec3(0, 0, 1)
+
+        class Camera:
+            def __init__(self):
+                self.position = Vec3(0, 0, 0)
+
+            def getQuat(self, _relative_to):
+                return Orientation()
+
+            def getPos(self, _relative_to):
+                return self.position
+
+            def setPos(self, _relative_to, position):
+                self.position = Vec3(position)
+
+        editor = self._new_editor()
+        editor.root = SimpleNamespace(focus_get=lambda: None)
+        editor.mode = "map"
+        editor._camera_mode = "free"
+        editor._gizmo_drag = None
+        editor._held_camera_keys = set()
+        editor._last_mouse_modifiers = (False, False)
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: True, isButtonDown=lambda _button: False
+        )
+        editor._camera_distance = 50.0
+        editor._camera_target = Vec3(0, 0, 0)
+        editor.camera = Camera()
+        editor.render = object()
+        editor._update_gizmo = lambda: None
+        editor._refresh_grid_for_view = lambda: None
+        clock = SimpleNamespace(getDt=lambda: 0.1)
+
+        with patch("editor.ClockObject", SimpleNamespace(getGlobalClock=lambda: clock)):
+            editor._set_camera_key("w", True)
+            editor._move_camera_from_keys()
+            normal_distance = editor._camera_target.length()
+
+            editor._last_mouse_modifiers = (False, True)
+            editor._camera_target = Vec3(0, 0, 0)
+            editor.camera.position = Vec3(0, 0, 0)
+            editor._move_camera_from_keys()
+            fast_distance = editor._camera_target.length()
+            self.assertAlmostEqual(fast_distance, normal_distance * 5.0)
+
+            editor._last_mouse_modifiers = (False, False)
+            editor._camera_target = Vec3(0, 0, 0)
+            editor.camera.position = Vec3(0, 0, 0)
+            editor._move_camera_from_keys()
+            self.assertAlmostEqual(editor._camera_target.length(), normal_distance)
+
+            editor._set_camera_key("w", False)
+            editor._camera_target = Vec3(0, 0, 0)
+            editor._move_camera_from_keys()
+            self.assertEqual(editor._camera_target.length(), 0.0)
+
+            editor._last_mouse_modifiers = (False, True)
+            editor._set_camera_key("w", True)
+            self.assertIn("w", editor._held_camera_keys)
+            editor._camera_target = Vec3(0, 0, 0)
+            editor.camera.position = Vec3(0, 0, 0)
+            editor._move_camera_from_keys()
+            self.assertAlmostEqual(
+                editor._camera_target.length(), normal_distance * 5.0
+            )
 
     def test_shift_drag_threshold_is_documented_click_boundary(self):
         self.assertEqual(DUPLICATE_DRAG_THRESHOLD, 5.0)

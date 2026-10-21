@@ -204,7 +204,7 @@ class MapEditor(ShowBase):
         self.accept("alt-up", self._set_alt_key_state, [False, "panda"])
         for key in "ahgnrsyz":
             self.accept(key, self._dispatch_viewport_key, [key])
-        for key in "wasd":
+        for key in ("w", "a", "s", "d", "c", "space"):
             self.accept(key, self._handle_viewport_key, [key])
             self.accept(f"{key}-up", self._set_camera_key, [key, False])
         for key in (
@@ -385,9 +385,9 @@ class MapEditor(ShowBase):
         )
         menubar.add_cascade(label="View", menu=view_menu)
         objects_menu = tk.Menu(menubar, tearoff=False)
-        objects_menu.add_command(label="New Object", command=self._add_object, accelerator="Shift+A")
-        objects_menu.add_command(label="New Highway", command=self._add_highway, accelerator="Shift+H")
-        objects_menu.add_command(label="New Gate", command=self._add_gate, accelerator="Shift+G")
+        objects_menu.add_command(label="New Object", command=self._add_object, accelerator="Ctrl+A")
+        objects_menu.add_command(label="New Highway", command=self._add_highway, accelerator="Ctrl+H")
+        objects_menu.add_command(label="New Gate", command=self._add_gate, accelerator="Ctrl+G")
         help_menu = tk.Menu(menubar, tearoff=False)
         help_menu.add_command(label="Keyboard and mouse controls", command=self._show_help)
         help_menu.add_command(label="Show session log location", command=self._show_log_location)
@@ -413,9 +413,9 @@ class MapEditor(ShowBase):
             (True, False, "s"): self._save_all,
             (True, False, "z"): self._undo,
             (True, False, "y"): self._redo,
-            (False, True, "a"): self._add_object,
-            (False, True, "h"): self._add_highway,
-            (False, True, "g"): self._add_gate,
+            (True, False, "a"): self._add_object,
+            (True, False, "h"): self._add_highway,
+            (True, False, "g"): self._add_gate,
             (False, False, "delete"): self._delete_selection,
             (False, False, "f1"): self._show_galaxy,
             (False, False, "f2"): self._open_last_map,
@@ -489,8 +489,12 @@ class MapEditor(ShowBase):
                 "n": "new_map", "r": "reload", "s": "save",
                 "z": "undo", "y": "redo",
             }.get(key)
-        elif shift and not control and self.mode == "map":
-            command = {"a": "new_object", "h": "new_highway", "g": "new_gate"}.get(key)
+            if command is None and self.mode == "map":
+                command = {
+                    "a": "new_object", "h": "new_highway", "g": "new_gate",
+                }.get(key)
+        elif shift and not control:
+            command = None
         elif not control and not shift:
             command = {
                 "delete": "delete", "f1": "galaxy", "f2": "map",
@@ -655,11 +659,12 @@ class MapEditor(ShowBase):
         self._log("help_opened")
         messagebox.showinfo(
             "Map Editor – Controls",
-            "Shift+A: New Object    Shift+H: New Highway    Shift+G: New Gate\n"
+            "Ctrl+A: New Object    Ctrl+H: New Highway    Ctrl+G: New Gate\n"
             "F1: Galaxy    F2: last opened map    Delete: delete selection\n"
             "Ctrl+Z / Ctrl+Y: Undo / Redo\n"
             "NumPad 5/8/6: Top/Front/Side    NumPad +/-: Focus/Free\n"
-            "WASD: move camera    Mouse wheel: zoom\n"
+            "WASD: move camera    Free: Space/C up/down    Shift: 5x speed\n"
+            "Mouse wheel: zoom\n"
             "Middle-drag: pan view    Right-drag: orbit Free camera\n"
             "Shift-click: extend selection    Shift-drag: duplicate and move\n"
             "Alt: toggle Move/Rotate    Snap uses the displayed grid spacing",
@@ -972,7 +977,7 @@ class MapEditor(ShowBase):
                 if self._orbit_last is not None:
                     self._free_heading -= (mouse.x - self._orbit_last[0]) * 2.8
                     self._free_pitch = min(
-                        1.45, max(-1.45, self._free_pitch + (mouse.y - self._orbit_last[1]) * 2.2)
+                        1.45, max(-1.45, self._free_pitch - (mouse.y - self._orbit_last[1]) * 2.2)
                     )
                     self._position_free_camera()
                     self._refresh_grid_for_view()
@@ -991,9 +996,16 @@ class MapEditor(ShowBase):
 
     def _set_camera_key(self, key: str, pressed: bool) -> None:
         if pressed:
-            if not any(self._last_mouse_modifiers) and not (
-                self.mouseWatcherNode.isButtonDown(KeyboardButton.shift())
+            shift_down = (
+                self._last_mouse_modifiers[1]
+                or self.mouseWatcherNode.isButtonDown(KeyboardButton.shift())
+            )
+            control_down = (
+                self._last_mouse_modifiers[0]
                 or self.mouseWatcherNode.isButtonDown(KeyboardButton.control())
+            )
+            if not control_down and (
+                not shift_down or self._camera_mode == "free"
             ):
                 was_held = key in self._held_camera_keys
                 self._held_camera_keys.add(key)
@@ -1085,13 +1097,11 @@ class MapEditor(ShowBase):
         camera_quat = self.camera.getQuat(self.render)
         if self._camera_mode == "free":
             forward = camera_quat.getForward()
-            forward.z = 0.0
-            if forward.lengthSquared() > 1e-8:
-                forward.normalize()
             right = camera_quat.getRight()
             right.z = 0.0
             if right.lengthSquared() > 1e-8:
                 right.normalize()
+            up = camera_quat.getUp()
         else:
             forward = camera_quat.getUp()
             right = camera_quat.getRight()
@@ -1104,10 +1114,18 @@ class MapEditor(ShowBase):
             movement += right
         if "a" in self._held_camera_keys:
             movement -= right
+        if self._camera_mode == "free":
+            if "space" in self._held_camera_keys:
+                movement += up
+            if "c" in self._held_camera_keys:
+                movement -= up
         if movement.lengthSquared() <= 1e-8:
             return
         movement.normalize()
-        movement *= max(25.0, self._camera_distance * 0.6) * frame_dt
+        speed_multiplier = (
+            5.0 if self._camera_mode == "free" and self._modifier_is_down(1) else 1.0
+        )
+        movement *= max(25.0, self._camera_distance * 0.6) * frame_dt * speed_multiplier
         self._camera_target += movement
         self.camera.setPos(self.render, self.camera.getPos(self.render) + movement)
         self._update_gizmo()
