@@ -28,6 +28,7 @@ from panda3d.core import (
     KeyboardButton,
     LineSegs,
     MouseButton,
+    ModifierButtons,
     NodePath,
     OrthographicLens,
     PerspectiveLens,
@@ -178,6 +179,7 @@ class MapEditor(ShowBase):
             self._log_error("panda_window_create_failed", error)
             raise error
         self.setupMouse(self.win)
+        self._disable_button_modifier_prefixes()
         self._log(
             "panda_window_created",
             width=self.win.getXSize(),
@@ -200,14 +202,14 @@ class MapEditor(ShowBase):
         self.accept("shift-up", self._set_mouse_modifier, [1, False])
         self.accept("alt", self._set_alt_key_state, [True, "panda"])
         self.accept("alt-up", self._set_alt_key_state, [False, "panda"])
-        for key in "hgnrsyz":
+        for key in "ahgnrsyz":
             self.accept(key, self._dispatch_viewport_key, [key])
         for key in "wasd":
             self.accept(key, self._handle_viewport_key, [key])
             self.accept(f"{key}-up", self._set_camera_key, [key, False])
         for key in (
-            "delete", "f1", "f2", "kp_5", "kp_up", "kp_right",
-            "kp_subtract", "kp_add",
+            "delete", "f1", "f2", "arrow_up", "arrow_right",
+            "5", "6", "8", "+", "-",
         ):
             self.accept(key, self._dispatch_viewport_key, [key])
         self.accept("wheel_up", self._zoom_view, [-1])
@@ -217,7 +219,7 @@ class MapEditor(ShowBase):
         self.root.bind_all("<KeyRelease>", self._dispatch_key_release, add="+")
         self.root.bind_all("<ButtonPress>", self._log_tk_pointer_event, add="+")
         self.root.bind_all("<ButtonRelease>", self._log_tk_pointer_event, add="+")
-        self.root.bind("<FocusOut>", self._on_toplevel_focus_out, add="+")
+        self.root.bind("<Deactivate>", self._on_toplevel_deactivate, add="+")
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self._refresh_all()
         self._log("editor_ready", map_count=len(self.state.maps))
@@ -357,14 +359,14 @@ class MapEditor(ShowBase):
         view_menu.add_command(label="Map", command=self._open_last_map, accelerator="F2")
         view_menu.add_separator()
         for label, mode, shortcut in (
-            ("Top", "top", "KP_5"), ("Front", "front", "KP_Up"),
-            ("Side", "side", "KP_Right"), ("Free", "free", "KP_Subtract"),
+            ("Top", "top", "KP_5/5"), ("Front", "front", "KP_Up/8"),
+            ("Side", "side", "KP_Right/6"), ("Free", "free", "KP_Subtract/-"),
         ):
             view_menu.add_command(
                 label=f"{label} ({shortcut})",
                 command=lambda selected_mode=mode: self._set_camera_mode(selected_mode),
             )
-        view_menu.add_command(label="Focus (KP_Add)", command=self._focus_selection)
+        view_menu.add_command(label="Focus (KP_Add/+)", command=self._focus_selection)
         view_menu.add_separator()
         view_menu.add_checkbutton(label="Show Grid", variable=self.show_grid, command=self._toggle_grid)
         view_menu.add_checkbutton(
@@ -418,6 +420,8 @@ class MapEditor(ShowBase):
             (False, False, "f1"): self._show_galaxy,
             (False, False, "f2"): self._open_last_map,
             (False, False, "kp_5"): lambda: self._set_camera_mode("top"),
+            (False, False, "kp_8"): lambda: self._set_camera_mode("front"),
+            (False, False, "kp_6"): lambda: self._set_camera_mode("side"),
             (False, False, "kp_up"): lambda: self._set_camera_mode("front"),
             (False, False, "kp_right"): lambda: self._set_camera_mode("side"),
             (False, False, "kp_subtract"): lambda: self._set_camera_mode("free"),
@@ -462,8 +466,15 @@ class MapEditor(ShowBase):
         )
 
     def _dispatch_viewport_key(self, key: str) -> None:
-        if self.mode != "map" or not self.mouseWatcherNode.hasMouse():
-            return
+        key = {
+            "arrow_up": "kp_up",
+            "arrow_right": "kp_right",
+            "5": "kp_5",
+            "6": "kp_right",
+            "8": "kp_up",
+            "+": "kp_add",
+            "-": "kp_subtract",
+        }.get(key, key)
         control = (
             self._last_mouse_modifiers[0]
             or self.mouseWatcherNode.isButtonDown(KeyboardButton.control())
@@ -473,21 +484,22 @@ class MapEditor(ShowBase):
             or self.mouseWatcherNode.isButtonDown(KeyboardButton.shift())
         )
         command = None
-        if shift:
-            command = {"a": "new_object", "h": "new_highway", "g": "new_gate"}.get(key)
-        elif control:
+        if control and not shift:
             command = {
                 "n": "new_map", "r": "reload", "s": "save",
                 "z": "undo", "y": "redo",
             }.get(key)
-        elif key == "delete":
-            command = "delete"
-        else:
+        elif shift and not control and self.mode == "map":
+            command = {"a": "new_object", "h": "new_highway", "g": "new_gate"}.get(key)
+        elif not control and not shift:
             command = {
-                "f1": "galaxy", "f2": "map",
-                "kp_5": "top", "kp_up": "front", "kp_right": "side",
-                "kp_subtract": "free", "kp_add": "focus",
+                "delete": "delete", "f1": "galaxy", "f2": "map",
             }.get(key)
+            if command is None and self.mode == "map":
+                command = {
+                    "kp_5": "top", "kp_up": "front", "kp_right": "side",
+                    "kp_subtract": "free", "kp_add": "focus",
+                }.get(key)
         if command is None:
             return
         self._log(
@@ -497,7 +509,10 @@ class MapEditor(ShowBase):
             command=command,
             control=control,
             shift=shift,
-            pointer=self._mouse_pixel_position(),
+            pointer=(
+                self._mouse_pixel_position()
+                if self.mouseWatcherNode.hasMouse() else None
+            ),
         )
         actions = {
             "new_object": self._add_object,
@@ -549,9 +564,7 @@ class MapEditor(ShowBase):
             if shift_down and not previous[1]:
                 self._arm_shift_copy_drag()
 
-    def _on_toplevel_focus_out(self, event) -> None:
-        if event.widget is not self.root:
-            return
+    def _on_toplevel_deactivate(self, _event) -> None:
         self._log("window_focus_lost")
         self._held_modifier_keys.clear()
         self._last_mouse_modifiers = (False, False)
@@ -634,6 +647,10 @@ class MapEditor(ShowBase):
             "galaxy": galaxy, "hierarchy": hierarchy, "viewport": viewport,
         }
 
+    def _disable_button_modifier_prefixes(self) -> None:
+        for button_thrower in self.buttonThrowers:
+            button_thrower.node().setModifierButtons(ModifierButtons())
+
     def _show_help(self) -> None:
         self._log("help_opened")
         messagebox.showinfo(
@@ -641,6 +658,7 @@ class MapEditor(ShowBase):
             "Shift+A: New Object    Shift+H: New Highway    Shift+G: New Gate\n"
             "F1: Galaxy    F2: last opened map    Delete: delete selection\n"
             "Ctrl+Z / Ctrl+Y: Undo / Redo\n"
+            "NumPad 5/8/6: Top/Front/Side    NumPad +/-: Focus/Free\n"
             "WASD: move camera    Mouse wheel: zoom\n"
             "Middle-drag: pan view    Right-drag: orbit Free camera\n"
             "Shift-click: extend selection    Shift-drag: duplicate and move\n"

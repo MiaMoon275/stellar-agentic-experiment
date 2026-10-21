@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from panda3d.core import Vec3
+from panda3d.core import ButtonThrower, KeyboardButton, ModifierButtons, Vec3
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "map-editor"))
 
@@ -127,6 +127,41 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertEqual(editor._last_mouse_modifiers, (False, True))
         editor._update_keyboard_modifiers("Shift_R", False, 0x1)
         self.assertEqual(editor._last_mouse_modifiers, (False, False))
+
+    def test_button_thrower_does_not_prefix_events_with_modifiers(self):
+        editor = self._new_editor()
+        button_thrower = ButtonThrower("test-buttons")
+        modifiers = ModifierButtons()
+        modifiers.addButton(KeyboardButton.shift())
+        modifiers.addButton(KeyboardButton.control())
+        button_thrower.setModifierButtons(modifiers)
+        editor.buttonThrowers = [SimpleNamespace(node=lambda: button_thrower)]
+
+        editor._disable_button_modifier_prefixes()
+
+        current_modifiers = button_thrower.getModifierButtons()
+        self.assertEqual(current_modifiers.getNumButtons(), 0)
+        self.assertFalse(current_modifiers.hasButton(KeyboardButton.shift()))
+        self.assertFalse(current_modifiers.hasButton(KeyboardButton.control()))
+
+    def test_toplevel_deactivation_clears_keyboard_state(self):
+        editor = self._new_editor()
+        editor._held_modifier_keys = {"Shift_L"}
+        editor._last_mouse_modifiers = (False, True)
+        editor._held_camera_keys = {"w"}
+        editor._orbit_last = (1.0, 2.0)
+        editor._alt_down_sources = {"tk"}
+        logged = []
+        editor._log = lambda name, **_details: logged.append(name)
+
+        editor._on_toplevel_deactivate(SimpleNamespace())
+
+        self.assertEqual(editor._held_modifier_keys, set())
+        self.assertEqual(editor._last_mouse_modifiers, (False, False))
+        self.assertEqual(editor._held_camera_keys, set())
+        self.assertIsNone(editor._orbit_last)
+        self.assertEqual(editor._alt_down_sources, set())
+        self.assertEqual(logged, ["window_focus_lost"])
 
     def test_alt_tap_toggles_rotation_mode_once_without_holding(self):
         editor = self._new_editor()
@@ -293,6 +328,48 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor.mode = "galaxy"
         editor._dispatch_viewport_key("a")
         self.assertEqual(called, ["object", "highway", "gate"])
+
+    def test_global_shortcuts_dispatch_from_panda_in_galaxy_without_pointer(self):
+        editor = self._new_editor()
+        editor.mode = "galaxy"
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: False, isButtonDown=lambda _key: False
+        )
+        editor._last_mouse_modifiers = (True, False)
+        called = []
+        editor._save_all = lambda: called.append("save")
+        editor._mouse_pixel_position = lambda: self.fail("pointer should not be required")
+
+        editor._dispatch_viewport_key("s")
+
+        self.assertEqual(called, ["save"])
+
+    def test_panda_keypad_aliases_dispatch_view_commands(self):
+        editor = self._new_editor()
+        editor.mode = "map"
+        editor.mouseWatcherNode = SimpleNamespace(
+            hasMouse=lambda: False, isButtonDown=lambda _key: False
+        )
+        editor._last_mouse_modifiers = (False, False)
+        camera_modes = []
+        focused = []
+        editor._set_camera_mode = camera_modes.append
+        editor._focus_selection = lambda: focused.append(True)
+
+        for key, expected_mode in (
+            ("arrow_up", "front"),
+            ("8", "front"),
+            ("arrow_right", "side"),
+            ("6", "side"),
+            ("5", "top"),
+            ("-", "free"),
+        ):
+            editor._dispatch_viewport_key(key)
+            self.assertEqual(camera_modes[-1], expected_mode)
+        editor._dispatch_viewport_key("+")
+
+        self.assertEqual(camera_modes, ["front", "front", "side", "side", "top", "free"])
+        self.assertEqual(focused, [True])
 
     def test_viewport_key_handler_routes_modifiers_before_camera_motion(self):
         editor = self._new_editor()
