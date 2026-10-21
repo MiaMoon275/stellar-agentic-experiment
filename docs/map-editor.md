@@ -128,14 +128,14 @@ P33 implemented the schema transition: position-only asteroid instances became g
 
 ## Current status and acceptance
 
-The P30/P32 Map Editor baseline and its visible desktop acceptance have been accepted by the user. P33 changed `sol` to schema v2 with integer XYZ grid coordinates, ten generic objects in the asteroid category, two unchanged Highway routes with explicit stable gate IDs, and an equirectangular skybox. P34 implementation now adapts the editor to generic objects and adds asset selection, transforms, duplication and viewport interactions; the full package remains in progress until visible acceptance across editing, transforms, resizing, camera and rendering workflows is completed.
+The P30/P32 Map Editor baseline and its visible desktop acceptance have been accepted by the user. P33 changed `sol` to schema v2 with integer XYZ grid coordinates, ten generic objects in the asteroid category, two unchanged Highway routes with explicit stable gate IDs, and an equirectangular skybox. P34 adapts the editor to generic objects and adds asset selection, transforms, duplication and viewport interactions; the user has accepted the package after successful visible desktop inspection.
 
 The editor is ready for its initial release when:
 
 - `python map-editor/editor.py` opens without starting gameplay and can discover, create, edit, save and delete maps.
 - Galaxy positions are integer XYZ grid cells at the same scale; duplicate XY occupancy is rejected regardless of z, and map movement persists.
 - Skyboxes are selectable per map and preview through the game's current rendering path.
-- P34 generic object authoring, transform editing and save/reload use P33's schema; visible acceptance of the complete workflow remains outstanding.
+- P34 generic object authoring, transform editing and save/reload use P33's schema; the user has accepted the complete workflow after visible desktop inspection.
 - Explorer and viewport multi-selection follow the documented Ctrl/Shift and selection-box rules; group moves/deletes, last-selected Inspector behavior and contextual Inspector actions work consistently.
 - Inspector values apply on control commit without an Apply button; invalid input is retained and clearly reported.
 - Toolbar menus and shortcuts match the documented view-dependent commands; F2 opens the last map opened in the current session.
@@ -143,7 +143,7 @@ The editor is ready for its initial release when:
 - Object movement follows the pointer at the correct scale in every camera view; middle-drag pans Galaxy and map views without editing content; white selection boxes remain visible above the scene.
 - Shift-drag duplicates the selected map/object group while moving the originals; IDs are fresh and unique, copied gates are ordered immediately before their originals, and the full operation is atomic and undoable. Ctrl+A/H/G invoke the matching object-creation commands without affecting text editing. In Free camera mode, holding Shift increases movement speed fivefold.
 - P34 Alt-axis rotation is available for generic objects and Highway Gates, with saved Z-up heading/pitch/roll transforms; axis arrows remain visible/pickable in fixed views and have no free-rotation center. Context menus, Help and status indicators match the active view and selection.
-- Changing resolution or resizing the viewport does not shift the map view; this and the other rendering interactions receive visible desktop acceptance.
+- Changing resolution or resizing the viewport does not shift the map view; this and the other rendering interactions received visible desktop acceptance with P34.
 - Highway routes match the game's deterministic geometry and update after edits.
 - Undo/redo, validation, visible unsaved state, safe saving and reload persistence cover the supported edit operations.
 - Unsupported game systems are not presented as implemented editor features.

@@ -144,6 +144,7 @@ The following entries record approved documentation updates. P16 also changed so
 | DOC-028 | `docs/map-editor.md`: timestamped JSONL Editor session diagnostics, Help-menu log location and no Inspector text-entry logging |
 | DOC-029 | `docs/map-editor.md` and `docs/implementation-plan.md`: Shift may be pressed before or during object-group drag; viewport drag diagnostics, Top-view depth-axis gizmo proxy, and map-pan error correction |
 | DOC-030 | `docs/map-editor.md` and `docs/implementation-plan.md`: content hierarchy right-click offers undoable Clone selected as a duplicate workflow independent of Shift-drag |
+| DOC-031 | `docs/implementation-plan.md`, `docs/README.md` and `docs/map-editor.md`: P34 was accepted by the user after successful visible desktop inspection |
 | DOC-031 | `docs/map-editor.md` and `docs/implementation-plan.md`: New Gate inserts after the selected gate and chooses a distinct route-center midpoint or endpoint extrapolation |
 | DOC-032 | `docs/planned-features.md`: unassigned field-generation plan covering composable object/nebula/particle content, local single-player scope, Highway clearance, object lifecycle reuse and deferred NPC/network work; `docs/asset-system.md` and this document: field status and architecture direction |
 | DOC-033 | `docs/planned-features.md`, `docs/asset-system.md` and `docs/multiplayer-architecture.md`: explicit generated-object field ownership, field-level 2D map presentation and future client field awareness; this document: approved direction |
@@ -151,3 +152,4 @@ The following entries record approved documentation updates. P16 also changed so
 | DOC-035 | `docs/planned-features.md` and `docs/asset-system.md`: expected nearest-neighbor spacing, optional Highway margin name/default and explicit migration for state-bearing slot changes; detailed 2D map style deferred |
 | DOC-036 | `docs/planned-features.md` and `docs/asset-system.md`: PC nebula presentation uses replaceable layered cloud textures/cards plus optional Panda3D depth fog; volumetric shader remains a later evaluated option |
 | DOC-037 | `docs/planned-features.md`, `docs/asset-system.md`, `docs/quality-and-acceptance.md`, `docs/vision-and-scope.md` and this document: exact-seed generator direction, Poisson count estimate, migration gate and project-wide minimum PC specification |
+| DOC-038 | `docs/implementation-plan.md`: P35 planned package for local map fields, deterministic generated objects and replaceable PC nebula presentation; `docs/planned-features.md`: package status and deferred follow-up scope |
