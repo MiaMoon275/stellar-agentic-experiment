@@ -4,17 +4,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, localcontext
+from functools import lru_cache
 import hashlib
+from math import isqrt
 import json
 import re
 from typing import Any, Mapping
 
 from game.map_schema import MapFieldInstance
 
-FIELD_GENERATOR_VERSION = 4
+FIELD_GENERATOR_VERSION = 5
 _COORDINATE_UNITS_PER_METER = 1000
 _RANDOM_SCALE = 1_000_000
+_ROTATION_MATRIX_SCALE = 1_000_000_000_000_000
 _HIGHWAY_INDEX_CELL_MM = 100_000
+_GLOBAL_DISTRIBUTION_SLOTS = 64
+_CANDIDATE_ATTEMPTS_PER_SLOT = 16
+_CONSECUTIVE_FAILED_SLOT_LIMIT = 256
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
 
@@ -222,37 +228,14 @@ def instantiate_field(asset: FieldAsset, instance: MapFieldInstance) -> FieldDef
     )
 
 
-def estimate_field_object_count(
-    field: FieldDefinition, maximum_object_radius_mm: int = 0
-) -> int:
-    if field.object_spacing_mm is None or not field.object_choices:
-        return 0
-    object_center_spacing_mm = (
-        field.object_spacing_mm + 2 * maximum_object_radius_mm
-    )
-    if object_center_spacing_mm <= 0:
-        raise FieldDefinitionError(
-            "object_spacing und Kollisionsradius ergeben keinen positiven Mindestabstand"
-        )
-    a, b, c = field.size_mm
-    denominator = 1_000_000 * object_center_spacing_mm ** 3
-    area_fixed = int(field.object_area * _RANDOM_SCALE)
-    numerator = 712_094 * a * b * c * area_fixed ** 3
-    denominator *= _RANDOM_SCALE ** 3
-    lower, remainder = divmod(numerator, denominator)
-    rng = _stream(field.seed, field.id, "count")
-    return min(
-        field.object_max_count,
-        lower + (rng.below(denominator) < remainder),
-    )
-
-
 def generate_field_objects(
     field: FieldDefinition,
     object_definitions: Mapping[str, Any],
     highways: tuple[tuple[tuple[tuple[int, int, int], ...], int], ...] = (),
 ) -> tuple[GeneratedFieldObject, ...]:
-    """Create stable field-owned objects, excluding highway passage corridors."""
+    """Generate up to the requested count with bounded, deterministic packing."""
+    if not field.object_choices:
+        return ()
     for choice in field.object_choices:
         if choice.asset_id not in object_definitions:
             raise FieldDefinitionError(
@@ -270,101 +253,155 @@ def generate_field_objects(
         ),
         default=0,
     )
-    count = estimate_field_object_count(field, maximum_object_radius_mm)
-    if not count:
-        return ()
     highway_index = _build_highway_segment_index(
         highways, maximum_object_radius_mm
     )
-    generated = []
     object_spacing_mm = field.object_spacing_mm or 0
-    minimum_distance_mm = object_spacing_mm + 2 * maximum_object_radius_mm
-    cell_size_mm = max(1, minimum_distance_mm)
+    cell_size_mm = max(1, object_spacing_mm + 2 * maximum_object_radius_mm)
     placement_cells: dict[tuple[int, int, int], list[int]] = {}
     accepted_positions: list[tuple[tuple[int, int, int], int]] = []
-    for slot in range(count):
+    accepted_local_positions: list[tuple[int, int, int]] = []
+    generated: list[GeneratedFieldObject] = []
+    consecutive_failed_slots = 0
+    candidate_attempt_budget = (
+        field.object_max_count * _CANDIDATE_ATTEMPTS_PER_SLOT
+    )
+    candidate_attempts = 0
+    minimum_axis_mm = min(field.size_mm)
+    object_area_fixed = int(field.object_area * _RANDOM_SCALE)
+    rotation_matrix = _rotation_matrix_fixed(field.rotation_millidegrees)
+
+    for slot in range(field.object_max_count):
+        stream_label = f"slot:{slot}"
+        choice = _weighted_choice(
+            _stream(field.seed, field.id, f"{stream_label}:asset"),
+            field.object_choices,
+        )
+        definition = object_definitions[choice.asset_id]
+        scale_low = int(choice.minimum_scale * _RANDOM_SCALE)
+        scale_high = int(choice.maximum_scale * _RANDOM_SCALE)
+        scale_multiplier = scale_low + _stream(
+            field.seed, field.id, f"{stream_label}:scale"
+        ).below(scale_high - scale_low + 1)
+        radius = Decimal(str(definition.configs["collision_radius"]))
+        radius *= Decimal(str(definition.configs["scale"]))
+        radius *= Decimal(scale_multiplier) / Decimal(_RANDOM_SCALE)
+        placement_radius_mm = _meter_to_mm_ceil(radius)
+        containment_radius_mm = placement_radius_mm + 2
+        radius_area_fixed = (
+            containment_radius_mm * _RANDOM_SCALE + minimum_axis_mm - 1
+        ) // minimum_axis_mm
+        center_area_fixed = object_area_fixed - radius_area_fixed
         accepted = None
-        for attempt in range(64):
-            stream_label = f"slot:{slot}:attempt:{attempt}"
-            choice_rng = _stream(field.seed, field.id, f"{stream_label}:asset")
-            choice = _weighted_choice(choice_rng, field.object_choices)
-            definition = object_definitions.get(choice.asset_id)
-            scale_rng = _stream(field.seed, field.id, f"{stream_label}:scale")
-            scale_low = int(choice.minimum_scale * _RANDOM_SCALE)
-            scale_high = int(choice.maximum_scale * _RANDOM_SCALE)
-            scale_multiplier = scale_low + scale_rng.below(scale_high - scale_low + 1)
-            radius = Decimal(str(definition.configs["collision_radius"]))
-            radius *= Decimal(str(definition.configs["scale"]))
-            radius *= Decimal(scale_multiplier) / Decimal(_RANDOM_SCALE)
-            collision_radius = _meter_to_mm(radius)
-            placement_radius_mm = _meter_to_mm_ceil(radius)
-            minimum_axis_mm = min(field.size_mm)
-            containment_radius_mm = placement_radius_mm + 2
-            radius_area_fixed = (
-                containment_radius_mm * _RANDOM_SCALE + minimum_axis_mm - 1
-            ) // minimum_axis_mm
-            center_area_fixed = int(field.object_area * _RANDOM_SCALE) - radius_area_fixed
-            if center_area_fixed <= 0:
-                continue
-            placement_rng = _stream(
-                field.seed, field.id, f"{stream_label}:position"
-            )
+        if center_area_fixed > 0:
             center_axes = tuple(
-                axis * center_area_fixed // _RANDOM_SCALE for axis in field.size_mm
+                axis * center_area_fixed // _RANDOM_SCALE
+                for axis in field.size_mm
             )
-            local = _sample_ellipsoid(placement_rng, center_axes)
-            rotated = _rotate_fixed(local, field.rotation_millidegrees)
-            position = tuple(
-                field.position_mm[axis] + rotated[axis] for axis in range(3)
-            )
-            if _inside_highway_corridor(
-                position, placement_radius_mm, highways, highway_index
-            ):
-                continue
-            cell = tuple(coordinate // cell_size_mm for coordinate in position)
-            intersects = False
-            for offset_x in (-1, 0, 1):
-                for offset_y in (-1, 0, 1):
-                    for offset_z in (-1, 0, 1):
-                        neighbor_cell = (
-                            cell[0] + offset_x,
-                            cell[1] + offset_y,
-                            cell[2] + offset_z,
-                        )
-                        for neighbor_index in placement_cells.get(neighbor_cell, ()):
-                            neighbor_position, neighbor_radius = accepted_positions[
-                                neighbor_index
-                            ]
-                            minimum_distance = (
-                                placement_radius_mm + neighbor_radius + object_spacing_mm
+            for attempt in range(_CANDIDATE_ATTEMPTS_PER_SLOT):
+                if candidate_attempts >= candidate_attempt_budget:
+                    break
+                candidate_attempts += 1
+                attempt_label = f"{stream_label}:attempt:{attempt}"
+                if (
+                    slot < _GLOBAL_DISTRIBUTION_SLOTS
+                    or not accepted_positions
+                ):
+                    local = _sample_ellipsoid(
+                        _stream(field.seed, field.id, f"{attempt_label}:position"),
+                        center_axes,
+                    )
+                else:
+                    anchor_rng = _stream(
+                        field.seed, field.id, f"{attempt_label}:anchor"
+                    )
+                    anchor_index = anchor_rng.below(len(accepted_local_positions))
+                    anchor_local = accepted_local_positions[anchor_index]
+                    anchor_radius = accepted_positions[anchor_index][1]
+                    minimum_distance = (
+                        placement_radius_mm + anchor_radius + object_spacing_mm
+                    )
+                    direction_rng = _stream(
+                        field.seed, field.id, f"{attempt_label}:direction"
+                    )
+                    direction = _sample_direction(direction_rng)
+                    jitter_range = max(1, minimum_distance // 4)
+                    distance = minimum_distance + _stream(
+                        field.seed, field.id, f"{attempt_label}:distance"
+                    ).below(jitter_range + 1)
+                    offset = tuple(
+                        _round_ratio(component * distance, direction[3])
+                        for component in direction[:3]
+                    )
+                    local = tuple(
+                        anchor_local[axis] + offset[axis]
+                        for axis in range(3)
+                    )
+                if not _inside_center_area(
+                    local, field.size_mm, center_area_fixed
+                ):
+                    continue
+
+                rotated = _rotate_with_matrix(local, rotation_matrix)
+                position = tuple(
+                    field.position_mm[axis] + rotated[axis]
+                    for axis in range(3)
+                )
+                cell = tuple(
+                    coordinate // cell_size_mm for coordinate in position
+                )
+                intersects = False
+                for offset_x in (-1, 0, 1):
+                    for offset_y in (-1, 0, 1):
+                        for offset_z in (-1, 0, 1):
+                            neighbor_cell = (
+                                cell[0] + offset_x,
+                                cell[1] + offset_y,
+                                cell[2] + offset_z,
                             )
-                            if sum(
-                                (position[axis] - neighbor_position[axis]) ** 2
-                                for axis in range(3)
-                            ) < minimum_distance ** 2:
-                                intersects = True
+                            for neighbor_index in placement_cells.get(
+                                neighbor_cell, ()
+                            ):
+                                neighbor_position, neighbor_radius = (
+                                    accepted_positions[neighbor_index]
+                                )
+                                minimum_distance = (
+                                    placement_radius_mm
+                                    + neighbor_radius
+                                    + object_spacing_mm
+                                )
+                                if sum(
+                                    (position[axis] - neighbor_position[axis]) ** 2
+                                    for axis in range(3)
+                                ) < minimum_distance ** 2:
+                                    intersects = True
+                                    break
+                            if intersects:
                                 break
                         if intersects:
                             break
                     if intersects:
                         break
                 if intersects:
-                    break
-            if intersects:
-                continue
-            accepted = (
-                choice, scale_multiplier, definition, collision_radius,
-                placement_radius_mm, position, cell,
-            )
-            break
+                    continue
+                if _inside_highway_corridor(
+                    position, placement_radius_mm, highways, highway_index
+                ):
+                    continue
+                accepted = (local, position, cell)
+                break
+
         if accepted is None:
-            break
-        (
-            choice, scale_multiplier, definition, collision_radius,
-            placement_radius_mm, position, cell,
-        ) = accepted
+            consecutive_failed_slots += 1
+            if consecutive_failed_slots >= _CONSECUTIVE_FAILED_SLOT_LIMIT:
+                break
+            continue
+
+        consecutive_failed_slots = 0
+        local, position, cell = accepted
         placement_cells.setdefault(cell, []).append(len(accepted_positions))
         accepted_positions.append((position, placement_radius_mm))
+        accepted_local_positions.append(local)
         rotation_rng = _stream(field.seed, field.id, f"slot:{slot}:rotation")
         heading_offset = rotation_rng.below(360_000) - 180_000
         rotation = (
@@ -386,6 +423,37 @@ def generate_field_objects(
             rotation, scale_multiplier / _RANDOM_SCALE, signature,
         ))
     return tuple(generated)
+
+
+def _sample_direction(rng: _SplitMix64) -> tuple[int, int, int, int]:
+    while True:
+        vector = tuple(
+            rng.below(2 * _RANDOM_SCALE + 1) - _RANDOM_SCALE
+            for _ in range(3)
+        )
+        length_squared = sum(component * component for component in vector)
+        if 0 < length_squared <= _RANDOM_SCALE * _RANDOM_SCALE:
+            return (*vector, isqrt(length_squared))
+
+
+def _inside_center_area(
+    point_mm: tuple[int, int, int],
+    size_mm: tuple[int, int, int],
+    area_fixed: int,
+) -> bool:
+    x_axis, y_axis, z_axis = size_mm
+    common_denominator = (x_axis * y_axis * z_axis) ** 2
+    scaled_axes = (
+        (y_axis * z_axis) ** 2,
+        (x_axis * z_axis) ** 2,
+        (x_axis * y_axis) ** 2,
+    )
+    left = sum(
+        point_mm[axis] ** 2 * scaled_axes[axis]
+        for axis in range(3)
+    ) * _RANDOM_SCALE ** 2
+    right = common_denominator * area_fixed ** 2
+    return left <= right
 
 
 def field_fingerprint(field: FieldDefinition) -> str:
@@ -460,11 +528,27 @@ def _sample_ellipsoid(rng: _SplitMix64, size_mm: tuple[int, int, int]) -> tuple[
 def _rotate_fixed(
     point_mm: tuple[int, int, int], rotation_millidegrees: tuple[int, int, int]
 ) -> tuple[int, int, int]:
-    # Decimal Taylor evaluation with fixed precision keeps the quantized transform
-    # independent of platform libm implementations.
+    return _rotate_with_matrix(point_mm, _rotation_matrix_fixed(rotation_millidegrees))
+
+
+def _rotate_with_matrix(
+    point_mm: tuple[int, int, int], matrix: tuple[int, ...]
+) -> tuple[int, int, int]:
+    return tuple(
+        _round_ratio(
+            sum(matrix[row * 3 + column] * point_mm[column] for column in range(3)),
+            _ROTATION_MATRIX_SCALE,
+        )
+        for row in range(3)
+    )
+
+
+@lru_cache(maxsize=128)
+def _rotation_matrix_fixed(
+    rotation_millidegrees: tuple[int, int, int]
+) -> tuple[int, ...]:
     with localcontext() as context:
         context.prec = 48
-        x, y, z = (Decimal(value) for value in point_mm)
         roll, pitch, heading = (
             _decimal_sin_cos(Decimal(angle) * _PI / Decimal(180_000))
             for angle in rotation_millidegrees[::-1]
@@ -472,10 +556,25 @@ def _rotate_fixed(
         sr, cr = roll
         sp, cp = pitch
         sh, ch = heading
-        x, z = cr * x + sr * z, -sr * x + cr * z
-        y, z = cp * y - sp * z, sp * y + cp * z
-        x, y = ch * x - sh * y, sh * x + ch * y
-        return tuple(int(value.quantize(Decimal(1), rounding=ROUND_HALF_EVEN)) for value in (x, y, z))
+        matrix = (
+            ch * cr - sh * sp * sr,
+            -sh * cp,
+            ch * sr + sh * sp * cr,
+            sh * cr + ch * sp * sr,
+            ch * cp,
+            sh * sr - ch * sp * cr,
+            -cp * sr,
+            sp,
+            cp * cr,
+        )
+        return tuple(
+            int(
+                (value * _ROTATION_MATRIX_SCALE).to_integral_value(
+                    rounding=ROUND_HALF_EVEN
+                )
+            )
+            for value in matrix
+        )
 
 
 _PI = Decimal("3.1415926535897932384626433832795028841971693993751")

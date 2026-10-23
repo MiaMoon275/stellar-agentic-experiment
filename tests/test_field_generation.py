@@ -2,14 +2,20 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from panda3d.core import LQuaternionf, NodePath, Vec3
 
 from game.field_generation import (
     FieldDefinitionError,
+    _CANDIDATE_ATTEMPTS_PER_SLOT,
+    _CONSECUTIVE_FAILED_SLOT_LIMIT,
+    _RANDOM_SCALE,
     _build_highway_segment_index,
     _inside_highway_corridor,
     _rotate_fixed,
+    _stream,
+    _weighted_choice,
     generate_field_objects,
     instantiate_field,
     parse_field_asset,
@@ -79,7 +85,10 @@ class FieldGenerationTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(
             tuple(item.instance_id for item in first),
-            tuple(f"field_asteroid_belt_slot_{slot:04d}" for slot in range(len(first))),
+            tuple(
+                f"field_asteroid_belt_slot_{slot:04d}"
+                for slot in (0, 1, 2, 3, 4, 6, 8, 13, 23, 27, 92, 184)
+            ),
         )
         self.assertTrue(all(item.field_id == field.id for item in first))
         self.assertTrue(all(item.asset_id == "asteroid_mk1" for item in first))
@@ -91,12 +100,29 @@ class FieldGenerationTests(unittest.TestCase):
                 "field_asteroid_belt_slot_0000",
                 "asteroid_belt",
                 "asteroid_mk1",
-                (26.126, -5.299, 1.031),
+                (25.843, -5.353, 1.071),
                 (48.553, -10.0, 5.0),
-                0.901418,
-                "cdd7086253469d3474b19ebb6f5acda199a2be0db040434bc63ec10e428b5f3b",
+                0.973007,
+                "99d44eb130435f699f20f7bfdeb1c890062247dbeda0d2560f3ce94d1727f9c3",
             ),
         )
+
+    def test_field_outputs_are_independent_of_generation_order(self):
+        base = self._field(instance_updates={"object_max_count": 12})
+        first_field = replace(base, id="belt_one")
+        second_field = replace(base, id="belt_two", seed=base.seed + 1)
+        assets = self._object_assets()
+
+        first_then_second = {
+            first_field.id: generate_field_objects(first_field, assets),
+            second_field.id: generate_field_objects(second_field, assets),
+        }
+        second_then_first = {
+            second_field.id: generate_field_objects(second_field, assets),
+            first_field.id: generate_field_objects(first_field, assets),
+        }
+
+        self.assertEqual(first_then_second, second_then_first)
 
     def test_position_distribution_respects_rotated_ellipsoid(self):
         for rotation in ((0.0, 0.0, 0.0), (25.0, -10.0, 5.0), (-65.0, 30.0, -40.0)):
@@ -217,6 +243,121 @@ class FieldGenerationTests(unittest.TestCase):
         )
 
         self.assertEqual(len(generate_field_objects(field, self._object_assets())), 2)
+
+    def test_requested_count_fills_feasible_low_target_and_spreads_candidates(self):
+        field = self._field(instance_updates={
+            "object_max_count": 8,
+            "size": (120.0, 80.0, 60.0),
+            "object_spacing": 2.0,
+        })
+        generated = generate_field_objects(field, self._object_assets())
+        orientation = LQuaternionf()
+        orientation.setHpr(Vec3(*field.rotation_degrees))
+        inverse = orientation.conjugate()
+        normalized_radii = []
+        for item in generated:
+            local = inverse.xform(Vec3(*(
+                item.position[axis] - field.position[axis] for axis in range(3)
+            )))
+            normalized_radii.append(sum(
+                (local[axis] / field.size[axis]) ** 2 for axis in range(3)
+            ) ** 0.5)
+
+        self.assertEqual(len(generated), 8)
+        self.assertGreater(max(normalized_radii), 0.5)
+
+    def test_high_target_fills_beyond_the_old_volume_estimate(self):
+        field = self._field(instance_updates={
+            "object_max_count": 100,
+            "size": (30.0, 20.0, 12.0),
+        })
+
+        generated = generate_field_objects(field, self._object_assets())
+
+        self.assertGreater(len(generated), 4)
+        self.assertLessEqual(len(generated), field.object_max_count)
+
+    def test_rejected_slots_do_not_bias_asset_or_scale_choice(self):
+        definition = self._definition()
+        definition["functions"]["objects"]["assets"] = [
+            {
+                "asset_id": "small",
+                "weight": 1,
+                "minimum_scale": 0.5,
+                "maximum_scale": 1.5,
+            },
+            {
+                "asset_id": "too_large",
+                "weight": 1,
+                "minimum_scale": 1.0,
+                "maximum_scale": 1.0,
+            },
+        ]
+        asset = parse_field_asset(definition, "asteroid_belt")
+        instance = MapFieldInstance(
+            "asteroid_belt", "asteroid_belt", (0, 0, 0), (0, 0, 0),
+            (20, 20, 20), 12345, object_max_count=100, object_spacing=0,
+        )
+        field = instantiate_field(asset, instance)
+        object_assets = {
+            "small": SimpleNamespace(configs={"collision_radius": 0.25, "scale": 1}),
+            "too_large": SimpleNamespace(configs={"collision_radius": 100, "scale": 1}),
+        }
+        generated = generate_field_objects(field, object_assets)
+        generated_by_slot = {
+            int(item.instance_id.rsplit("_", 1)[1]): item for item in generated
+        }
+        expected_later_small_slot = None
+        for slot in range(_CONSECUTIVE_FAILED_SLOT_LIMIT):
+            choice = _weighted_choice(
+                _stream(field.seed, field.id, f"slot:{slot}:asset"),
+                field.object_choices,
+            )
+            if choice.asset_id == "small":
+                expected_later_small_slot = slot
+                if slot > 0:
+                    break
+
+        self.assertIsNotNone(expected_later_small_slot)
+        self.assertIn(expected_later_small_slot, generated_by_slot)
+        for slot, item in generated_by_slot.items():
+            expected_choice = _weighted_choice(
+                _stream(field.seed, field.id, f"slot:{slot}:asset"),
+                field.object_choices,
+            )
+            scale_low = int(expected_choice.minimum_scale * _RANDOM_SCALE)
+            scale_high = int(expected_choice.maximum_scale * _RANDOM_SCALE)
+            expected_scale = (
+                scale_low + _stream(
+                    field.seed, field.id, f"slot:{slot}:scale"
+                ).below(scale_high - scale_low + 1)
+            ) / _RANDOM_SCALE
+            self.assertEqual(item.asset_id, expected_choice.asset_id)
+            self.assertEqual(item.scale_multiplier, expected_scale)
+        self.assertTrue(any(slot > 0 for slot in generated_by_slot))
+
+    def test_saturation_uses_a_deterministic_failed_slot_budget(self):
+        field = self._field(instance_updates={"object_max_count": 50_000})
+        with patch(
+            "game.field_generation._inside_highway_corridor",
+            return_value=True,
+        ) as corridor_check:
+            first = generate_field_objects(field, self._object_assets())
+            first_work = corridor_check.call_count
+        with patch(
+            "game.field_generation._inside_highway_corridor",
+            return_value=True,
+        ) as corridor_check:
+            second = generate_field_objects(field, self._object_assets())
+            second_work = corridor_check.call_count
+
+        expected_work = (
+            _CONSECUTIVE_FAILED_SLOT_LIMIT * _CANDIDATE_ATTEMPTS_PER_SLOT
+        )
+        self.assertEqual(first, ())
+        self.assertEqual(first, second)
+        self.assertEqual(first_work, expected_work)
+        self.assertEqual(second_work, expected_work)
 
     def test_spacing_enforces_minimum_gap_between_collision_surfaces(self):
         field = self._field(instance_updates={

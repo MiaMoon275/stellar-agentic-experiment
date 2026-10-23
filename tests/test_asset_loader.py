@@ -480,12 +480,14 @@ class AssetLoaderTests(unittest.TestCase):
             len(map_definition.objects),
         )
         self.assertEqual({item.asset_id for item in map_definition.objects}, {"asteroid_mk1"})
-        self.assertEqual(
-            tuple(item.instance_id for item in map_definition.objects),
-            tuple(
-                f"field_asteroid_belt_01_slot_{index:04d}"
-                for index in range(len(map_definition.objects))
-            ),
+        generated_slots = tuple(
+            int(item.instance_id.rsplit("_", 1)[1])
+            for item in map_definition.objects
+        )
+        self.assertEqual(generated_slots, tuple(sorted(set(generated_slots))))
+        self.assertLess(
+            max(generated_slots),
+            map_definition.field_definitions[0].object_max_count,
         )
         self.assertEqual(
             {item.field_id for item in map_definition.objects},
