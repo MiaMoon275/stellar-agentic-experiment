@@ -6,7 +6,7 @@ Test each work package against its criteria in the [Implementation Plan](impleme
 
 ## Overall acceptance criteria
 
-The project-wide minimum PC target is AMD Ryzen 5 5600, 16 GB RAM and NVIDIA GeForce RTX 2060 with 6 GB VRAM. The display/performance target is 1920x1068 at 60 FPS. These are acceptance targets, not accepted results. A short local 120-frame run on an RTX 2060 at the target resolution measured about 35 FPS with the raymarched cloud and about 36 FPS with nebula and generated objects disabled; this does not meet the target, and the similar baseline means the test has not isolated the cloud cost. A representative sustained benchmark and baseline investigation remain required.
+The project-wide minimum PC target is AMD Ryzen 5 5600, 16 GB RAM and NVIDIA GeForce RTX 2060 with 6 GB VRAM. The display/performance target is 1920x1068 at 60 FPS. P35's FPS outcome was accepted by the user on 2026-10-23, based on a reported current-runtime result of 450–550 FPS while looking at the nebula and rotating. The report did not include hardware specifications, resolution, duration or field population, so the project-wide minimum-PC criterion still requires a reproducible sustained benchmark. An earlier local 120-frame RTX 2060 run measured about 35 FPS with the raymarched cloud and about 36 FPS with nebula and generated objects disabled; that historical run does not represent the later accepted result and did not isolate the cloud cost.
 
 | Area | Verifiable condition |
 |---|---|
