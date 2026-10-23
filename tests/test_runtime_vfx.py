@@ -517,7 +517,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
                     Vec3(*runtime.target_manager.get(target_id).position),
                     runtime.target_manager.get(target_id).collision_radius,
                 )
-                for target_id in asteroid_ids
+                for target_id in (destroyed_id,)
             )
             hits = weapon.advance_projectiles(
                 (aim_direction.length() + asteroid_target.collision_radius)

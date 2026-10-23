@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+from decimal import Decimal
 from types import SimpleNamespace
 
 from panda3d.core import LQuaternionf, NodePath, Vec3
@@ -92,10 +93,10 @@ class FieldGenerationTests(unittest.TestCase):
                 "field_asteroid_belt_slot_0000",
                 "asteroid_belt",
                 "asteroid_mk1",
-                (17.603, -2.467, -4.684),
+                (15.292, -4.749, -1.514),
                 (48.553, -10.0, 5.0),
                 0.973007,
-                "3709cfce6d848487a21afed3e44e6a1fa7de87560f4fe1b2af43b9cd3e20d00c",
+                "c5335aa37ca0f8f255af4800b0795013615ae0460e30cdfb9107f35758ab06af",
             ),
         )
 
@@ -116,9 +117,61 @@ class FieldGenerationTests(unittest.TestCase):
                     normalized_radius_squared = sum(
                         (local[axis] / field.size[axis]) ** 2 for axis in range(3)
                     )
-                    self.assertLessEqual(normalized_radius_squared, 1.0002)
+                    self.assertLessEqual(normalized_radius_squared, 0.75 ** 2)
                     self.assertEqual(item.rotation_degrees[1:], field.rotation_degrees[1:])
                     self.assertNotEqual(item.position, field.position)
+
+    def test_optional_areas_default_and_validate(self):
+        asset = parse_field_asset(self._definition(), "asteroid_belt")
+        field = self._field()
+        self.assertEqual(asset.object_area, Decimal("0.75"))
+        self.assertEqual(asset.nebula_intensity_area, Decimal("0.7"))
+        self.assertEqual(field.object_area, Decimal("0.75"))
+        self.assertEqual(field.nebula_intensity_area, Decimal("0.7"))
+
+        for key, value in (
+            ("object_area", 0),
+            ("object_area", 1),
+            ("object_area", 0.0000001),
+            ("nebula_intensity_area", -0.1),
+            ("nebula_intensity_area", 1),
+            ("nebula_intensity_area", 0.9999999),
+        ):
+            with self.subTest(key=key, value=value):
+                raw = self._definition()
+                raw[key] = value
+                with self.assertRaises(FieldDefinitionError):
+                    parse_field_asset(raw, "asteroid_belt")
+
+        raw = self._definition()
+        raw["functions"].pop("nebula")
+        raw["nebula_intensity_area"] = 0.7
+        with self.assertRaisesRegex(FieldDefinitionError, "nebula"):
+            parse_field_asset(raw, "asteroid_belt")
+
+    def test_complete_object_bodies_fit_within_anisotropic_object_area(self):
+        field = self._field(instance_updates={
+            "rotation_degrees": (25.0, -10.0, 5.0),
+            "size": (30.0, 20.0, 12.0),
+        })
+        objects = generate_field_objects(field, self._object_assets())
+        orientation = LQuaternionf()
+        orientation.setHpr(Vec3(*field.rotation_degrees))
+        inverse = orientation.conjugate()
+        minimum_axis = min(field.size)
+        self.assertGreater(len(objects), 0)
+        for item in objects:
+            local = inverse.xform(Vec3(*(
+                item.position[axis] - field.position[axis] for axis in range(3)
+            )))
+            normalized_radius = sum(
+                (local[axis] / field.size[axis]) ** 2 for axis in range(3)
+            ) ** 0.5
+            body_radius = 2.0 * item.scale_multiplier
+            self.assertLessEqual(
+                normalized_radius + body_radius / minimum_axis,
+                float(field.object_area) + 0.0001,
+            )
 
     def test_zero_rotation_preserves_coordinates(self):
         for point in ((1000, 0, 0), (0, 1000, 0), (0, 0, 1000), (1234, -5678, 9012)):
@@ -239,6 +292,7 @@ class FieldGenerationTests(unittest.TestCase):
         self.assertEqual(tuple(proxy.getPos(scene)), field.position)
         self.assertEqual(tuple(proxy.getHpr(scene)), field.rotation_degrees)
         self.assertEqual(tuple(proxy.getScale()), field.size)
+        self.assertIsNotNone(proxy.getShaderInput("nebulaIntensityArea"))
         proxy.removeNode()
         scene.removeNode()
 

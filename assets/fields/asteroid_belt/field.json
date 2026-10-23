@@ -4,6 +4,8 @@
   "asset_type": "field",
   "schema_version": 1,
   "max_count": 500,
+  "object_area": 0.75,
+  "nebula_intensity_area": 0.7,
   "functions": {
     "objects": {
       "spacing": 3,

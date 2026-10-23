@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_HALF_EVEN, localcontext
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 import hashlib
 import json
 import re
@@ -11,9 +11,11 @@ from typing import Any, Mapping
 
 from game.map_schema import MapFieldInstance
 
-FIELD_GENERATOR_VERSION = 2
+FIELD_GENERATOR_VERSION = 3
 _COORDINATE_UNITS_PER_METER = 1000
 _RANDOM_SCALE = 1_000_000
+_DEFAULT_OBJECT_AREA = Decimal("0.75")
+_DEFAULT_NEBULA_INTENSITY_AREA = Decimal("0.7")
 _HIGHWAY_INDEX_CELL_MM = 100_000
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
@@ -41,6 +43,8 @@ class FieldAsset:
     id: str
     name: str
     max_count: int
+    object_area: Decimal
+    nebula_intensity_area: Decimal
     spacing_mm: int | None
     object_choices: tuple[FieldObjectChoice, ...]
     nebula: FieldNebula | None
@@ -56,6 +60,8 @@ class FieldDefinition:
     size_mm: tuple[int, int, int]
     seed: int
     max_count: int
+    object_area: Decimal
+    nebula_intensity_area: Decimal
     spacing_mm: int | None
     object_choices: tuple[FieldObjectChoice, ...]
     nebula: FieldNebula | None
@@ -85,9 +91,15 @@ class GeneratedFieldObject:
 
 
 def parse_field_asset(value: Any, expected_id: str) -> FieldAsset:
-    if not isinstance(value, dict) or set(value) != {
+    required = {
         "id", "name", "asset_type", "schema_version", "max_count", "functions",
-    }:
+    }
+    optional = {"object_area", "nebula_intensity_area"}
+    if (
+        not isinstance(value, dict)
+        or not required <= set(value)
+        or set(value) - required - optional
+    ):
         raise FieldDefinitionError("Field enthält unerwartete oder fehlende Felder")
     if (
         not _valid_id(expected_id)
@@ -102,6 +114,13 @@ def parse_field_asset(value: Any, expected_id: str) -> FieldAsset:
     maximum = value["max_count"]
     if type(maximum) is not int or not 1 <= maximum <= 100_000:
         raise FieldDefinitionError("max_count muss eine Ganzzahl zwischen 1 und 100000 sein")
+    object_area = _decimal_number(value.get("object_area", _DEFAULT_OBJECT_AREA), "object_area")
+    if not 0 < object_area < 1:
+        raise FieldDefinitionError("object_area muss größer als 0 und kleiner als 1 sein")
+    object_area_fixed = _fixed_integer(object_area, "object_area", _RANDOM_SCALE)
+    if not 0 < object_area_fixed < _RANDOM_SCALE:
+        raise FieldDefinitionError("object_area muss größer als 0 und kleiner als 1 sein")
+    object_area = Decimal(object_area_fixed) / _RANDOM_SCALE
 
     functions = value["functions"]
     if not isinstance(functions, dict) or set(functions) - {"objects", "nebula"}:
@@ -153,10 +172,29 @@ def parse_field_asset(value: Any, expected_id: str) -> FieldAsset:
         if any(channel < 0 or channel > 1 for channel in channels):
             raise FieldDefinitionError("Nebula-Farbkanäle müssen zwischen 0 und 1 liegen")
         nebula = FieldNebula(density, channels)
+    if "nebula_intensity_area" in value and nebula is None:
+        raise FieldDefinitionError("nebula_intensity_area benötigt functions.nebula")
+    nebula_intensity_area = _decimal_number(
+        value.get("nebula_intensity_area", _DEFAULT_NEBULA_INTENSITY_AREA),
+        "nebula_intensity_area",
+    )
+    if not 0 <= nebula_intensity_area < 1:
+        raise FieldDefinitionError(
+            "nebula_intensity_area muss zwischen 0 (inklusive) und 1 liegen"
+        )
+    nebula_intensity_area_fixed = _fixed_integer(
+        nebula_intensity_area, "nebula_intensity_area", _RANDOM_SCALE
+    )
+    if not 0 <= nebula_intensity_area_fixed < _RANDOM_SCALE:
+        raise FieldDefinitionError(
+            "nebula_intensity_area muss zwischen 0 (inklusive) und 1 liegen"
+        )
+    nebula_intensity_area = Decimal(nebula_intensity_area_fixed) / _RANDOM_SCALE
     if not functions:
         raise FieldDefinitionError("functions muss mindestens eine Funktion enthalten")
     return FieldAsset(
-        expected_id, value["name"], maximum, spacing_mm, choices, nebula,
+        expected_id, value["name"], maximum, object_area,
+        nebula_intensity_area, spacing_mm, choices, nebula,
     )
 
 
@@ -182,7 +220,8 @@ def instantiate_field(asset: FieldAsset, instance: MapFieldInstance) -> FieldDef
     )
     return FieldDefinition(
         instance.instance_id, asset.id, asset.name, position, rotation, size,
-        instance.seed, asset.max_count, asset.spacing_mm,
+        instance.seed, asset.max_count, asset.object_area,
+        asset.nebula_intensity_area, asset.spacing_mm,
         asset.object_choices, asset.nebula,
     )
 
@@ -192,7 +231,9 @@ def estimate_field_object_count(field: FieldDefinition) -> int:
         return 0
     a, b, c = field.size_mm
     denominator = 1_000_000 * field.spacing_mm ** 3
-    numerator = 712_094 * a * b * c
+    area_fixed = int(field.object_area * _RANDOM_SCALE)
+    numerator = 712_094 * a * b * c * area_fixed ** 3
+    denominator *= _RANDOM_SCALE ** 3
     lower, remainder = divmod(numerator, denominator)
     rng = _stream(field.seed, field.id, "count")
     return min(field.max_count, lower + (rng.below(denominator) < remainder))
@@ -224,12 +265,6 @@ def generate_field_objects(
     )
     generated = []
     for slot in range(count):
-        placement_rng = _stream(field.seed, field.id, f"slot:{slot}:position")
-        local = _sample_ellipsoid(placement_rng, field.size_mm)
-        rotated = _rotate_fixed(local, field.rotation_millidegrees)
-        position = tuple(
-            field.position_mm[axis] + rotated[axis] for axis in range(3)
-        )
         choice_rng = _stream(field.seed, field.id, f"slot:{slot}:asset")
         choice = _weighted_choice(choice_rng, field.object_choices)
         definition = object_definitions.get(choice.asset_id)
@@ -245,6 +280,27 @@ def generate_field_objects(
             Decimal(str(definition.configs["collision_radius"]))
             * Decimal(str(definition.configs["scale"]))
             * Decimal(scale_multiplier) / Decimal(_RANDOM_SCALE)
+        )
+        minimum_axis_mm = min(field.size_mm)
+        containment_radius_mm = _meter_to_mm_ceil(
+            Decimal(str(definition.configs["collision_radius"]))
+            * Decimal(str(definition.configs["scale"]))
+            * Decimal(scale_multiplier) / Decimal(_RANDOM_SCALE)
+        ) + 2
+        radius_area_fixed = (
+            containment_radius_mm * _RANDOM_SCALE + minimum_axis_mm - 1
+        ) // minimum_axis_mm
+        center_area_fixed = int(field.object_area * _RANDOM_SCALE) - radius_area_fixed
+        if center_area_fixed <= 0:
+            continue
+        placement_rng = _stream(field.seed, field.id, f"slot:{slot}:position")
+        center_axes = tuple(
+            axis * center_area_fixed // _RANDOM_SCALE for axis in field.size_mm
+        )
+        local = _sample_ellipsoid(placement_rng, center_axes)
+        rotated = _rotate_fixed(local, field.rotation_millidegrees)
+        position = tuple(
+            field.position_mm[axis] + rotated[axis] for axis in range(3)
         )
         if _inside_highway_corridor(
             position, collision_radius, highways, highway_index
@@ -282,6 +338,7 @@ def field_fingerprint(field: FieldDefinition) -> str:
         "size_mm": field.size_mm,
         "seed": field.seed,
         "max_count": field.max_count,
+        "object_area": str(field.object_area),
         "spacing_mm": field.spacing_mm,
         "choices": [
             (
@@ -500,6 +557,14 @@ def _fixed_integer(value: Any, label: str, scale: int, positive: bool = False) -
 
 def _meter_to_mm(value: Decimal) -> int:
     return int((value * _COORDINATE_UNITS_PER_METER).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+
+
+def _meter_to_mm_ceil(value: Decimal) -> int:
+    return int(
+        (value * _COORDINATE_UNITS_PER_METER).to_integral_value(
+            rounding=ROUND_CEILING
+        )
+    )
 
 
 def _round_ratio(numerator: int, denominator: int) -> int:

@@ -164,6 +164,9 @@ def create_nebula_volume_node(
     )
     node.setShaderInput("fieldDensity", float(field.nebula.density))
     node.setShaderInput(
+        "nebulaIntensityArea", float(field.nebula_intensity_area)
+    )
+    node.setShaderInput(
         "fieldNoiseOffset",
         Vec3(
             (field.seed & 0xFFFF) / 65536.0,
@@ -204,6 +207,7 @@ uniform vec3 fieldRadii;
 uniform vec3 fieldColor;
 uniform vec3 fieldNoiseOffset;
 uniform float fieldDensity;
+uniform float nebulaIntensityArea;
 in vec3 worldSurface;
 out vec4 p3d_FragColor;
 
@@ -213,6 +217,7 @@ vec4 marchField(
     vec3 radii,
     vec3 nebulaColor,
     float nebulaDensity,
+    float intensityArea,
     vec3 noiseOffset
 ) {
     float quadratic = dot(rayDirection, rayDirection);
@@ -240,7 +245,9 @@ vec4 marchField(
     for (int stepIndex = 0; stepIndex < STEPS; ++stepIndex) {
         float distanceAlongRay = startDistance + (float(stepIndex) + 0.5) * stepLength;
         vec3 localPosition = rayOrigin + rayDirection * distanceAlongRay;
-        float edgeFade = 1.0 - smoothstep(0.62, 1.0, length(localPosition));
+        float edgeFade = 1.0 - smoothstep(
+            intensityArea, 1.0, length(localPosition)
+        );
         vec3 noisePosition = fract(localPosition * 2.7 + noiseOffset);
         float broadNoise = texture(nebulaNoiseTexture, noisePosition).r;
         float cloudDensity = smoothstep(0.22, 0.78, broadNoise);
@@ -272,7 +279,7 @@ void main() {
     );
     p3d_FragColor = marchField(
         localOrigin, localDirection, fieldRadii, fieldColor,
-        fieldDensity, fieldNoiseOffset
+        fieldDensity, nebulaIntensityArea, fieldNoiseOffset
     );
 }
 """
