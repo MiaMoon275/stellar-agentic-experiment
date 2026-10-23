@@ -2,13 +2,9 @@
   "id": "asteroid_belt",
   "name": "Lila Asteroidennebel",
   "asset_type": "field",
-  "schema_version": 1,
-  "max_count": 500,
-  "object_area": 0.75,
-  "nebula_intensity_area": 0.7,
+  "schema_version": 2,
   "functions": {
     "objects": {
-      "spacing": 3,
       "assets": [
         {
           "asset_id": "asteroid_mk1",
