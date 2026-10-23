@@ -134,6 +134,10 @@ class MapSchemaTests(unittest.TestCase):
             "rotation_degrees": {"heading": 12, "pitch": 0, "roll": 0},
             "size": {"x": 500, "y": 400, "z": 300},
             "seed": 20261021,
+            "object_max_count": 120,
+            "object_spacing": 25,
+            "object_area": 0.75,
+            "nebula_intensity_area": 0.7,
         }]
         document = parse_map_document(data)
         field = document.fields[0]
@@ -142,7 +146,54 @@ class MapSchemaTests(unittest.TestCase):
         self.assertEqual(field.position, (500, 0, 0))
         self.assertEqual(field.size, (500, 400, 300))
         self.assertEqual(field.seed, 20261021)
+        self.assertEqual(field.object_max_count, 120)
+        self.assertEqual(field.object_spacing, 25)
+        self.assertEqual(field.object_area, 0.75)
+        self.assertEqual(field.nebula_intensity_area, 0.7)
         self.assertEqual(parse_map_document(serialize_map_document(document)), document)
+
+        data["fields"][0] = {
+            "instance_id": "belt_instance",
+            "asset_id": "asteroid_belt",
+            "position": {"x": 0, "y": 0, "z": 0},
+            "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
+            "size": {"x": 1, "y": 1, "z": 1},
+            "seed": 1,
+        }
+        defaults = parse_map_document(data).fields[0]
+        self.assertEqual(defaults.object_max_count, 500)
+        self.assertIsNone(defaults.object_spacing)
+        self.assertEqual(defaults.object_area, 0.75)
+        self.assertEqual(defaults.nebula_intensity_area, 0.7)
+        default_roundtrip = parse_map_document(
+            serialize_map_document(parse_map_document(data))
+        )
+        self.assertEqual(default_roundtrip, parse_map_document(data))
+
+        for key, invalid in (
+            ("object_max_count", 0),
+            ("object_max_count", True),
+            ("object_spacing", -1),
+            ("object_area", 0),
+            ("object_area", 1),
+            ("object_area", 0.0000001),
+            ("nebula_intensity_area", -0.1),
+            ("nebula_intensity_area", 1),
+        ):
+            invalid_data = copy.deepcopy(data)
+            invalid_data["fields"][0][key] = invalid
+            with self.subTest(key=key, invalid=invalid):
+                with self.assertRaisesRegex(
+                    MapSchemaError, f"fields\\[0\\]\\.{key}"
+                ):
+                    parse_map_document(invalid_data)
+
+        for legacy_key in ("max_count", "spacing"):
+            legacy_data = copy.deepcopy(data)
+            legacy_data["fields"][0][legacy_key] = 5
+            with self.subTest(legacy_key=legacy_key):
+                with self.assertRaisesRegex(MapSchemaError, "Field-Instanz"):
+                    parse_map_document(legacy_data)
 
         data["fields"] = ["asteroid_belt"]
         with self.assertRaisesRegex(MapSchemaError, "Field-Instanz"):

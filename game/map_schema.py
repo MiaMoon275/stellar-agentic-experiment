@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_FLOOR
 from typing import Any
 
 from game.highway_geometry import RouteGate, build_route
@@ -38,6 +39,10 @@ class MapFieldInstance:
     rotation_degrees: tuple[float, float, float]
     size: tuple[float, float, float]
     seed: int
+    object_max_count: int = 500
+    object_spacing: float | None = None
+    object_area: float = 0.75
+    nebula_intensity_area: float = 0.7
 
 
 @dataclass(frozen=True)
@@ -164,6 +169,13 @@ def serialize_map_document(document: MapDocument) -> dict[str, Any]:
                 )),
                 "size": dict(zip(("x", "y", "z"), field.size)),
                 "seed": field.seed,
+                "object_max_count": field.object_max_count,
+                **(
+                    {"object_spacing": field.object_spacing}
+                    if field.object_spacing is not None else {}
+                ),
+                "object_area": field.object_area,
+                "nebula_intensity_area": field.nebula_intensity_area,
             }
             for field in document.fields
         ],
@@ -241,9 +253,18 @@ def _parse_fields(
     fields = []
     for index, value in enumerate(values):
         context = f"fields[{index}]"
-        if not isinstance(value, dict) or set(value) != {
+        required = {
             "instance_id", "asset_id", "position", "rotation_degrees", "size", "seed",
-        }:
+        }
+        optional = {
+            "object_max_count", "object_spacing", "object_area",
+            "nebula_intensity_area",
+        }
+        if (
+            not isinstance(value, dict)
+            or not required <= set(value)
+            or set(value) - required - optional
+        ):
             raise MapSchemaError(f"Ungültige Field-Instanz in {context}")
         instance_id = _claim_instance_id(value["instance_id"], instance_ids, context)
         asset_id = _require_id(value["asset_id"], f"{context}.asset_id")
@@ -258,8 +279,30 @@ def _parse_fields(
         seed = value["seed"]
         if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFFFFFFFFFF:
             raise MapSchemaError(f"{context}.seed muss eine unsigned 64-bit Ganzzahl sein")
+        object_max_count = value.get("object_max_count", 500)
+        if type(object_max_count) is not int or not 1 <= object_max_count <= 100_000:
+            raise MapSchemaError(
+                f"{context}.object_max_count muss eine Ganzzahl zwischen 1 und 100000 sein"
+            )
+        object_spacing = (
+            _nonnegative_number(
+                value["object_spacing"], f"{context}.object_spacing"
+            )
+            if "object_spacing" in value else None
+        )
+        object_area = _normalized_fraction(
+            value.get("object_area", 0.75), f"{context}.object_area",
+            allow_zero=False,
+        )
+        nebula_intensity_area = _normalized_fraction(
+            value.get("nebula_intensity_area", 0.7),
+            f"{context}.nebula_intensity_area",
+            allow_zero=True,
+        )
         fields.append(MapFieldInstance(
-            instance_id, asset_id, position, rotation, size, seed
+            instance_id, asset_id, position, rotation, size, seed,
+            object_max_count, object_spacing, object_area,
+            nebula_intensity_area,
         ))
     return tuple(fields)
 
@@ -365,6 +408,27 @@ def _positive_number(value: Any, context: str) -> float:
     if not _is_finite_number(value) or value <= 0.0:
         raise MapSchemaError(f"{context} muss eine positive endliche Zahl sein")
     return value
+
+
+def _nonnegative_number(value: Any, context: str) -> float:
+    if not _is_finite_number(value) or value < 0.0:
+        raise MapSchemaError(f"{context} muss eine nichtnegative endliche Zahl sein")
+    return value
+
+
+def _normalized_fraction(
+    value: Any, context: str, allow_zero: bool
+) -> float:
+    if not _is_finite_number(value) or not 0.0 <= value < 1.0:
+        raise MapSchemaError(f"{context} muss im Bereich 0 bis kleiner 1 liegen")
+    fixed = int(
+        (Decimal(str(value)) * 1_000_000).to_integral_value(
+            rounding=ROUND_FLOOR
+        )
+    )
+    if fixed >= 1_000_000 or (not allow_zero and fixed <= 0):
+        raise MapSchemaError(f"{context} liegt außerhalb der unterstützten Genauigkeit")
+    return fixed / 1_000_000
 
 
 def _is_finite_number(value: Any) -> bool:

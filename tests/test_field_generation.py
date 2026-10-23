@@ -29,11 +29,9 @@ class FieldGenerationTests(unittest.TestCase):
             "id": "asteroid_belt",
             "name": "Asteroid Belt",
             "asset_type": "field",
-            "schema_version": 1,
-            "max_count": 500,
+            "schema_version": 2,
             "functions": {
                 "objects": {
-                    "spacing": 5.0,
                     "assets": [{
                         "asset_id": "asteroid_mk1",
                         "weight": 1,
@@ -51,9 +49,8 @@ class FieldGenerationTests(unittest.TestCase):
         return value
 
     @classmethod
-    def _field(cls, asset_updates=None, instance_updates=None):
-        asset_data = cls._definition(**(asset_updates or {}))
-        asset = parse_field_asset(asset_data, "asteroid_belt")
+    def _field(cls, instance_updates=None):
+        asset = parse_field_asset(cls._definition(), "asteroid_belt")
         instance = MapFieldInstance(
             "asteroid_belt",
             "asteroid_belt",
@@ -61,6 +58,7 @@ class FieldGenerationTests(unittest.TestCase):
             (25.0, -10.0, 5.0),
             (30.0, 20.0, 12.0),
             982451653,
+            object_spacing=5.0,
         )
         return instantiate_field(asset, replace(instance, **(instance_updates or {})))
 
@@ -93,10 +91,10 @@ class FieldGenerationTests(unittest.TestCase):
                 "field_asteroid_belt_slot_0000",
                 "asteroid_belt",
                 "asteroid_mk1",
-                (15.292, -4.749, -1.514),
+                (26.126, -5.299, 1.031),
                 (48.553, -10.0, 5.0),
-                0.973007,
-                "c5335aa37ca0f8f255af4800b0795013615ae0460e30cdfb9107f35758ab06af",
+                0.901418,
+                "cdd7086253469d3474b19ebb6f5acda199a2be0db040434bc63ec10e428b5f3b",
             ),
         )
 
@@ -121,33 +119,51 @@ class FieldGenerationTests(unittest.TestCase):
                     self.assertEqual(item.rotation_degrees[1:], field.rotation_degrees[1:])
                     self.assertNotEqual(item.position, field.position)
 
-    def test_optional_areas_default_and_validate(self):
+    def test_map_field_configuration_defaults_and_validation(self):
         asset = parse_field_asset(self._definition(), "asteroid_belt")
         field = self._field()
-        self.assertEqual(asset.object_area, Decimal("0.75"))
-        self.assertEqual(asset.nebula_intensity_area, Decimal("0.7"))
+        self.assertFalse(hasattr(asset, "object_max_count"))
+        self.assertFalse(hasattr(asset, "object_spacing_mm"))
         self.assertEqual(field.object_area, Decimal("0.75"))
         self.assertEqual(field.nebula_intensity_area, Decimal("0.7"))
+        self.assertEqual(field.object_max_count, 500)
+        self.assertEqual(field.object_spacing_mm, 5000)
+        with self.assertRaisesRegex(FieldDefinitionError, "object_spacing"):
+            self._field(instance_updates={"object_spacing": None})
+        millimeter_spacing = self._field(
+            instance_updates={"object_spacing": 0.0001}
+        )
+        self.assertEqual(millimeter_spacing.object_spacing_mm, 1)
+        high_falloff_start = self._field(
+            instance_updates={"nebula_intensity_area": 0.9999999}
+        )
+        self.assertEqual(
+            high_falloff_start.nebula_intensity_area, Decimal("0.999999")
+        )
 
         for key, value in (
+            ("object_max_count", 0),
+            ("object_max_count", True),
+            ("object_spacing", -1),
             ("object_area", 0),
             ("object_area", 1),
             ("object_area", 0.0000001),
             ("nebula_intensity_area", -0.1),
             ("nebula_intensity_area", 1),
-            ("nebula_intensity_area", 0.9999999),
         ):
             with self.subTest(key=key, value=value):
-                raw = self._definition()
-                raw[key] = value
                 with self.assertRaises(FieldDefinitionError):
-                    parse_field_asset(raw, "asteroid_belt")
+                    self._field(instance_updates={key: value})
 
         raw = self._definition()
-        raw["functions"].pop("nebula")
-        raw["nebula_intensity_area"] = 0.7
-        with self.assertRaisesRegex(FieldDefinitionError, "nebula"):
-            parse_field_asset(raw, "asteroid_belt")
+        for legacy_setting in ("max_count", "object_max_count"):
+            raw = self._definition()
+            raw[legacy_setting] = 500
+            with self.subTest(legacy_setting=legacy_setting):
+                with self.assertRaisesRegex(
+                    FieldDefinitionError, "unerwartete oder fehlende"
+                ):
+                    parse_field_asset(raw, "asteroid_belt")
 
     def test_complete_object_bodies_fit_within_anisotropic_object_area(self):
         field = self._field(instance_updates={
@@ -194,11 +210,35 @@ class FieldGenerationTests(unittest.TestCase):
 
     def test_count_respects_field_maximum(self):
         field = self._field(
-            asset_updates={"max_count": 2},
-            instance_updates={"size": (1000.0, 1000.0, 1000.0)},
+            instance_updates={
+                "object_max_count": 2,
+                "size": (1000.0, 1000.0, 1000.0),
+            },
         )
 
         self.assertEqual(len(generate_field_objects(field, self._object_assets())), 2)
+
+    def test_spacing_enforces_minimum_gap_between_collision_surfaces(self):
+        field = self._field(instance_updates={
+            "size": (120.0, 100.0, 80.0),
+            "object_spacing": 25.0,
+            "rotation_degrees": (25.0, -10.0, 5.0),
+        })
+        generated = generate_field_objects(field, self._object_assets())
+
+        self.assertGreater(len(generated), 1)
+        for index, first in enumerate(generated):
+            for second in generated[index + 1:]:
+                center_distance = sum(
+                    (first.position[axis] - second.position[axis]) ** 2
+                    for axis in range(3)
+                ) ** 0.5
+                clearance = (
+                    2.0 * first.scale_multiplier
+                    + 2.0 * second.scale_multiplier
+                    + 25.0
+                )
+                self.assertGreaterEqual(center_distance + 0.001, clearance)
 
     def test_highway_passage_clearance_suppresses_generated_objects(self):
         field = self._field(instance_updates={
@@ -214,7 +254,10 @@ class FieldGenerationTests(unittest.TestCase):
         self.assertGreater(len(objects), 0)
         for item in objects:
             x, y, z = (round(value * 1000) for value in item.position)
-            self.assertGreaterEqual(y * y + z * z, 7_000 * 7_000)
+            radius_mm = round(2_000 * item.scale_multiplier)
+            self.assertGreaterEqual(
+                y * y + z * z, (5_000 + radius_mm) ** 2
+            )
 
     def test_highway_spatial_index_matches_full_corridor_scan(self):
         highways = (
@@ -256,10 +299,8 @@ class FieldGenerationTests(unittest.TestCase):
             parse_field_asset(raw, "asteroid_belt")
 
         raw = self._definition()
-        raw["functions"]["objects"]["density"] = raw["functions"]["objects"].pop(
-            "spacing"
-        )
-        with self.assertRaisesRegex(FieldDefinitionError, "spacing"):
+        raw["functions"]["objects"]["spacing"] = 5.0
+        with self.assertRaisesRegex(FieldDefinitionError, "objects"):
             parse_field_asset(raw, "asteroid_belt")
 
         raw = self._definition()

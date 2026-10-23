@@ -1,4 +1,5 @@
 import json
+import math
 import shutil
 import shutil
 import tempfile
@@ -384,11 +385,9 @@ class AssetLoaderTests(unittest.TestCase):
                 "id": "asteroid_belt",
                 "name": "Asteroid Belt",
                 "asset_type": "field",
-                "schema_version": 1,
-                "max_count": 3,
+                "schema_version": 2,
                 "functions": {
                     "objects": {
-                        "spacing": 20,
                         "assets": [{
                             "asset_id": "test_object",
                             "weight": 1,
@@ -422,6 +421,8 @@ class AssetLoaderTests(unittest.TestCase):
                     "rotation_degrees": {"heading": 0, "pitch": 0, "roll": 0},
                     "size": {"x": 100, "y": 100, "z": 100},
                     "seed": 52,
+                    "object_max_count": 3,
+                    "object_spacing": 20,
                 }],
                 "stargates": [],
                 "stations": [],
@@ -435,6 +436,10 @@ class AssetLoaderTests(unittest.TestCase):
             loaded = load_map_definition(root, "test_map")
 
             self.assertEqual(tuple(field.id for field in loaded.field_definitions), ("asteroid_belt",))
+            self.assertEqual(loaded.field_definitions[0].object_max_count, 3)
+            self.assertEqual(
+                loaded.field_definitions[0].object_spacing_mm, 20_000
+            )
             self.assertEqual(len(loaded.objects), 3)
             self.assertTrue(all(item.field_id == "asteroid_belt" for item in loaded.objects))
             self.assertEqual(
@@ -454,35 +459,37 @@ class AssetLoaderTests(unittest.TestCase):
         self.assertEqual(asteroid.materials["mtl"].name, "Asteroid-Mk1.mtl")
         self.assertEqual(asteroid.configs["damage"]["maximum_shield"], 0.0)
         self.assertEqual(asteroid.configs["damage"]["maximum_hull"], 100.0)
-        self.assertEqual(asteroid.configs["collision_radius"], 5.0)
+        self.assertEqual(asteroid.configs["collision_radius"], 1.322)
+        mesh_vertices = (
+            tuple(map(float, line.split()[1:4]))
+            for line in asteroid.model_path.read_text(encoding="utf-8").splitlines()
+            if line.startswith("v ")
+        )
+        mesh_radius = max(
+            math.sqrt(sum(value * value for value in vertex))
+            for vertex in mesh_vertices
+        )
+        self.assertLessEqual(mesh_radius, asteroid.configs["collision_radius"])
+        self.assertLess(asteroid.configs["collision_radius"] - mesh_radius, 0.002)
         self.assertEqual(asteroid.asset_type, "object")
         self.assertEqual(asteroid.category, "asteroid")
         self.assertEqual(asteroid.configs["scale"], 1.0)
-        self.assertEqual(len(map_definition.objects), 10)
-        self.assertEqual(len({item.instance_id for item in map_definition.objects}), 10)
+        self.assertGreater(len(map_definition.objects), 100)
+        self.assertEqual(
+            len({item.instance_id for item in map_definition.objects}),
+            len(map_definition.objects),
+        )
         self.assertEqual({item.asset_id for item in map_definition.objects}, {"asteroid_mk1"})
         self.assertEqual(
             tuple(item.instance_id for item in map_definition.objects),
-            tuple(f"asteroid_{index:03d}" for index in range(1, 11)),
-        )
-        self.assertEqual(
-            tuple(item.position for item in map_definition.objects),
-            (
-                (-102.56847381591797, -66.88168334960938, 0.0),
-                (-142.5684814453125, -56.88167953491211, 8.0),
-                (-85.56847381591797, -44.88167953491211, -8.0),
-                (-160.5684814453125, -38.88167953491211, -5.0),
-                (-108.56847381591797, -24.88167953491211, 17.0),
-                (-138.5684814453125, -14.88167953491211, -14.0),
-                (-68.56847381591797, -8.88167953491211, 4.0),
-                (-175.5684814453125, -2.8816795349121094, 12.0),
-                (-95.56847381591797, 9.11832046508789, -20.0),
-                (-150.5684814453125, 18.11832046508789, 22.0),
+            tuple(
+                f"field_asteroid_belt_01_slot_{index:04d}"
+                for index in range(len(map_definition.objects))
             ),
         )
         self.assertEqual(
-            {item.rotation_degrees for item in map_definition.objects},
-            {(0.0, 0.0, 0.0)},
+            {item.field_id for item in map_definition.objects},
+            {"asteroid_belt_01"},
         )
 
     def test_map_schema_v3_requires_xyz_and_rejects_invalid_object_instances(self) -> None:

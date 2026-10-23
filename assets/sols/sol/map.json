@@ -29,7 +29,11 @@
         "y": 300,
         "z": 500
       },
-      "seed": 20261021
+      "seed": 20261021,
+      "object_max_count": 50000,
+      "object_spacing": 1,
+      "object_area": 0.95,
+      "nebula_intensity_area": 0.7
     }
   ],
   "stargates": [],

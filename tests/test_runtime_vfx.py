@@ -33,11 +33,9 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             "id": "test_field",
             "name": "Test Field",
             "asset_type": "field",
-            "schema_version": 1,
-            "max_count": 2,
+            "schema_version": 2,
             "functions": {
                 "objects": {
-                    "spacing": 1,
                     "assets": [{
                         "asset_id": "asteroid_mk1",
                         "weight": 1,
@@ -58,6 +56,8 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             (0, 0, 0),
             (50, 50, 50),
             415,
+            object_max_count=2,
+            object_spacing=1.0,
         )
         field = instantiate_field(field_asset, map_field)
         generated = generate_field_objects(
