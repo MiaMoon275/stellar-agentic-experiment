@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import faulthandler
 import re
 import sys
 import tkinter as tk
@@ -19,7 +20,6 @@ from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
     AmbientLight,
     ClockObject,
-    CollisionHandlerQueue,
     CollisionNode,
     CollisionRay,
     CollisionSphere,
@@ -64,7 +64,7 @@ from editor_state import (
 )
 from field_asset_editor import FieldAssetEditor
 from field_preview_cache import FieldPreviewCache
-from field_preview_cache import FieldPreviewCache
+from editor_picking import MapPickQueue
 from editor_logging import create_session_logger, log_event, log_exception
 from game.asset_loader import (
     AssetLoadError,
@@ -89,6 +89,12 @@ class MapEditor(ShowBase):
     def __init__(self) -> None:
         self.project_root = PROJECT_ROOT
         self._logger, self._log_path = create_session_logger(self.project_root)
+        # Keep the descriptor alive through Panda teardown. This captures Python's
+        # native-fault header/stack in the *matching* session, not an older log.
+        self._fault_stream = None
+        if self._logger.handlers:
+            self._fault_stream = self._log_path.with_suffix(".fault.log").open("w")
+            faulthandler.enable(file=self._fault_stream, all_threads=True)
         self._log("session_start", log_file=str(self._log_path))
         print(f"Map Editor session log: {self._log_path}")
         try:
@@ -686,14 +692,17 @@ class MapEditor(ShowBase):
         }
 
     def _traverse_map_pickers(self) -> None:
+        self._pick_queue.clearEntries()
         if self._scene_root is not None and not self._scene_root.isEmpty():
             self._pick_traverser.traverse(self._scene_root)
+            self._pick_queue.collect()
         map_id = self.state.selected_map_id
         if map_id is None:
             return
         for root in self._field_scene_roots.get(map_id, {}).values():
             if not root.isEmpty() and not root.isHidden():
                 self._pick_traverser.traverse(root)
+                self._pick_queue.collect()
 
     def _disable_button_modifier_prefixes(self) -> None:
         for button_thrower in self.buttonThrowers:
@@ -885,13 +894,13 @@ class MapEditor(ShowBase):
 
     def _setup_picker(self) -> None:
         self._pick_traverser = CollisionTraverser("map-editor-picker")
-        self._pick_queue = CollisionHandlerQueue()
         ray = CollisionRay()
         ray_node = CollisionNode("map-editor-ray")
         ray_node.setFromCollideMask(0x2 | 0x4)
         ray_node.addSolid(ray)
         self._ray_path = self.cam.attachNewNode(ray_node)
-        self._pick_traverser.addCollider(self._ray_path, self._pick_queue)
+        self._pick_queue = MapPickQueue(self._ray_path)
+        self._pick_traverser.addCollider(self._ray_path, self._pick_queue.handler)
 
     def _setup_camera_lenses(self) -> None:
         self._perspective_lens = self.cam.node().getLens()
@@ -1278,6 +1287,21 @@ class MapEditor(ShowBase):
         parent.attachNewNode(lines.create()).setLightOff(1)
 
     def _render_field_previews(self, document: MapDocument) -> None:
+        changed = self._field_preview_cache.reconcile(
+            document.id, self.state.field_lifetimes(document)
+        )
+        for field_id in changed:
+            key = (document.id, field_id)
+            root = self._field_scene_roots.get(document.id, {}).pop(field_id, None)
+            if root is not None and not root.isEmpty():
+                root.removeNode()
+            for mapping in (
+                self._field_content_roots, self._field_boundary_roots,
+                self._field_boundary_signatures, self._field_root_picker_nodes,
+                self._field_generated_nodes, self._field_preview_nodes,
+                self._field_collision_nodes,
+            ):
+                mapping.pop(key, None)
         previews = self._field_preview_cache.load_map(self.project_root, document)
         active_ids = {field.instance_id for field in document.fields}
         for map_id, roots in self._field_scene_roots.items():
@@ -1370,6 +1394,7 @@ class MapEditor(ShowBase):
         collision.setIntoCollideMask(0x2)
         collision.addSolid(CollisionSphere(0, 0, 0, max(instance.size)))
         picker = root.attachNewNode(collision)
+        picker.setPythonTag("field-pick-size", instance.size)
         self._field_root_picker_nodes[key] = picker
         self._field_boundary_signatures[key] = signature
 
@@ -1377,13 +1402,20 @@ class MapEditor(ShowBase):
         content = self._field_content_roots.get(key)
         if content is None or content.isEmpty():
             return
+        # Generator output is world-space in the frame captured at Renew, not
+        # in the current (possibly moved/rotated) placement frame.
+        frame = NodePath("field-generation-frame")
+        frame.setPos(*cached.definition.position)
+        frame.setHpr(*cached.definition.rotation_degrees)
         for item in cached.objects:
             if not self.show_field_preview.get() and not self.show_field_collisions.get():
                 break
             definition = load_object_definition(self.project_root, item.asset_id)
             node = content.attachNewNode(f"field-object-{item.instance_id}")
-            node.setPos(self.render, *item.position)
-            node.setHpr(self.render, *item.rotation_degrees)
+            generated = NodePath("generated-transform")
+            generated.setPos(*item.position)
+            generated.setHpr(*item.rotation_degrees)
+            node.setMat(generated.getMat(frame))
             node.setPythonTag("map-instance-id", item.field_id)
             node.setPythonTag("field-preview-content", True)
             self._field_generated_nodes[key].append(node)
@@ -3306,7 +3338,7 @@ class MapEditor(ShowBase):
                 self._refresh_all()
             else:
                 if self._selected_kind == "field" and self.mode == "map":
-                    self._render_map(document)
+                    self._render_map(self.state.get_map(document.id))
                 self._refresh_tree()
                 self._draw_galaxy()
                 self._refresh_selection_heading()
@@ -3993,18 +4025,54 @@ class MapEditor(ShowBase):
         instance_id = self.state.selected_object_id
         if instance_id is None:
             self._focus_camera()
-        elif instance_id in self._visual_nodes and self._scene_root is not None:
+        elif (
+            instance_id in self._visual_nodes
+            and not self._visual_nodes[instance_id].isEmpty()
+            and self._scene_root is not None
+        ):
             self._camera_target = self._visual_nodes[instance_id].getPos(self._scene_root)
         else:
+            field = next(
+                (item for item in document.fields if item.instance_id == instance_id),
+                None,
+            )
             world_object = next(
                 (item for item in document.objects if item.instance_id == instance_id),
                 None,
             )
-            if world_object is not None:
+            highway = next(
+                (item for item in document.highways if item.instance_id == instance_id),
+                None,
+            )
+            gate = next(
+                (
+                    gate
+                    for route in document.highways
+                    for gate in route.gates
+                    if gate.instance_id == instance_id
+                ),
+                None,
+            )
+            if field is not None:
+                self._camera_target = Vec3(*field.position)
+            elif world_object is not None:
                 self._camera_target = Vec3(*world_object.position)
-            else:
-                _highway, gate = self._find_gate(document, instance_id)
+            elif highway is not None and highway.gates:
+                self._camera_target = Vec3(
+                    *highway_rotation_pivot(gate.position for gate in highway.gates)
+                )
+            elif gate is not None:
                 self._camera_target = Vec3(*gate.position)
+            else:
+                self._log(
+                    "camera_focus_target_missing",
+                    instance_id=instance_id,
+                    selected_kind=self._selected_kind,
+                )
+                self.status_var.set(
+                    f"Cannot focus missing map instance: {instance_id}"
+                )
+                return
         if self._camera_mode == "free":
             self._position_free_camera()
         else:
@@ -4039,6 +4107,12 @@ class MapEditor(ShowBase):
         messagebox.showerror("Map Editor", text, parent=self.root)
 
     def _close(self) -> None:
+        asset_editor = self._field_asset_editor
+        if (
+            asset_editor is not None and asset_editor.window.winfo_exists()
+            and not asset_editor.confirm_navigation()
+        ):
+            return
         if not self._commit_inspector_before_selection():
             self._log("close_blocked", reason="inspector_validation_failed")
             return
@@ -4058,13 +4132,17 @@ class MapEditor(ShowBase):
                     return
             else:
                 self._log("close_discarded_unsaved_changes")
+        self._log("teardown_begin", dirty=self.state.is_dirty)
+        self.destroy()
         self._log("session_end", dirty=self.state.is_dirty)
+        self.root.destroy()
+        if self._fault_stream is not None:
+            faulthandler.disable()
+            self._fault_stream.close()
         for handler in tuple(self._logger.handlers):
             handler.flush()
             handler.close()
             self._logger.removeHandler(handler)
-        self.destroy()
-        self.root.destroy()
 
 
 def main() -> None:

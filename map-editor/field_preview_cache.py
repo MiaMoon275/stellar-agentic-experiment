@@ -24,6 +24,24 @@ class FieldPreviewCache:
     def __init__(self) -> None:
         self._maps: dict[str, dict[str, CachedFieldPreview]] = {}
         self._loaded_maps: set[str] = set()
+        self._lifetimes = {}
+        self._archived = {}
+
+    def reconcile(self, map_id: str, lifetimes: dict) -> set[str]:
+        """Swap live caches by placement lifetime; retain snapshots for undo."""
+        old = self._lifetimes.get(map_id, {})
+        previews = self._maps.setdefault(map_id, {})
+        changed = {key for key in old.keys() | lifetimes.keys()
+                   if old.get(key) is not lifetimes.get(key)}
+        for key in changed:
+            cached = previews.pop(key, None)
+            if cached is not None and key in old:
+                self._archived[(map_id, old[key])] = cached
+            restored = self._archived.get((map_id, lifetimes.get(key)))
+            if restored is not None:
+                previews[key] = restored
+        self._lifetimes[map_id] = dict(lifetimes)
+        return changed
 
     def load_map(
         self, project_root: str | Path, document: MapDocument
@@ -56,6 +74,8 @@ class FieldPreviewCache:
     def clear(self) -> None:
         self._maps.clear()
         self._loaded_maps.clear()
+        self._lifetimes.clear()
+        self._archived.clear()
 
     @staticmethod
     def _generate(

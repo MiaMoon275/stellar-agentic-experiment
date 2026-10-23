@@ -165,3 +165,9 @@ The following entries record approved documentation updates. P16 also changed so
 | DOC-041 | `docs/asset-system.md`, `docs/planned-features.md`, `docs/implementation-plan.md` and this document: per-placement object generation settings use `object_max_count` and `object_spacing`; field-area controls retain `object_`/`nebula_` prefixes |
 | DOC-042 | `docs/asset-system.md`, `docs/planned-features.md`, `docs/implementation-plan.md` and this document: P37 target-driven field count, deterministic global/local candidate placement, per-slot asset/scale decisions and bounded practical saturation |
 | DOC-043 | `docs/decisions-and-open-questions.md`: documented unresolved Panda3D geometry-bounds assertion and non-reproducing diagnostic attempts |
+
+### P38.1 native-rendering investigation (2026-10-23)
+
+The reported `graphicsEngine.renderFrame()` stack is a failure location, not a demonstrated cause. The supplied `state/map-editor-logs/editor-20261021T082218.857367Z-22604.jsonl` terminates with `session_end`; it cannot diagnose the later report. Do not attribute it to Tkinter or conflate it with the earlier geometry-bounds assertion without matching evidence.
+
+P38.1's bounded real Tk/WGL smoke opened the map from outside the repository, exercised clean Save, Field Asset Editor open/close and Snap separately with previews on/off, and destroyed Panda cleanly; it did **not** reproduce the native crash. This is not passing native-stability acceptance. Capture the next failure's complete terminal/native header, matching JSONL and sibling `.fault.log` (Python faulthandler, kept open through Panda teardown); obtain a Windows crash dump if the header/stack is insufficient. Dirty-Save stress and human-visible picking/rendering acceptance remain outstanding. No speculative render suppression or broad exception workaround was introduced. See P38.1 in `implementation-plan.md` for exact checks and the unchanged formal-review count.

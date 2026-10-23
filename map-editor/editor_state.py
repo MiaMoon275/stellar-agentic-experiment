@@ -435,6 +435,13 @@ class EditorState:
         self._saved_maps = dict(initial)
         self._history: list[HistoryEntry] = []
         self._history_index = 0
+        # Keep document references alongside tokens (no id reuse). History uses
+        # these immutable documents, so undo restores the same placement lifetime.
+        self._field_lifetimes = {}
+        for document in initial.values():
+            self._field_lifetimes[id(document)] = (
+                document, {item.instance_id: object() for item in document.fields}
+            )
         self.selected_map_ids: tuple[str, ...] = tuple(initial)[:1]
         self.map_selection_anchor_id: str | None = self.selected_map_ids[0] if self.selected_map_ids else None
         self.last_selected_map_id: str | None = self.map_selection_anchor_id
@@ -657,11 +664,25 @@ class EditorState:
             raise ValueError(f"Map {map_id!r} existiert weiterhin im Editorzustand")
         self._saved_maps.pop(map_id, None)
 
+    def field_lifetimes(self, document: MapDocument) -> dict:
+        return dict(self._field_lifetimes[id(document)][1])
+
     def _commit(self, updated: dict[str, MapDocument], label: str) -> None:
         if updated == self._maps:
             return
         validated = validate_map_catalog(self.project_root, updated.values())
         next_maps = {document.id: document for document in validated}
+        for map_id, document in tuple(next_maps.items()):
+            previous = self._maps.get(document.id)
+            tokens = self.field_lifetimes(previous) if previous is not None else {}
+            if document is not previous and id(document) in self._field_lifetimes:
+                document = replace(document)
+                next_maps[map_id] = document
+            self._field_lifetimes[id(document)] = (
+                document,
+                {item.instance_id: tokens.get(item.instance_id, object())
+                 for item in document.fields},
+            )
         self._history = self._history[:self._history_index]
         self._history.append(HistoryEntry(label, dict(self._maps), next_maps))
         self._history_index += 1

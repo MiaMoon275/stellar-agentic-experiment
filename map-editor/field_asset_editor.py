@@ -34,7 +34,11 @@ class FieldAssetEditor:
         self.object_rows: dict[tuple[str, str], list[tuple[tk.StringVar, ...]]] = {}
         self.function_controls: dict[tuple[str, str], Any] = {}
         self.function_frames: dict[str, ttk.LabelFrame] = {}
+        self._baseline = None
+        self._loaded_id = None
         self._build()
+        self.window.protocol("WM_DELETE_WINDOW", self._close)
+        self.window.bind("<Escape>", lambda _event: self._close())
         self.refresh()
 
     def _build(self) -> None:
@@ -91,7 +95,7 @@ class FieldAssetEditor:
         ).grid(row=next_row, column=0, columnspan=2, sticky="ew", pady=5)
         controls = ttk.Frame(body)
         controls.grid(row=next_row + 1, column=0, columnspan=2, sticky="e", pady=5)
-        ttk.Button(controls, text="Cancel", command=self.window.destroy).pack(side="right", padx=3)
+        ttk.Button(controls, text="Cancel", command=self._close).pack(side="right", padx=3)
         ttk.Button(controls, text="Save", command=self._save).pack(side="right", padx=3)
         self._update_function_sections()
 
@@ -142,6 +146,9 @@ class FieldAssetEditor:
         return discover_object_assets(self.project_root)
 
     def refresh(self, selected_id: str | None = None) -> None:
+        if not self.confirm_navigation():
+            return
+        self._baseline = None
         self.asset_ids, errors = discover_field_assets(self.project_root)
         self.asset_list.delete(0, tk.END)
         for identifier in self.asset_ids:
@@ -154,7 +161,7 @@ class FieldAssetEditor:
         elif self.asset_ids and self.asset_list.curselection():
             self._load_asset(self.asset_ids[self.asset_list.curselection()[0]])
         else:
-            self._new()
+            self._reset_new()
         if errors:
             previous = self.error_var.get().strip()
             self.error_var.set("\n".join(filter(None, (previous, *errors))))
@@ -162,7 +169,48 @@ class FieldAssetEditor:
     def _select_asset(self, _event=None) -> None:
         selection = self.asset_list.curselection()
         if selection:
-            self._load_asset(self.asset_ids[selection[0]])
+            target = self.asset_ids[selection[0]]
+            if target == self._loaded_id:
+                return
+            if self.confirm_navigation():
+                self._load_asset(target)
+            else:
+                self.asset_list.selection_clear(0, tk.END)
+                if self._loaded_id in self.asset_ids:
+                    self.asset_list.selection_set(self.asset_ids.index(self._loaded_id))
+
+    def _snapshot(self):
+        # Capture raw inputs, including invalid numbers and disabled controls.
+        def value(control):
+            if isinstance(control, dict):
+                return tuple((key, value(item)) for key, item in control.items())
+            return control.get()
+        controls = tuple(
+            (key, value(control)) for key, control in self.function_controls.items()
+            if key not in self.object_rows
+        )
+        rows = tuple((key, tuple(tuple(var.get() for var in row) for row in rows))
+                     for key, rows in self.object_rows.items())
+        return (self.id_var.get(), self.name_var.get(),
+                tuple((key, var.get()) for key, var in self.function_vars.items()),
+                controls, rows)
+
+    def confirm_navigation(self) -> bool:
+        if self._baseline is None or self._snapshot() == self._baseline:
+            return True
+        choice = messagebox.askyesnocancel(
+            "Unsaved field asset", "Save field asset changes before continuing?",
+            parent=self.window,
+        )
+        if choice is None:
+            return False
+        return self._save() if choice else True
+
+    def _close(self) -> bool:
+        if not self.confirm_navigation():
+            return False
+        self.window.destroy()
+        return True
 
     def _load_asset(self, asset_id: str) -> None:
         path = self.project_root / "assets" / "fields" / asset_id / "field.json"
@@ -194,10 +242,20 @@ class FieldAssetEditor:
                             variable.set(str(color.get(channel, 0.5)))
             self.error_var.set("")
             self._update_function_sections()
+            self._loaded_id = asset_id
+            self._baseline = self._snapshot()
+            self.asset_list.selection_clear(0, tk.END)
+            if asset_id in self.asset_ids:
+                self.asset_list.selection_set(self.asset_ids.index(asset_id))
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.error_var.set(f"Could not load '{asset_id}': {error}")
 
     def _new(self) -> None:
+        if not self.confirm_navigation():
+            return
+        self._reset_new()
+
+    def _reset_new(self) -> None:
         self.asset_list.selection_clear(0, tk.END)
         used = set(self.asset_ids)
         base, suffix = "new_field", 2
@@ -222,6 +280,8 @@ class FieldAssetEditor:
                         variable.set("0.5")
         self.error_var.set("")
         self._update_function_sections()
+        self._loaded_id = None
+        self._baseline = self._snapshot()
 
     def _clear_object_rows(self, identifier: str, key: str) -> None:
         rows = self.function_controls[(identifier, key)]
@@ -309,9 +369,8 @@ class FieldAssetEditor:
             functions[identifier] = payload
         return functions
 
-    def _save(self) -> None:
-        selected = self.asset_list.curselection()
-        previous_id = self.asset_ids[selected[0]] if selected else None
+    def _save(self) -> bool:
+        previous_id = self._loaded_id
         try:
             save_field_asset_atomic(
                 self.project_root, self.id_var.get(), self.name_var.get(),
@@ -320,11 +379,15 @@ class FieldAssetEditor:
             )
         except (AssetLoadError, OSError, ValueError, TypeError) as error:
             self.error_var.set(str(error))
-            return
+            return False
+        self._baseline = self._snapshot()
         self.on_saved()
         self.refresh(self.id_var.get())
+        return True
 
     def _delete(self) -> None:
+        if not self.confirm_navigation():
+            return
         selected = self.asset_list.curselection()
         if not selected:
             return
@@ -343,6 +406,7 @@ class FieldAssetEditor:
             self.error_var.set(str(error))
             return
         self.on_saved()
+        self._baseline = None
         self.refresh()
 
 
