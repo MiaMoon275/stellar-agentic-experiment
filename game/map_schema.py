@@ -292,7 +292,7 @@ def _parse_fields(
         )
         object_area = _normalized_fraction(
             value.get("object_area", 0.75), f"{context}.object_area",
-            allow_zero=False,
+            allow_zero=False, minimum=0.1, allow_one=True,
         )
         nebula_intensity_area = _normalized_fraction(
             value.get("nebula_intensity_area", 0.7),
@@ -417,16 +417,31 @@ def _nonnegative_number(value: Any, context: str) -> float:
 
 
 def _normalized_fraction(
-    value: Any, context: str, allow_zero: bool
+    value: Any,
+    context: str,
+    allow_zero: bool,
+    minimum: float = 0.0,
+    allow_one: bool = False,
 ) -> float:
-    if not _is_finite_number(value) or not 0.0 <= value < 1.0:
-        raise MapSchemaError(f"{context} muss im Bereich 0 bis kleiner 1 liegen")
+    if not _is_finite_number(value):
+        raise MapSchemaError(f"{context} muss eine endliche Zahl sein")
+    upper_bound_valid = value <= 1.0 if allow_one else value < 1.0
+    if value < minimum or (not allow_zero and value == 0.0) or not upper_bound_valid:
+        upper_bound = "1" if allow_one else "kleiner 1"
+        raise MapSchemaError(
+            f"{context} muss im Bereich {minimum} bis {upper_bound} liegen"
+        )
     fixed = int(
         (Decimal(str(value)) * 1_000_000).to_integral_value(
             rounding=ROUND_FLOOR
         )
     )
-    if fixed >= 1_000_000 or (not allow_zero and fixed <= 0):
+    if (
+        fixed > 1_000_000
+        or (fixed == 1_000_000 and not allow_one)
+        or (not allow_zero and fixed <= 0)
+        or fixed / 1_000_000 < minimum
+    ):
         raise MapSchemaError(f"{context} liegt außerhalb der unterstützten Genauigkeit")
     return fixed / 1_000_000
 

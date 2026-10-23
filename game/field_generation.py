@@ -196,12 +196,12 @@ def instantiate_field(asset: FieldAsset, instance: MapFieldInstance) -> FieldDef
             "object_spacing muss in der Map-Field-Instanz angegeben sein"
         )
     object_area = _decimal_number(instance.object_area, "object_area")
-    if not 0 < object_area < 1:
-        raise FieldDefinitionError("object_area muss größer als 0 und kleiner als 1 sein")
+    if not Decimal("0.1") <= object_area <= Decimal("1"):
+        raise FieldDefinitionError("object_area muss zwischen 0.1 und 1 liegen")
     object_area_fixed = int(
         (object_area * _RANDOM_SCALE).to_integral_value(rounding=ROUND_FLOOR)
     )
-    if not 0 < object_area_fixed < _RANDOM_SCALE:
+    if not 100_000 <= object_area_fixed <= _RANDOM_SCALE:
         raise FieldDefinitionError("object_area liegt außerhalb der unterstützten Genauigkeit")
     nebula_intensity_area = _decimal_number(
         instance.nebula_intensity_area, "nebula_intensity_area"

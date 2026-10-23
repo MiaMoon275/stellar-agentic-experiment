@@ -167,13 +167,28 @@ class FieldGenerationTests(unittest.TestCase):
             high_falloff_start.nebula_intensity_area, Decimal("0.999999")
         )
 
+        for value in (0.1, 1.0):
+            with self.subTest(object_area=value):
+                endpoint_field = self._field(instance_updates={
+                    "object_area": value,
+                    "object_max_count": 8,
+                    "size": (120.0, 80.0, 60.0),
+                })
+                self.assertEqual(
+                    endpoint_field.object_area, Decimal(str(value))
+                )
+
         for key, value in (
             ("object_max_count", 0),
             ("object_max_count", True),
             ("object_spacing", -1),
             ("object_area", 0),
-            ("object_area", 1),
-            ("object_area", 0.0000001),
+            ("object_area", 0.099999),
+            ("object_area", 1.000001),
+            ("object_area", float("nan")),
+            ("object_area", float("inf")),
+            ("object_area", float("-inf")),
+            ("object_area", True),
             ("nebula_intensity_area", -0.1),
             ("nebula_intensity_area", 1),
         ):
@@ -214,6 +229,49 @@ class FieldGenerationTests(unittest.TestCase):
                 normalized_radius + body_radius / minimum_axis,
                 float(field.object_area) + 0.0001,
             )
+
+    def test_object_area_endpoints_generate_deterministic_contained_bodies(self):
+        for object_area in (0.1, 1.0):
+            for rotation, size in (
+                ((0.0, 0.0, 0.0), (80.0, 80.0, 80.0)),
+                ((0.0, 0.0, 0.0), (120.0, 80.0, 60.0)),
+                ((25.0, -10.0, 5.0), (120.0, 80.0, 60.0)),
+            ):
+                with self.subTest(object_area=object_area, rotation=rotation):
+                    field = self._field(instance_updates={
+                        "object_area": object_area,
+                        "object_max_count": 8,
+                        "object_spacing": 0.0,
+                        "rotation_degrees": rotation,
+                        "size": size,
+                    })
+                    generated = generate_field_objects(
+                        field, self._object_assets()
+                    )
+                    self.assertGreater(len(generated), 0)
+                    self.assertEqual(
+                        generated,
+                        generate_field_objects(field, self._object_assets()),
+                    )
+
+                    orientation = LQuaternionf()
+                    orientation.setHpr(Vec3(*rotation))
+                    inverse = orientation.conjugate()
+                    minimum_axis = min(field.size)
+                    for item in generated:
+                        local = inverse.xform(Vec3(*(
+                            item.position[axis] - field.position[axis]
+                            for axis in range(3)
+                        )))
+                        normalized_radius = sum(
+                            (local[axis] / field.size[axis]) ** 2
+                            for axis in range(3)
+                        ) ** 0.5
+                        body_radius = 2.0 * item.scale_multiplier + 0.002
+                        self.assertLessEqual(
+                            normalized_radius + body_radius / minimum_axis,
+                            object_area + 0.0001,
+                        )
 
     def test_zero_rotation_preserves_coordinates(self):
         for point in ((1000, 0, 0), (0, 1000, 0), (0, 0, 1000), (1234, -5678, 9012)):

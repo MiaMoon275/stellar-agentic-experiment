@@ -454,7 +454,7 @@ Entry above the Highway's `max_speed` decreases linearly from the entry tangenti
 - **Definition of done:** The target-driven layout is practically dense without weakening collision, containment or Highway invariants. Identical complete inputs reproduce every field's complete logical output exactly, independent of field order and scheduling. Tests demonstrate low-count spread, high-count filling, mixed-size fairness and bounded deterministic saturation; directly related docs describe the contract and intentional generator-version changes. No editor integration or unsupported ship-corridor guarantee is included. Close within three formal review rounds.
 
 ## P37.1 - Full-field object-area contract
-- **Status:** Planned; required before P38 starts.
+- **Status:** Implemented; 26 focused schema/generator tests, the field runtime integration test and `python -B main.py --validate` pass. Checks cover inclusive endpoints, explicit `1.0` round-trip, deterministic placements and full-body containment. Review counter: 0/3.
 - **Goal:** Extend the shared map-field and generator contract so `object_area` accepts every value from `0.1` through `1.0`, inclusive. A value of `1.0` makes the complete field ellipsoid available to object placement while keeping every complete collision body inside that ellipsoid.
 - **Owner:** Panda3D Architecture & Integration Engineer, coordinating field placement invariants with Ship & Gameplay Systems.
 - **Relevant documents:** [Asset Systems](asset-system.md), [Map Editor](map-editor.md), [Architecture](architecture.md), [Quality and Acceptance](quality-and-acceptance.md), [Decisions and Open Questions](decisions-and-open-questions.md).

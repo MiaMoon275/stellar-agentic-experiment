@@ -152,6 +152,16 @@ class MapSchemaTests(unittest.TestCase):
         self.assertEqual(field.nebula_intensity_area, 0.7)
         self.assertEqual(parse_map_document(serialize_map_document(document)), document)
 
+        for object_area in (0.1, 1.0):
+            endpoint_data = copy.deepcopy(data)
+            endpoint_data["fields"][0]["object_area"] = object_area
+            endpoint_document = parse_map_document(endpoint_data)
+            self.assertEqual(endpoint_document.fields[0].object_area, object_area)
+            self.assertEqual(
+                parse_map_document(serialize_map_document(endpoint_document)),
+                endpoint_document,
+            )
+
         data["fields"][0] = {
             "instance_id": "belt_instance",
             "asset_id": "asteroid_belt",
@@ -174,9 +184,12 @@ class MapSchemaTests(unittest.TestCase):
             ("object_max_count", 0),
             ("object_max_count", True),
             ("object_spacing", -1),
-            ("object_area", 0),
-            ("object_area", 1),
-            ("object_area", 0.0000001),
+            ("object_area", 0.099999),
+            ("object_area", 1.000001),
+            ("object_area", float("nan")),
+            ("object_area", float("inf")),
+            ("object_area", float("-inf")),
+            ("object_area", True),
             ("nebula_intensity_area", -0.1),
             ("nebula_intensity_area", 1),
         ):
