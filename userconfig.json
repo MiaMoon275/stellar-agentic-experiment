@@ -1,12 +1,12 @@
 {
-  "auto_level_enabled": true,
+  "auto_level_enabled": false,
   "auto_level_toggle_key": "num_lock",
   "travel_toggle_key": "t",
   "emergency_stop_key": "c",
   "panel_opacity": 0.8,
-  "resolution_width": 1280,
-  "resolution_height": 800,
-  "window_mode": "windowed",
+  "resolution_width": 1920,
+  "resolution_height": 1080,
+  "window_mode": "fullscreen",
   "ui_scale": 0.5,
   "text_scale": 1.0,
   "nebula_enabled": true

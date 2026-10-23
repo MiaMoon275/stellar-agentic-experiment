@@ -39,8 +39,8 @@
     {
       "instance_id": "highway_001",
       "gate_asset_id": "gate_placeholder",
-      "max_speed": 800.0,
-      "acceleration": 20.0,
+      "max_speed": 1000.0,
+      "acceleration": 100.0,
       "gate_straight_length": 6.5,
       "curve_strength": 1.0,
       "additional_arcs": 0,
