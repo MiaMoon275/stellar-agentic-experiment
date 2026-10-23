@@ -3,7 +3,7 @@
   "name": "Lila Asteroidennebel",
   "asset_type": "field",
   "schema_version": 1,
-  "max_count": 1500,
+  "max_count": 500,
   "functions": {
     "objects": {
       "spacing": 3,

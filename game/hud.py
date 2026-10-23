@@ -21,6 +21,7 @@ from panda3d.core import (
 )
 
 from game.damage import DamageableState
+from game.obj_pipeline import load_texture_cached
 from game.target_system import TargetObject
 
 
@@ -252,7 +253,7 @@ class StatusHud:
     def _load_texture(loader, path: Path):
         if not path.is_file():
             raise FileNotFoundError(f"HUD-Textur fehlt: {path}")
-        texture = loader.loadTexture(Filename.fromOsSpecific(str(path)))
+        texture = load_texture_cached(loader, path)
         if texture is None:
             raise RuntimeError(f"HUD-Textur konnte nicht geladen werden: {path}")
         return texture

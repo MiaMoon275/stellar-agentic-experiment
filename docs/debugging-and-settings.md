@@ -15,12 +15,15 @@ Normal settings control usability and presentation. Debug tools expose technical
 Every number must come from actual runtime state. If a measurement/status source does not exist, show “unavailable”. Do not present an estimate as an exact simulation value.
 The F11 overlay is read-only; opening or updating it must not change flight state.
 
+## Runtime tracebacks
+The runtime enables Python's `faulthandler` at startup and prints full tracebacks for errors handled by its entry point. Start it from a terminal to see the output. For fatal signals such as `SIGABRT`, `faulthandler` may print the active Python frames; it does not provide a native Panda3D C++ stack trace, and a native assertion may terminate without passing through Python's exception handler.
+
 ## Normal settings
 Keep the initial set small and safe: mouse sensitivity, HUD scale, and audio volume only if audio exists. Bound sensitivity and UI scale and apply them immediately. Do not show audio options before audio is implemented.
 
 The root `userconfig.json` is the editable controls/settings file. It configures whether mouse-release horizon recovery starts enabled, the key that toggles recovery at runtime (`num_lock` by default), the travel toggle (`t`) and emergency stop (`c`). It also stores joystick opacity from 0.0 to 1.0 and visual scale from 0.5 to 2.0. Joystick scale affects only the indicator presentation; mouse input normalization and maximum turn rate remain unchanged. Startup display options are `resolution_width` (640-7680), `resolution_height` (360-4320), `window_mode` (`fullscreen`, `windowed` or `borderless`), independent `ui_scale`/`text_scale` values (0.5-2.0), and HUD `panel_opacity` (0.0-1.0). `nebula_enabled` enables or disables the bounded raymarched field cloud and defaults to `true`. Invalid or missing values use defaults; display settings are applied before Panda3D creates the window.
 
-The root `video_settings.json` controls only VSync. Set `vsync` to `true` to enable Panda3D's `sync-video`; it defaults to `false` when the file or value is missing or invalid. The setting is applied before the graphics window is created.
+The root `video_settings.json` controls VSync and field presentation. Set `vsync` to `true` to enable Panda3D's `sync-video`; it defaults to `false` when the file or value is missing or invalid. `field_visibility_distance` sets the maximum camera distance in meters at which generated field objects are presented (250-100000; default 5000). `field_lod_enabled` enables a low-polygon distant representation (default `true`); when enabled, field objects switch to it at 35% of the configured visibility distance. Disabling LOD keeps the full model visible until it is culled at the configured distance. Missing or invalid values use these defaults. All video settings are applied/read before the graphics window is created.
 
 ## Test parameters
 Tests may adjust normal/travel speed or collision visualization if values are validated, show units and can be reset to documented defaults. Changing a parameter is an explicit debug action; it must not take effect each frame or merely by opening the window. Initial movement values are in [Flight Controls and Camera](flight-controls-and-camera.md).

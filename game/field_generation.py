@@ -14,6 +14,7 @@ from game.map_schema import MapFieldInstance
 FIELD_GENERATOR_VERSION = 2
 _COORDINATE_UNITS_PER_METER = 1000
 _RANDOM_SCALE = 1_000_000
+_HIGHWAY_INDEX_CELL_MM = 100_000
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
 
@@ -206,6 +207,21 @@ def generate_field_objects(
     count = estimate_field_object_count(field)
     if not count:
         return ()
+    maximum_object_radius_mm = max(
+        (
+            _meter_to_mm(
+                Decimal(str(object_definitions[choice.asset_id].configs["collision_radius"]))
+                * Decimal(str(object_definitions[choice.asset_id].configs["scale"]))
+                * choice.maximum_scale
+            )
+            for choice in field.object_choices
+            if choice.asset_id in object_definitions
+        ),
+        default=0,
+    )
+    highway_index = _build_highway_segment_index(
+        highways, maximum_object_radius_mm
+    )
     generated = []
     for slot in range(count):
         placement_rng = _stream(field.seed, field.id, f"slot:{slot}:position")
@@ -230,7 +246,9 @@ def generate_field_objects(
             * Decimal(str(definition.configs["scale"]))
             * Decimal(scale_multiplier) / Decimal(_RANDOM_SCALE)
         )
-        if _inside_highway_corridor(position, collision_radius, highways):
+        if _inside_highway_corridor(
+            position, collision_radius, highways, highway_index
+        ):
             continue
         rotation_rng = _stream(field.seed, field.id, f"slot:{slot}:rotation")
         heading_offset = rotation_rng.below(360_000) - 180_000
@@ -372,33 +390,73 @@ def _inside_highway_corridor(
     point: tuple[int, int, int],
     object_radius_mm: int,
     highways: tuple[tuple[tuple[tuple[int, int, int], ...], int], ...],
+    segment_index: Mapping[
+        tuple[int, int, int], tuple[tuple[tuple[int, int, int], tuple[int, int, int], int], ...]
+    ] | None = None,
 ) -> bool:
+    segments = (
+        segment_index.get(tuple(value // _HIGHWAY_INDEX_CELL_MM for value in point), ())
+        if segment_index is not None
+        else tuple(
+            (start, end, passage_radius_mm)
+            for samples, passage_radius_mm in highways
+            for start, end in zip(samples, samples[1:])
+        )
+    )
+    for start, end, passage_radius_mm in segments:
+        vector = tuple(end[index] - start[index] for index in range(3))
+        offset = tuple(point[index] - start[index] for index in range(3))
+        length_squared = sum(value * value for value in vector)
+        if not length_squared:
+            continue
+        dot = sum(offset[index] * vector[index] for index in range(3))
+        clearance = passage_radius_mm + object_radius_mm
+        if dot <= 0:
+            distance_squared = sum(value * value for value in offset)
+            if distance_squared < clearance * clearance:
+                return True
+        elif dot >= length_squared:
+            tail = tuple(point[index] - end[index] for index in range(3))
+            if sum(value * value for value in tail) < clearance * clearance:
+                return True
+        else:
+            cross = (
+                offset[1] * vector[2] - offset[2] * vector[1],
+                offset[2] * vector[0] - offset[0] * vector[2],
+                offset[0] * vector[1] - offset[1] * vector[0],
+            )
+            if sum(value * value for value in cross) < clearance * clearance * length_squared:
+                return True
+    return False
+
+
+def _build_highway_segment_index(
+    highways: tuple[tuple[tuple[tuple[int, int, int], ...], int], ...],
+    maximum_object_radius_mm: int,
+) -> Mapping[
+    tuple[int, int, int], tuple[tuple[tuple[int, int, int], tuple[int, int, int], int], ...]
+]:
+    buckets: dict[
+        tuple[int, int, int],
+        list[tuple[tuple[int, int, int], tuple[int, int, int], int]],
+    ] = {}
     for samples, passage_radius_mm in highways:
         for start, end in zip(samples, samples[1:]):
-            vector = tuple(end[index] - start[index] for index in range(3))
-            offset = tuple(point[index] - start[index] for index in range(3))
-            length_squared = sum(value * value for value in vector)
-            if not length_squared:
-                continue
-            dot = sum(offset[index] * vector[index] for index in range(3))
-            clearance = passage_radius_mm + object_radius_mm
-            if dot <= 0:
-                distance_squared = sum(value * value for value in offset)
-                if distance_squared < clearance * clearance:
-                    return True
-            elif dot >= length_squared:
-                tail = tuple(point[index] - end[index] for index in range(3))
-                if sum(value * value for value in tail) < clearance * clearance:
-                    return True
-            else:
-                cross = (
-                    offset[1] * vector[2] - offset[2] * vector[1],
-                    offset[2] * vector[0] - offset[0] * vector[2],
-                    offset[0] * vector[1] - offset[1] * vector[0],
-                )
-                if sum(value * value for value in cross) < clearance * clearance * length_squared:
-                    return True
-    return False
+            segment = (start, end, passage_radius_mm)
+            margin = passage_radius_mm + maximum_object_radius_mm
+            minimum_cells = tuple(
+                (min(start[axis], end[axis]) - margin) // _HIGHWAY_INDEX_CELL_MM
+                for axis in range(3)
+            )
+            maximum_cells = tuple(
+                (max(start[axis], end[axis]) + margin) // _HIGHWAY_INDEX_CELL_MM
+                for axis in range(3)
+            )
+            for x_cell in range(minimum_cells[0], maximum_cells[0] + 1):
+                for y_cell in range(minimum_cells[1], maximum_cells[1] + 1):
+                    for z_cell in range(minimum_cells[2], maximum_cells[2] + 1):
+                        buckets.setdefault((x_cell, y_cell, z_cell), []).append(segment)
+    return {key: tuple(value) for key, value in buckets.items()}
 
 
 def _weighted_choice(

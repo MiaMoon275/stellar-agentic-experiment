@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from pathlib import Path
 from typing import Sequence
 
@@ -24,6 +25,79 @@ class ModelLoadError(RuntimeError):
     """A model or one of its required material resources could not be loaded."""
 
 
+@lru_cache(maxsize=256)
+def _read_text_file(path: str, modified_ns: int, size: int) -> str:
+    del modified_ns, size
+    return Path(path).read_text(encoding="utf-8-sig")
+
+
+@lru_cache(maxsize=128)
+def _parse_obj_file(
+    path: str, modified_ns: int, size: int
+) -> tuple[list[Vec3], list[tuple[int, int, int]], list[tuple[tuple[float, float] | None, ...]]]:
+    source = _read_text_file(path, modified_ns, size)
+    return parse_obj_data(source)
+
+
+@lru_cache(maxsize=128)
+def _cached_mesh(
+    path: str,
+    modified_ns: int,
+    size: int,
+) -> tuple[GeomNode, Vec3]:
+    vertices, triangles, triangle_uvs = _parse_obj_file(path, modified_ns, size)
+    mesh = make_mesh(vertices, triangles, triangle_uvs)
+    bounds_min = Vec3(
+        min(vertex.x for vertex in vertices),
+        min(vertex.y for vertex in vertices),
+        min(vertex.z for vertex in vertices),
+    )
+    bounds_max = Vec3(
+        max(vertex.x for vertex in vertices),
+        max(vertex.y for vertex in vertices),
+        max(vertex.z for vertex in vertices),
+    )
+    return mesh, (bounds_min + bounds_max) * 0.5
+
+
+_TEXTURE_CACHE: dict[tuple[int, str], tuple[object, Texture]] = {}
+
+
+def load_texture_cached(loader: object, texture_path: Path) -> Texture | None:
+    """Load a texture once for a Panda loader and resolved resource path."""
+    texture_path = texture_path.resolve()
+    cache_key = (id(loader), str(texture_path))
+    cached_texture = _TEXTURE_CACHE.get(cache_key)
+    if cached_texture is not None and cached_texture[0] is loader:
+        return cached_texture[1]
+    texture = loader.loadTexture(Filename.fromOsSpecific(str(texture_path)))
+    if texture is not None:
+        _TEXTURE_CACHE[cache_key] = (loader, texture)
+    return texture
+
+
+def clear_texture_cache(loader: object) -> None:
+    for cache_key, cached in tuple(_TEXTURE_CACHE.items()):
+        if cached[0] is loader:
+            del _TEXTURE_CACHE[cache_key]
+
+
+def load_obj_data(
+    model_path: Path,
+) -> tuple[list[Vec3], list[tuple[int, int, int]], list[tuple[tuple[float, float] | None, ...]]]:
+    """Read and parse a model through the shared immutable-source cache."""
+    model_path = model_path.resolve()
+    metadata = model_path.stat()
+    return _parse_obj_file(str(model_path), metadata.st_mtime_ns, metadata.st_size)
+
+
+def resolve_obj_diffuse_texture(model_path: Path) -> Path:
+    model_path = model_path.resolve()
+    metadata = model_path.stat()
+    source = _read_text_file(str(model_path), metadata.st_mtime_ns, metadata.st_size)
+    return find_diffuse_texture(model_path, source)
+
+
 def load_obj_model(
     loader: object,
     parent: NodePath,
@@ -34,8 +108,10 @@ def load_obj_model(
     """Load one bundled OBJ and its selected or MTL-referenced diffuse texture."""
     model_path = model_path.resolve()
     try:
-        source = model_path.read_text(encoding="utf-8-sig")
-        vertices, triangles, triangle_uvs = parse_obj_data(source)
+        model_stat = model_path.stat()
+        model_key = str(model_path)
+        source = _read_text_file(model_key, model_stat.st_mtime_ns, model_stat.st_size)
+        mesh, center = _cached_mesh(model_key, model_stat.st_mtime_ns, model_stat.st_size)
         texture_path = (
             diffuse_texture_path.resolve()
             if diffuse_texture_path is not None
@@ -47,7 +123,7 @@ def load_obj_model(
         raise ModelLoadError(f"Modellressource {model_path} ist ungültig: {error}") from error
 
     try:
-        texture = loader.loadTexture(Filename.fromOsSpecific(str(texture_path)))
+        texture = load_texture_cached(loader, texture_path)
     except (OSError, RuntimeError) as error:
         raise ModelLoadError(f"Textur {texture_path} für Modell {model_path} konnte nicht geladen werden: {error}") from error
     if texture is None:
@@ -58,28 +134,107 @@ def load_obj_model(
     texture.setMagfilter(Texture.FTLinear)
     texture.setAnisotropicDegree(8)
 
-    try:
-        mesh = make_mesh(vertices, triangles, triangle_uvs)
-    except ValueError as error:
-        raise ModelLoadError(f"Geometrie in {model_path} konnte nicht aufgebaut werden: {error}") from error
-    model_node = parent.attachNewNode(mesh)
-    model_node.setName(name)
+    model_node = parent.attachNewNode(name)
+    model_node.attachNewNode(mesh)
     model_node.setColor(0.92, 0.96, 0.9, 1)
     model_node.setTexture(texture, 1)
     model_node.setTwoSided(True)
-
-    bounds_min = Vec3(
-        min(vertex.x for vertex in vertices),
-        min(vertex.y for vertex in vertices),
-        min(vertex.z for vertex in vertices),
-    )
-    bounds_max = Vec3(
-        max(vertex.x for vertex in vertices),
-        max(vertex.y for vertex in vertices),
-        max(vertex.z for vertex in vertices),
-    )
-    center = (bounds_min + bounds_max) * 0.5
     return model_node, center, texture_path
+
+
+def load_low_detail_model(
+    parent: NodePath,
+    model_path: Path,
+    name: str,
+    center: Vec3,
+    diffuse_texture: Texture,
+) -> NodePath:
+    """Attach a cached, low-polygon octahedral proxy for distant field objects."""
+    model_path = model_path.resolve()
+    try:
+        metadata = model_path.stat()
+        vertices, _, _ = _parse_obj_file(
+            str(model_path), metadata.st_mtime_ns, metadata.st_size
+        )
+        bounds_min = Vec3(
+            min(vertex.x for vertex in vertices),
+            min(vertex.y for vertex in vertices),
+            min(vertex.z for vertex in vertices),
+        )
+        bounds_max = Vec3(
+            max(vertex.x for vertex in vertices),
+            max(vertex.y for vertex in vertices),
+            max(vertex.z for vertex in vertices),
+        )
+        low_mesh = _cached_low_mesh(
+            str(model_path), metadata.st_mtime_ns, metadata.st_size,
+            tuple(bounds_min), tuple(bounds_max),
+        )
+    except (OSError, ValueError) as error:
+        raise ModelLoadError(
+            f"Niedrigdetailmodell {model_path} konnte nicht aufgebaut werden: {error}"
+        ) from error
+    model_node = parent.attachNewNode(name)
+    model_node.attachNewNode(low_mesh)
+    model_node.setPos(-center)
+    model_node.setColor(0.92, 0.96, 0.9, 1)
+    model_node.setTexture(diffuse_texture, 1)
+    model_node.setTwoSided(True)
+    return model_node
+
+
+@lru_cache(maxsize=128)
+def _cached_low_mesh(
+    path: str,
+    modified_ns: int,
+    size: int,
+    minimum: tuple[float, float, float],
+    maximum: tuple[float, float, float],
+) -> GeomNode:
+    del path, modified_ns, size
+    bounds_min = Vec3(*minimum)
+    bounds_max = Vec3(*maximum)
+    center = (bounds_min + bounds_max) * 0.5
+    radii = (bounds_max - bounds_min) * 0.5
+    directions = (
+        Vec3(1, 0, 0), Vec3(-1, 0, 0), Vec3(0, 1, 0),
+        Vec3(0, -1, 0), Vec3(0, 0, 1), Vec3(0, 0, -1),
+    )
+    points = tuple(
+        center + Vec3(direction.x * radii.x, direction.y * radii.y, direction.z * radii.z)
+        for direction in directions
+    )
+    faces = (
+        (4, 0, 2), (4, 2, 1), (4, 1, 3), (4, 3, 0),
+        (5, 2, 0), (5, 1, 2), (5, 3, 1), (5, 0, 3),
+    )
+    vertex_data = GeomVertexData(
+        "field-low-detail", GeomVertexFormat.getV3n3t2(), Geom.UHStatic
+    )
+    vertex_writer = GeomVertexWriter(vertex_data, "vertex")
+    normal_writer = GeomVertexWriter(vertex_data, "normal")
+    texcoord_writer = GeomVertexWriter(vertex_data, "texcoord")
+    triangles = GeomTriangles(Geom.UHStatic)
+    row = 0
+    for face in faces:
+        face_points = tuple(points[index] for index in face)
+        normal = (face_points[1] - face_points[0]).cross(face_points[2] - face_points[0])
+        normal.normalize()
+        for point in face_points:
+            vertex_writer.addData3(point)
+            normal_writer.addData3(normal)
+            texcoord_writer.addData2f(
+                0.5 + math.atan2(point.y - center.y, point.x - center.x) / (2.0 * math.pi),
+                0.5 + (point.z - center.z) / max(2.0 * radii.z, 1e-6),
+            )
+        triangles.addVertices(row, row + 1, row + 2)
+        triangles.closePrimitive()
+        row += 3
+    geometry = Geom(vertex_data)
+    geometry.addPrimitive(triangles)
+    node = GeomNode("field-low-detail")
+    node.addGeom(geometry)
+    return node
 
 
 def find_diffuse_texture(model_path: Path, source: str) -> Path:
@@ -95,7 +250,10 @@ def find_diffuse_texture(model_path: Path, source: str) -> Path:
     material_path = libraries[0].resolve()
     if not material_path.is_file():
         raise FileNotFoundError(f"MTL-Datei fehlt: {material_path}")
-    material_source = material_path.read_text(encoding="utf-8-sig")
+    material_stat = material_path.stat()
+    material_source = _read_text_file(
+        str(material_path), material_stat.st_mtime_ns, material_stat.st_size
+    )
     texture_references = []
     for raw_line in material_source.splitlines():
         fields = raw_line.partition("#")[0].split()

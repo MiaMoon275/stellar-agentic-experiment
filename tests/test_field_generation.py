@@ -6,6 +6,8 @@ from panda3d.core import LQuaternionf, NodePath, Vec3
 
 from game.field_generation import (
     FieldDefinitionError,
+    _build_highway_segment_index,
+    _inside_highway_corridor,
     _rotate_fixed,
     generate_field_objects,
     instantiate_field,
@@ -160,6 +162,30 @@ class FieldGenerationTests(unittest.TestCase):
         for item in objects:
             x, y, z = (round(value * 1000) for value in item.position)
             self.assertGreaterEqual(y * y + z * z, 7_000 * 7_000)
+
+    def test_highway_spatial_index_matches_full_corridor_scan(self):
+        highways = (
+            (
+                tuple((value * 1000, value * 500, value * -250) for value in range(-40, 41)),
+                5000,
+            ),
+        )
+        index = _build_highway_segment_index(highways, 3000)
+        points = (
+            (0, 0, 0),
+            (9000, 4500, -2250),
+            (12_000, 0, 0),
+            (0, 9_000, 0),
+            (110_000, 110_000, 110_000),
+            (-39_000, -19_500, 9750),
+        )
+        for point in points:
+            for radius in (0, 1000, 3000):
+                with self.subTest(point=point, radius=radius):
+                    self.assertEqual(
+                        _inside_highway_corridor(point, radius, highways),
+                        _inside_highway_corridor(point, radius, highways, index),
+                    )
 
     def test_invalid_field_contract_is_rejected(self):
         instance = MapFieldInstance(

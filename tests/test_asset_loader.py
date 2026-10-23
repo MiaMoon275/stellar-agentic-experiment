@@ -15,11 +15,27 @@ from game.asset_loader import (
     highway_ship_access_allowed,
     load_map_definition,
     load_weapon_effect_definition,
+    _read_json,
+    _read_json_cached,
 )
 from game.scales import default_highway_gate_straight_length
 
 
 class AssetLoaderTests(unittest.TestCase):
+    def test_reuses_cached_json_file_content_without_sharing_mutable_values(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "definition.json"
+            path.write_text('{"nested": {"value": 1}}', encoding="utf-8")
+            _read_json_cached.cache_clear()
+
+            first = _read_json(path)
+            first["nested"]["value"] = 2
+            second = _read_json(path)
+
+            self.assertEqual(second, {"nested": {"value": 1}})
+            self.assertEqual(_read_json_cached.cache_info().misses, 1)
+            self.assertEqual(_read_json_cached.cache_info().hits, 1)
+
     @staticmethod
     def _copy_gate_fixture(root: Path) -> tuple[Path, Path]:
         source_root = Path(__file__).resolve().parents[1]

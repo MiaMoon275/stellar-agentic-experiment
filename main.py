@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import sys
+import traceback
 
 from game.asset_loader import AssetLoadError
 from game.obj_pipeline import ModelLoadError
@@ -12,6 +14,7 @@ from game.ship_assembly import AssemblyError
 
 
 def main() -> int:
+    faulthandler.enable(file=sys.stderr, all_threads=True)
     parser = argparse.ArgumentParser(description="SpaceGamePrototype Panda3D test runtime")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -39,7 +42,8 @@ def main() -> int:
         runtime.run()
         return 0
     except (AssetLoadError, AssemblyError, ModelLoadError, OSError, RuntimeError, AssertionError) as error:
-        print(f"Runtime-Fehler: {error}", file=sys.stderr)
+        print("Runtime-Fehler:", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
         return 1
     finally:
         if runtime is not None:

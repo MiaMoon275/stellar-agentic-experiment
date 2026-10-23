@@ -7,7 +7,6 @@ from pathlib import Path
 
 from panda3d.core import (
     CullFaceAttrib,
-    Filename,
     Geom,
     GeomNode,
     GeomTriangles,
@@ -26,7 +25,7 @@ from panda3d.core import (
 
 from game.field_generation import FieldDefinition
 from game.highway_geometry import RouteSample
-from game.obj_pipeline import ModelLoadError
+from game.obj_pipeline import ModelLoadError, load_texture_cached
 
 
 def create_equirectangular_skybox(
@@ -35,7 +34,7 @@ def create_equirectangular_skybox(
     """Build the runtime's inward-facing equirectangular map skybox."""
     if texture_path is None:
         return None
-    texture = loader.loadTexture(Filename.fromOsSpecific(str(texture_path)))
+    texture = load_texture_cached(loader, texture_path)
     if texture is None:
         raise ModelLoadError(f"Skybox-Textur konnte nicht geladen werden: {texture_path}")
     texture.setWrapU(Texture.WMRepeat)

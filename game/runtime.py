@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from datetime import datetime, timezone
 
 from collections.abc import Mapping
@@ -29,6 +30,7 @@ from panda3d.core import (
     GeomVertexFormat,
     GeomVertexWriter,
     LineSegs,
+    LODNode,
     NodePath,
     Point2,
     TransparencyAttrib,
@@ -78,7 +80,14 @@ from game.interaction import (
     select_from_ray,
     viewport_screen_point,
 )
-from game.obj_pipeline import ModelLoadError, find_diffuse_texture, load_obj_model, parse_obj_data
+from game.obj_pipeline import (
+    ModelLoadError,
+    clear_texture_cache,
+    load_low_detail_model,
+    load_obj_model,
+    load_obj_data,
+    resolve_obj_diffuse_texture,
+)
 from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
 from game.target_system import TargetManager, TargetObject
 from game.map_presentation import (
@@ -156,15 +165,32 @@ class GameRuntime(ShowBase):
     """Own one reproducible presentation scene and its Panda3D window lifecycle."""
 
     def __init__(self, headless: bool = False, project_root: Path = PROJECT_ROOT) -> None:
+        startup_started = time.perf_counter()
+
+        def report_startup_phase(name: str, elapsed: float) -> None:
+            print(f"[Startup] {name}: {elapsed:.3f} s")
+
         self.project_root = project_root.resolve()
         self.headless = headless
-        self.map_definition: MapDefinition = load_map_definition(self.project_root, START_MAP_ID)
+        phase_started = time.perf_counter()
+        self.map_definition: MapDefinition = load_map_definition(
+            self.project_root,
+            START_MAP_ID,
+            phase_callback=report_startup_phase,
+        )
+        report_startup_phase("map_definition_total", time.perf_counter() - phase_started)
+        print(
+            "[Startup] generated_field_objects: "
+            f"{sum(item.field_id is not None for item in self.map_definition.objects)}"
+        )
         if any((self.map_definition.stargates, self.map_definition.stations)):
             raise RuntimeError(
                 f"Map '{self.map_definition.id}' enthält noch nicht unterstützte Inhalte"
             )
+        phase_started = time.perf_counter()
         self.user_config = load_user_config(self.project_root / "userconfig.json")
         self.video_config = load_video_config(self.project_root / "video_settings.json")
+        report_startup_phase("configuration", time.perf_counter() - phase_started)
         fullscreen = self.user_config.window_mode == "fullscreen"
         undecorated = self.user_config.window_mode == "borderless"
         loadPrcFileData(
@@ -177,7 +203,9 @@ class GameRuntime(ShowBase):
             )),
         )
         loadPrcFileData("spacegame-audio", "audio-library-name p3openal_audio")
+        phase_started = time.perf_counter()
         self.ship_assembly = resolve_interceptor_assembly(self.project_root)
+        report_startup_phase("ship_assembly", time.perf_counter() - phase_started)
         self._weapon_mount_active = {
             module.anchor_id: True
             for module in self.ship_assembly.modules
@@ -205,6 +233,7 @@ class GameRuntime(ShowBase):
         self.highway_routes: tuple[HighwayRoute, ...] = ()
         self.highway_traversal = HighwayTraversalController()
         self.model_texture_paths: dict[str, Path] = {}
+        self.field_lod_nodes: dict[str, LODNode] = {}
         self.cube_ids: tuple[str, ...] = ()
         self.test_world_root: NodePath | None = None
         self.ship_collision_radius = 0.0
@@ -255,10 +284,12 @@ class GameRuntime(ShowBase):
         self._actual_acceleration = Vec3(0, 0, 0)
         self.debug_overlay: FlightDebugOverlay | None = None
         self.hud: StatusHud | None = None
+        phase_started = time.perf_counter()
         if headless:
             super().__init__(windowType="none")
         else:
             super().__init__()
+        report_startup_phase("panda3d_and_hud_initialization", time.perf_counter() - phase_started)
         self.enableParticles()
         self.disableMouse()
         if not headless:
@@ -277,7 +308,10 @@ class GameRuntime(ShowBase):
             self.win.requestProperties(properties)
         self.setBackgroundColor(0.008, 0.016, 0.03, 1.0)
         try:
+            phase_started = time.perf_counter()
             self.rebuild_scene()
+            report_startup_phase("scene_construction", time.perf_counter() - phase_started)
+            report_startup_phase("total_before_run", time.perf_counter() - startup_started)
             self.accept("escape", self.userExit)
             self._bind_flight_input()
             if not headless:
@@ -335,6 +369,7 @@ class GameRuntime(ShowBase):
         self.highway_routes = ()
         self.highway_traversal = HighwayTraversalController()
         self.model_texture_paths.clear()
+        self.field_lod_nodes.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
         self.vfx = VisualEffectManager(self.scene_root)
         self.test_world_root = None
@@ -461,14 +496,38 @@ class GameRuntime(ShowBase):
         object_node.setHpr(Vec3(*instance.rotation_degrees))
         scale = definition.configs["scale"] * instance.scale_multiplier
         object_node.setScale(scale)
+        if instance.field_id is not None:
+            lod_node = LODNode(f"field-lod-{instance.instance_id}")
+            lod_node.setCenter(Vec3(0, 0, 0))
+            lod_distance = self.video_config.field_visibility_distance * 0.35
+            lod_path = object_node.attachNewNode(lod_node)
+            if self.video_config.field_lod_enabled:
+                lod_node.addSwitch(lod_distance, 0.0)
+                lod_node.addSwitch(
+                    self.video_config.field_visibility_distance, lod_distance
+                )
+            else:
+                lod_node.addSwitch(self.video_config.field_visibility_distance, 0.0)
+            model_parent = lod_path
+            self.field_lod_nodes[instance.instance_id] = lod_node
+        else:
+            model_parent = object_node
         model, center, texture_path = load_obj_model(
             self.loader,
-            object_node,
+            model_parent,
             definition.model_path,
             f"{definition.name}-model",
             diffuse_texture_path=diffuse_texture,
         )
         model.setPos(-center)
+        if instance.field_id is not None and self.video_config.field_lod_enabled:
+            load_low_detail_model(
+                model_parent,
+                definition.model_path,
+                f"{definition.name}-low-detail",
+                center,
+                model.getTexture(),
+            )
         if texture_path != diffuse_texture:
             raise ModelLoadError(
                 f"Falsche Objekt-Textur für Instanz '{instance.instance_id}': "
@@ -1632,17 +1691,13 @@ class GameRuntime(ShowBase):
         self.engine_effects.clear()
 
     def _build_self_collision_mesh(self, assembly: ShipAssembly, hull_center: Vec3) -> None:
-        hull_vertices, hull_faces, _ = parse_obj_data(
-            assembly.ship_model_path.read_text(encoding="utf-8-sig")
-        )
+        hull_vertices, hull_faces, _ = load_obj_data(assembly.ship_model_path)
         triangles: list[Triangle] = [
             tuple(hull_vertices[index] - hull_center for index in face)
             for face in hull_faces
         ]
         for module in assembly.modules:
-            module_vertices, module_faces, _ = parse_obj_data(
-                module.model_path.read_text(encoding="utf-8-sig")
-            )
+            module_vertices, module_faces, _ = load_obj_data(module.model_path)
             transform = self.module_nodes[module.anchor_id].getMat(self.player_ship)
             transformed_vertices = [transform.xformPoint(vertex) for vertex in module_vertices]
             triangles.extend(
@@ -1848,6 +1903,15 @@ class GameRuntime(ShowBase):
                     0.000001,
                 )
             )
+            field_lod = self.field_lod_nodes.get(instance.instance_id)
+            field_lod_valid = (
+                instance.field_id is None
+                or (
+                    field_lod is not None
+                    and field_lod.getNumSwitches()
+                    == (2 if self.video_config.field_lod_enabled else 1)
+                )
+            )
             if (
                 target is None
                 or target.asset_id != definition.id
@@ -1876,6 +1940,7 @@ class GameRuntime(ShowBase):
                 or model.isEmpty()
                 or model.getTexture() is None
                 or model.getTexture().getName() != definition.textures["diffuse"].stem
+                or not field_lod_valid
                 or target.damage_state is not state
             ):
                 raise AssertionError(f"Objekt-Instanz '{instance.instance_id}' ist unvollständig")
@@ -1902,8 +1967,7 @@ class GameRuntime(ShowBase):
         if len({id(state) for state in damage_states}) != len(damage_states):
             raise AssertionError("Objekte teilen unerwartet einen Damage-State")
 
-        hull_source = assembly.ship_model_path.read_text(encoding="utf-8-sig")
-        hull_center = _model_center(parse_obj_data(hull_source)[0])
+        hull_center = _model_center(load_obj_data(assembly.ship_model_path)[0])
         for descriptor in assembly.modules:
             node = self.module_nodes[descriptor.anchor_id]
             expected_position = Vec3(*descriptor.pose.position) - hull_center
@@ -1917,10 +1981,7 @@ class GameRuntime(ShowBase):
                 raise AssertionError(f"Forward-Ausrichtung von Anchor {descriptor.anchor_id} weicht ab")
             if _angle_degrees(actual_up, Vec3(*descriptor.pose.up)) > 1.0:
                 raise AssertionError(f"Up-Ausrichtung von Anchor {descriptor.anchor_id} weicht ab")
-            expected_texture = find_diffuse_texture(
-                descriptor.model_path,
-                descriptor.model_path.read_text(encoding="utf-8-sig"),
-            )
+            expected_texture = resolve_obj_diffuse_texture(descriptor.model_path)
             if self.model_texture_paths[descriptor.anchor_id] != expected_texture:
                 raise AssertionError(f"Falsche Textur für Anchor {descriptor.anchor_id}")
 
@@ -1943,6 +2004,7 @@ class GameRuntime(ShowBase):
             self.scene_root.removeNode()
         self.scene_root = None
         self.skybox = None
+        clear_texture_cache(self.loader)
         self.destroy()
 
 

@@ -13,7 +13,7 @@
   },
   "targetable": true,
   "configs": {
-    "collision_radius": 2.0,
+    "collision_radius": 1.8,
     "scale": 1.0,
     "damage": {
       "maximum_shield": 0.0,

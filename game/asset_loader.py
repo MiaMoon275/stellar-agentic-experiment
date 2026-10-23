@@ -6,10 +6,13 @@ import json
 import math
 import re
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
-from typing import Any
+import time
+from typing import Any, Callable
 
 from game.scales import default_highway_gate_straight_length, minimum_highway_passage_radius
 from game.map_schema import (
@@ -340,8 +343,13 @@ def load_asset_definition(
     )
 
 
-def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
+def load_map_definition(
+    project_root: str | Path,
+    map_id: str,
+    phase_callback: Callable[[str, float], None] | None = None,
+) -> MapDefinition:
     """Load a schema-v3 map and resolve its referenced assets and resources."""
+    load_started = time.perf_counter()
     root = Path(project_root).expanduser().resolve()
     if not isinstance(map_id, str) or not _ID_PATTERN.fullmatch(map_id):
         raise AssetLoadError(f"Ungültige Map-ID: {map_id!r}")
@@ -424,6 +432,9 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
                 gate_definition.passage_radius + highway.field_clearance_margin
             ),
         ))
+    if phase_callback is not None:
+        phase_callback("map_assets_and_routes", time.perf_counter() - load_started)
+    generation_started = time.perf_counter()
     generated_objects = tuple(
         MapObjectInstance(
             item.instance_id, item.asset_id, item.position, item.rotation_degrees,
@@ -434,6 +445,8 @@ def load_map_definition(project_root: str | Path, map_id: str) -> MapDefinition:
             field, object_definitions, tuple(highway_corridors)
         )
     )
+    if phase_callback is not None:
+        phase_callback("field_generation", time.perf_counter() - generation_started)
     authored_ids = {
         instance_id
         for instance_id in (
@@ -1179,10 +1192,20 @@ def _is_finite_number(value: Any) -> bool:
         return False
 
 
+@lru_cache(maxsize=512)
+def _read_json_cached(path: str, modified_ns: int, size: int) -> Any:
+    del modified_ns, size
+    with Path(path).open("r", encoding="utf-8-sig") as source:
+        return json.load(source, parse_constant=_reject_json_constant)
+
+
 def _read_json(path: Path) -> Any:
     try:
-        with path.open("r", encoding="utf-8-sig") as source:
-            return json.load(source, parse_constant=_reject_json_constant)
+        resolved = path.resolve()
+        metadata = resolved.stat()
+        return deepcopy(
+            _read_json_cached(str(resolved), metadata.st_mtime_ns, metadata.st_size)
+        )
     except (OSError, UnicodeError, ValueError) as error:
         raise AssetLoadError(f"Assetdefinition kann nicht gelesen werden ({path}): {error}") from error
 

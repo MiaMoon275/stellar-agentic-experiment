@@ -8,6 +8,8 @@ from typing import Any
 from direct.gui.DirectGui import DirectFrame
 from panda3d.core import Filename, NodePath, PNMImage, Point2, Point3, Texture, Vec3, Vec4
 
+from game.obj_pipeline import load_texture_cached
+
 
 TARGET_MARKER_ATLAS_PATH = Path("content/textures/ui/target_marker.png")
 OFFSCREEN_INDICATOR_PATH = Path("content/textures/ui/crosshairs/crosshair-084.png")
@@ -99,7 +101,7 @@ class TargetingDisplay:
 
     def _load_texture(self, relative_path: Path) -> Texture:
         path = self.project_root / relative_path
-        texture = self.loader.loadTexture(Filename.fromOsSpecific(str(path)))
+        texture = load_texture_cached(self.loader, path)
         if texture is None:
             raise FileNotFoundError(f"Targeting-Sprite konnte nicht geladen werden: {path}")
         texture.setMinfilter(Texture.FTLinear)
