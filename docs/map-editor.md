@@ -32,9 +32,9 @@ Stargates and Highways are distinct systems and must never be conflated:
 - A **Stargate** is an inter-map connection. Add Stargate editing and link management only when the game's Stargate data and transition behavior are implemented.
 - A **Highway** is an ordered, directed route inside one map, defined by its highway gates. It does not connect maps.
 
-Field definitions, factions, stations, navigation paths, navigation points and other content without implemented editor workflows are outside the currently implemented editor authoring scope. P35 implements field assets and map placements, but the editor does not yet expose field creation or editing. The earlier P34 typed-Field authoring proposal remains deferred; generic object support must not invent new editor-only instance types. Other content is added only when its game-side data contract is defined and the editor can edit the real source of truth.
+Factions, stations, navigation paths, navigation points and other content without implemented editor workflows are outside the currently implemented editor authoring scope. P38 adds map-local field placement authoring and a separate Field Asset Editor over the existing P35/P37 game data; fields are not editor-only instances. Other content is added only when its game-side data contract is defined and the editor can edit the real source of truth.
 
-P33 implemented generic object definitions, map-instance schema/identity/transforms and functional runtime rendering. P34 adds generic object authoring and transform interaction for objects and Highway Gates on that stable format; it does not repeat P33's migration. P35 adds field templates and map placements, but no field editing workflow. A selected Highway is a composite route; rotating it applies a shared rotation to its ordered gates, using one explicitly documented route pivot, and does not add an independent Highway rotation field.
+P33 implemented generic object definitions, map-instance schema/identity/transforms and functional runtime rendering. P34 adds generic object authoring and transform interaction for objects and Highway Gates on that stable format; it does not repeat P33's migration. P35 adds field templates and map placements; P38 exposes those authoritative formats for field authoring. A selected Highway is a composite route; rotating it applies a shared rotation to its ordered gates, using one explicitly documented route pivot, and does not add an independent Highway rotation field.
 
 ## Map data and Galaxy Editor
 
@@ -109,6 +109,16 @@ Each editor launch writes a timestamped JSON Lines log under `state/map-editor-l
 - Populate the per-map dropdown at editor startup and refresh it on Reload from image files discovered in the project skybox directory. Offer only formats the game's texture loader can load for its current equirectangular skybox renderer; preview the choice using that renderer and report missing or unloadable resources clearly. A skybox change must not mutate object positions, Highway configuration or map links.
 - The current runtime supports equirectangular skybox textures. Cubemaps or other formats are out of scope until the game renderer and asset schema support them.
 
+## Fields
+
+- **Tools → Field Asset Editor** opens a separate small Tkinter window for creating, editing and deleting `assets/fields/<field_id>/field.json`. It supports ID/name validation, registered function controls, weighted object-asset choices and scale bounds, nebula density/color (including a color picker), atomic save/cancel and actionable validation errors. Object references must resolve to generic object assets. A field asset referenced by any map cannot be deleted or renamed; the editor reports the referencing map IDs.
+- Field functions come from the shared registry and their validation/serialization contracts. Only the registered `objects` and `nebula` functions are accepted. Unknown function keys are rejected; adding a future function requires registering its schema and behavior instead of accepting opaque data.
+- In map view, the Field Inspector supports creating a placement from the validated field catalog, selecting, editing, duplicating and deleting it. The existing schema-v3 `MapFieldInstance` remains authoritative. Placement transforms, positive semi-axis sizes, unsigned 64-bit seed, object count/spacing and applicable area settings are validated by the shared schema and generator. Changes use the existing undo/redo and dirty-state model, preserve field ordering, and share map-local identity validation with objects, Highways and gates.
+- The Inspector shows only settings relevant to the selected asset. Without `objects`, object settings are hidden; without `nebula`, nebula fade settings are hidden. An objects-only asset uses effective `object_area = 1.0`, hidden from editing. Adding Nebula resets the editable object area to `0.75`. Generated preview status reports actual/requested counts and whether the target was reached or deterministic saturation stopped generation. A field without a cached preview shows **Renew** until it is generated.
+- The viewport draws the authored ellipsoid, the object-area boundary when both functions are present and the nebula fade boundary when present. Generated objects can be shown/hidden and optional collision-radius outlines can be toggled without changing generation inputs or outputs. Clicking the field boundary or any field preview content selects the owning field; generated objects and nebula are not separate authored/selectable objects and are never saved as map objects.
+- The editor generates every existing field once when the map is first opened and retains its generated objects for the editor session. Moving/rotating a field moves its cached content with it; editing other map objects, field settings or field assets does not regenerate fields. A newly placed field remains ungenerated until its **Renew** button is clicked. **Renew** regenerates only that field with current settings and Highway clearances, then replaces its cached preview. Reloading the map clears the session cache and regenerates fields on the next open. Preview visibility and collision-outline toggles reuse cached outputs and never change generator inputs.
+- The preview calls the shared field generator with the same assets and Highway clearances as map loading. Identical complete inputs therefore produce the same objects irrespective of viewport visibility or timing.
+
 ## Editing, saving and validation
 
 - Use one change/history model for Galaxy and map editing. Undo and redo cover supported changes, including map and Highway creation/deletion, map properties, gate creation/deletion/order and object transforms. A multi-object or multi-map move/delete is one undoable action.
@@ -128,7 +138,7 @@ P33 implemented the schema transition: position-only asteroid instances became g
 
 ## Current status and acceptance
 
-The P30/P32 Map Editor baseline and its visible desktop acceptance have been accepted by the user. P33 introduced the generic-object map contract; P34 adapts the editor to generic objects and adds asset selection, transforms, duplication and viewport interactions; the user has accepted the package after successful visible desktop inspection. P35 advances the map to schema v3 with field placements, which the editor preserves as map data but does not yet author.
+The P30/P32 Map Editor baseline and its visible desktop acceptance have been accepted by the user. P33 introduced the generic-object map contract; P34 adapts the editor to generic objects and adds asset selection, transforms, duplication and viewport interactions; the user has accepted the package after successful visible desktop inspection. P35 advances the map to schema v3 with field placements; P38 implements field asset and map-placement authoring. P38 visible desktop acceptance is tracked separately from headless checks.
 
 The editor is ready for its initial release when:
 
@@ -136,6 +146,7 @@ The editor is ready for its initial release when:
 - Galaxy positions are integer XYZ grid cells at the same scale; duplicate XY occupancy is rejected regardless of z, and map movement persists.
 - Skyboxes are selectable per map and preview through the game's current rendering path.
 - P34 generic object authoring, transform editing and save/reload use P33's schema; the user has accepted the complete workflow after visible desktop inspection.
+- P38 field assets and map placements use the shared registry, schema-v3 documents, P37 generator, safe persistence, reference validation, undo/redo and deterministic preview status; visual desktop acceptance is separate.
 - Explorer and viewport multi-selection follow the documented Ctrl/Shift and selection-box rules; group moves/deletes, last-selected Inspector behavior and contextual Inspector actions work consistently.
 - Inspector values apply on control commit without an Apply button; invalid input is retained and clearly reported.
 - Toolbar menus and shortcuts match the documented view-dependent commands; F2 opens the last map opened in the current session.

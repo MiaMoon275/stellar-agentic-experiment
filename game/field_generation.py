@@ -11,6 +11,7 @@ import json
 import re
 from typing import Any, Mapping
 
+from game.field_functions import FieldFunctionError, validate_field_functions
 from game.map_schema import MapFieldInstance
 
 FIELD_GENERATOR_VERSION = 5
@@ -105,9 +106,10 @@ def parse_field_asset(value: Any, expected_id: str) -> FieldAsset:
         raise FieldDefinitionError("Field-ID, asset_type oder schema_version ist ungültig")
     if not isinstance(value["name"], str) or not value["name"].strip():
         raise FieldDefinitionError("Field-Name darf nicht leer sein")
-    functions = value["functions"]
-    if not isinstance(functions, dict) or set(functions) - {"objects", "nebula"}:
-        raise FieldDefinitionError("functions darf nur objects und nebula enthalten")
+    try:
+        functions = validate_field_functions(value["functions"])
+    except FieldFunctionError as error:
+        raise FieldDefinitionError(str(error)) from error
     choices: tuple[FieldObjectChoice, ...] = ()
     if "objects" in functions:
         objects = functions["objects"]
@@ -201,6 +203,8 @@ def instantiate_field(asset: FieldAsset, instance: MapFieldInstance) -> FieldDef
     object_area_fixed = int(
         (object_area * _RANDOM_SCALE).to_integral_value(rounding=ROUND_FLOOR)
     )
+    if asset.object_choices and asset.nebula is None:
+        object_area_fixed = _RANDOM_SCALE
     if not 100_000 <= object_area_fixed <= _RANDOM_SCALE:
         raise FieldDefinitionError("object_area liegt außerhalb der unterstützten Genauigkeit")
     nebula_intensity_area = _decimal_number(

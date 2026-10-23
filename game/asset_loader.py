@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -370,20 +370,9 @@ def load_map_definition(
         )
         for item in document.objects
     )
-    field_definitions = tuple(
-        instantiate_field(load_field_definition(root, instance.asset_id), instance)
-        for instance in document.fields
+    field_definitions, generated_objects = generate_map_field_preview(
+        root, document, phase_callback=phase_callback, map_assets_started=load_started
     )
-    object_definitions = {
-        item.asset_id: load_object_definition(root, item.asset_id)
-        for item in authored_objects
-    }
-    for field in field_definitions:
-        for choice in field.object_choices:
-            if choice.asset_id not in object_definitions:
-                object_definitions[choice.asset_id] = load_object_definition(
-                    root, choice.asset_id
-                )
     highway_instances = tuple(
         MapHighwayInstance(
             highway.instance_id,
@@ -401,6 +390,67 @@ def load_map_definition(
         )
         for highway in document.highways
     )
+    authored_ids = {
+        instance_id
+        for instance_id in (
+            *(item.instance_id for item in authored_objects),
+            *(highway.instance_id for highway in highway_instances),
+            *(gate.instance_id for highway in highway_instances for gate in highway.gates),
+        )
+    }
+    if any(item.instance_id in authored_ids for item in generated_objects):
+        raise AssetLoadError("Generierte Field-Instanz-ID kollidiert mit einer Map-Instanz-ID")
+    objects = authored_objects + generated_objects
+    return MapDefinition(
+        id=document.id,
+        name=document.name,
+        faction_id=document.faction_id,
+        visible_by_default=document.visible_by_default,
+        galaxy_position=document.galaxy_position,
+        fields=document.fields,
+        stargates=document.stargates,
+        stations=document.stations,
+        highways=(),
+        definition_path=definition_path,
+        skybox_path=skybox_path,
+        asteroids=objects,
+        highway_instances=highway_instances,
+        field_definitions=field_definitions,
+    )
+
+
+def generate_map_field_preview(
+    project_root: str | Path,
+    document: MapDocument,
+    *,
+    field_instance_ids: Iterable[str] | None = None,
+    phase_callback: Callable[[str, float], None] | None = None,
+    map_assets_started: float | None = None,
+) -> tuple[tuple[FieldDefinition, ...], tuple[MapObjectInstance, ...]]:
+    """Generate field previews with the same assets, routes, and rules as map loading."""
+    root = Path(project_root).expanduser().resolve()
+    available_ids = {instance.instance_id for instance in document.fields}
+    selected_ids = (
+        available_ids if field_instance_ids is None else set(field_instance_ids)
+    )
+    if not selected_ids <= available_ids:
+        raise ValueError(
+            "Field-Preview enthält unbekannte Instanz-IDs: "
+            + ", ".join(sorted(selected_ids - available_ids))
+        )
+    fields = tuple(
+        instantiate_field(load_field_definition(root, instance.asset_id), instance)
+        for instance in document.fields
+        if instance.instance_id in selected_ids
+    )
+    object_definitions = {}
+    for field in fields:
+        for choice in field.object_choices:
+            if choice.asset_id not in object_definitions:
+                object_definitions[choice.asset_id] = load_object_definition(
+                    root, choice.asset_id
+                )
+
     highway_corridors = []
     gate_definitions = {}
     for highway in document.highways:
@@ -433,47 +483,33 @@ def load_map_definition(
             ),
         ))
     if phase_callback is not None:
-        phase_callback("map_assets_and_routes", time.perf_counter() - load_started)
+        if map_assets_started is None:
+            raise ValueError("map_assets_started is required when reporting map-load phases")
+        phase_callback(
+            "map_assets_and_routes", time.perf_counter() - map_assets_started
+        )
     generation_started = time.perf_counter()
-    generated_objects = tuple(
+    generated = tuple(
         MapObjectInstance(
             item.instance_id, item.asset_id, item.position, item.rotation_degrees,
             item.field_id, item.scale_multiplier, item.generation_signature,
         )
-        for field in field_definitions
-        for item in generate_field_objects(
-            field, object_definitions, tuple(highway_corridors)
-        )
+        for field in fields
+        for item in generate_field_objects(field, object_definitions, tuple(highway_corridors))
     )
     if phase_callback is not None:
         phase_callback("field_generation", time.perf_counter() - generation_started)
     authored_ids = {
         instance_id
         for instance_id in (
-            *(item.instance_id for item in authored_objects),
-            *(highway.instance_id for highway in highway_instances),
-            *(gate.instance_id for highway in highway_instances for gate in highway.gates),
+            *(item.instance_id for item in document.objects),
+            *(highway.instance_id for highway in document.highways),
+            *(gate.instance_id for highway in document.highways for gate in highway.gates),
         )
     }
-    if any(item.instance_id in authored_ids for item in generated_objects):
+    if any(item.instance_id in authored_ids for item in generated):
         raise AssetLoadError("Generierte Field-Instanz-ID kollidiert mit einer Map-Instanz-ID")
-    objects = authored_objects + generated_objects
-    return MapDefinition(
-        id=document.id,
-        name=document.name,
-        faction_id=document.faction_id,
-        visible_by_default=document.visible_by_default,
-        galaxy_position=document.galaxy_position,
-        fields=document.fields,
-        stargates=document.stargates,
-        stations=document.stations,
-        highways=(),
-        definition_path=definition_path,
-        skybox_path=skybox_path,
-        asteroids=objects,
-        highway_instances=highway_instances,
-        field_definitions=field_definitions,
-    )
+    return fields, generated
 
 
 def validate_map_document_assets(

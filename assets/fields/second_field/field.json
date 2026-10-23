@@ -1,0 +1,26 @@
+{
+  "id": "second_field",
+  "name": "New Field",
+  "asset_type": "field",
+  "schema_version": 2,
+  "functions": {
+    "objects": {
+      "assets": [
+        {
+          "asset_id": "asteroid_mk1",
+          "weight": 1,
+          "minimum_scale": 5.0,
+          "maximum_scale": 10.0
+        }
+      ]
+    },
+    "nebula": {
+      "density": 0.7,
+      "color": {
+        "r": 0.501961,
+        "g": 0.25098,
+        "b": 0.25098
+      }
+    }
+  }
+}

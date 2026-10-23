@@ -12,28 +12,100 @@
   },
   "fields": [
     {
-      "instance_id": "asteroid_belt_01",
+      "instance_id": "asteroid_main_belt_01",
       "asset_id": "asteroid_belt",
       "position": {
-          "x": 180.51483154296875,
-          "y": 1000.0,
-          "z": 255.3734741210938
+        "x": 180.51483154296875,
+        "y": 1000.0,
+        "z": 255.37347412109375
       },
       "rotation_degrees": {
-        "heading": 0,
-        "pitch": 0,
-        "roll": 0
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
       },
       "size": {
-        "x": 500,
-        "y": 300,
-        "z": 200
+        "x": 500.0,
+        "y": 300.0,
+        "z": 200.0
       },
       "seed": 20261021,
       "object_max_count": 50000,
-      "object_spacing": 50,
+      "object_spacing": 50.0,
       "object_area": 0.95,
       "nebula_intensity_area": 0.7
+    },
+    {
+      "instance_id": "asteroid_belt_02",
+      "asset_id": "second_field",
+      "position": {
+        "x": -457.44268798828125,
+        "y": 1723.607666015625,
+        "z": 255.37347412109375
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "size": {
+        "x": 700.0,
+        "y": 600.0,
+        "z": 400.0
+      },
+      "seed": 20261021,
+      "object_max_count": 25,
+      "object_spacing": 50.0,
+      "object_area": 0.75,
+      "nebula_intensity_area": 0.5
+    },
+    {
+      "instance_id": "asteroid_belt_03",
+      "asset_id": "second_field",
+      "position": {
+        "x": 175.6458740234375,
+        "y": 1504.69287109375,
+        "z": 255.37347412109375
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "size": {
+        "x": 700.0,
+        "y": 600.0,
+        "z": 400.0
+      },
+      "seed": 20261022,
+      "object_max_count": 25,
+      "object_spacing": 50.0,
+      "object_area": 0.75,
+      "nebula_intensity_area": 0.5
+    },
+    {
+      "instance_id": "asteroid_belt_04",
+      "asset_id": "second_field",
+      "position": {
+        "x": 977.142333984375,
+        "y": 1583.267822265625,
+        "z": 255.37347412109375
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "size": {
+        "x": 700.0,
+        "y": 600.0,
+        "z": 400.0
+      },
+      "seed": 20261023,
+      "object_max_count": 25,
+      "object_spacing": 50.0,
+      "object_area": 0.75,
+      "nebula_intensity_area": 0.5
     }
   ],
   "stargates": [],

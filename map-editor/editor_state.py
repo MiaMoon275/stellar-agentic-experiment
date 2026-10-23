@@ -125,6 +125,11 @@ def gate_position_after(
 def move_map_objects(
     document: MapDocument, positions: dict[str, tuple[float, float, float]]
 ) -> MapDocument:
+    fields = tuple(
+        replace(item, position=positions[item.instance_id])
+        if item.instance_id in positions else item
+        for item in document.fields
+    )
     objects = tuple(
         replace(item, position=positions[item.instance_id]) if item.instance_id in positions else item
         for item in document.objects
@@ -136,7 +141,7 @@ def move_map_objects(
         ))
         for highway in document.highways
     )
-    return replace(document, asteroids=objects, highways=highways)
+    return replace(document, fields=fields, asteroids=objects, highways=highways)
 
 
 def grid_line_coordinates(
@@ -234,6 +239,16 @@ def rotate_map_objects(
     document: MapDocument,
     transforms: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]],
 ) -> MapDocument:
+    fields = tuple(
+        replace(
+            item,
+            position=transforms[item.instance_id][0],
+            rotation_degrees=transforms[item.instance_id][1],
+        )
+        if item.instance_id in transforms
+        else item
+        for item in document.fields
+    )
     objects = tuple(
         replace(
             item,
@@ -256,7 +271,7 @@ def rotate_map_objects(
         )
         for highway in document.highways
     )
-    return replace(document, asteroids=objects, highways=highways)
+    return replace(document, fields=fields, asteroids=objects, highways=highways)
 
 
 def duplicate_map_objects(
@@ -269,6 +284,8 @@ def duplicate_map_objects(
         return document
 
     used_ids = {
+        item.instance_id for item in document.fields
+    } | {
         item.instance_id for item in document.objects
     } | {
         highway.instance_id for highway in document.highways
@@ -284,6 +301,11 @@ def duplicate_map_objects(
     copied_objects = [
         replace(item, instance_id=fresh(f"{item.instance_id}_copy"))
         for item in document.objects
+        if item.instance_id in selected
+    ]
+    copied_fields = [
+        replace(item, instance_id=fresh(f"{item.instance_id}_copy"))
+        for item in document.fields
         if item.instance_id in selected
     ]
     copied_highways: list[MapHighway] = []
@@ -315,6 +337,7 @@ def duplicate_map_objects(
 
     return replace(
         document,
+        fields=(*document.fields, *copied_fields),
         asteroids=(*document.objects, *copied_objects),
         highways=(*changed_highways, *copied_highways),
     )
@@ -326,6 +349,8 @@ def duplicate_map_document(
     allocate_id: Callable[[str, set[str]], str],
 ) -> MapDocument:
     existing_ids = {
+        item.instance_id for item in document.fields
+    } | {
         item.instance_id for item in document.objects
     } | {
         highway.instance_id for highway in document.highways
@@ -342,6 +367,7 @@ def duplicate_map_document(
         instance_id: fresh(instance_id)
         for instance_id in (
             [item.instance_id for item in document.objects]
+            + [item.instance_id for item in document.fields]
             + [highway.instance_id for highway in document.highways]
             + [gate.instance_id for highway in document.highways for gate in highway.gates]
         )
@@ -349,6 +375,10 @@ def duplicate_map_document(
     objects = tuple(
         replace(item, instance_id=id_map[item.instance_id])
         for item in document.objects
+    )
+    fields = tuple(
+        replace(item, instance_id=id_map[item.instance_id])
+        for item in document.fields
     )
     highways = tuple(
         replace(
@@ -365,6 +395,7 @@ def duplicate_map_document(
         document,
         id=new_map_id,
         name=f"{document.name} Copy",
+        fields=fields,
         asteroids=objects,
         highways=highways,
     )
@@ -382,6 +413,7 @@ def delete_map_objects(document: MapDocument, instance_ids: tuple[str, ...]) -> 
         highways.append(replace(highway, gates=gates))
     return replace(
         document,
+        fields=tuple(item for item in document.fields if item.instance_id not in deleting),
         asteroids=tuple(item for item in document.objects if item.instance_id not in deleting),
         highways=tuple(highways),
     )
@@ -545,7 +577,8 @@ class EditorState:
             return ()
         document = self._maps[map_id]
         return tuple(
-            [item.instance_id for item in document.objects]
+            [item.instance_id for item in document.fields]
+            + [item.instance_id for item in document.objects]
             + [highway.instance_id for highway in document.highways]
             + [gate.instance_id for highway in document.highways for gate in highway.gates]
         )

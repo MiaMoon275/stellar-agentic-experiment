@@ -62,10 +62,14 @@ from editor_state import (
     rotate_map_objects,
     rotate_position,
 )
+from field_asset_editor import FieldAssetEditor
+from field_preview_cache import FieldPreviewCache
+from field_preview_cache import FieldPreviewCache
 from editor_logging import create_session_logger, log_event, log_exception
 from game.asset_loader import (
     AssetLoadError,
     load_object_definition,
+    load_field_definition,
     load_highway_gate_definition,
     validate_map_document_assets,
 )
@@ -76,7 +80,7 @@ from game.map_repository import (
     load_map_catalog,
     save_map_catalog_atomic,
 )
-from game.map_schema import MapDocument, MapHighway, MapHighwayGate, MapObject
+from game.map_schema import MapDocument, MapFieldInstance, MapHighway, MapHighwayGate, MapObject
 from game.obj_pipeline import ModelLoadError, load_obj_model
 from game.scales import default_highway_gate_straight_length
 
@@ -151,6 +155,19 @@ class MapEditor(ShowBase):
         self.snap_step = tk.StringVar(value="50")
         self.show_grid = tk.BooleanVar(value=True)
         self.selected_visible = tk.BooleanVar(value=True)
+        self.show_field_preview = tk.BooleanVar(value=True)
+        self.show_field_collisions = tk.BooleanVar(value=False)
+        self._field_preview_cache = FieldPreviewCache()
+        self._field_scene_roots: dict[str, dict[str, NodePath]] = {}
+        self._field_boundary_roots: dict[tuple[str, str], NodePath] = {}
+        self._field_content_roots: dict[tuple[str, str], NodePath] = {}
+        self._field_boundary_signatures: dict[tuple[str, str], tuple] = {}
+        self._field_root_picker_nodes: dict[tuple[str, str], NodePath] = {}
+        self._field_generated_nodes: dict[tuple[str, str], list[NodePath]] = {}
+        self._field_preview_nodes: dict[tuple[str, str], list[NodePath]] = {}
+        self._field_collision_nodes: dict[tuple[str, str], list[NodePath]] = {}
+        self._field_preview_counts: dict[str, tuple[int, int] | None] = {}
+        self._field_asset_editor: FieldAssetEditor | None = None
         self._skybox_choices = self._discover_skyboxes()
         self._object_asset_errors: tuple[str, ...] = ()
         self.root.title("Space Map Editor")
@@ -173,6 +190,7 @@ class MapEditor(ShowBase):
             max(self.viewport.winfo_height(), 1),
         )
         properties.setUndecorated(True)
+        properties.setForeground(False)
         self.win = self.openWindow(props=properties, makeCamera=True)
         if self.win is None:
             error = RuntimeError("Panda3D could not create the Map Editor viewport")
@@ -383,7 +401,20 @@ class MapEditor(ShowBase):
             label="Show selected", variable=self.selected_visible,
             command=self._toggle_selected_visibility,
         )
+        view_menu.add_checkbutton(
+            label="Generated field preview", variable=self.show_field_preview,
+            command=self._toggle_field_preview,
+        )
+        view_menu.add_checkbutton(
+            label="Field collision radii", variable=self.show_field_collisions,
+            command=self._toggle_field_collisions,
+        )
         menubar.add_cascade(label="View", menu=view_menu)
+        tools_menu = tk.Menu(menubar, tearoff=False)
+        tools_menu.add_command(
+            label="Field Asset Editor…", command=self._open_field_asset_editor
+        )
+        menubar.add_cascade(label="Tools", menu=tools_menu)
         objects_menu = tk.Menu(menubar, tearoff=False)
         objects_menu.add_command(
             label="New Object", command=self._add_object_from_menu, accelerator="Ctrl+A"
@@ -398,6 +429,7 @@ class MapEditor(ShowBase):
         self._menu_refs = {
             "file": file_menu, "edit": edit_menu, "view": view_menu,
             "objects": objects_menu, "help": help_menu, "menubar": menubar,
+            "tools": tools_menu,
         }
         self._build_context_menus()
 
@@ -653,6 +685,16 @@ class MapEditor(ShowBase):
             "galaxy": galaxy, "hierarchy": hierarchy, "viewport": viewport,
         }
 
+    def _traverse_map_pickers(self) -> None:
+        if self._scene_root is not None and not self._scene_root.isEmpty():
+            self._pick_traverser.traverse(self._scene_root)
+        map_id = self.state.selected_map_id
+        if map_id is None:
+            return
+        for root in self._field_scene_roots.get(map_id, {}).values():
+            if not root.isEmpty() and not root.isHidden():
+                self._pick_traverser.traverse(root)
+
     def _disable_button_modifier_prefixes(self) -> None:
         for button_thrower in self.buttonThrowers:
             button_thrower.node().setModifierButtons(ModifierButtons())
@@ -798,15 +840,21 @@ class MapEditor(ShowBase):
         )
         self._pick_queue.clearEntries()
         if self._scene_root is not None:
-            self._pick_traverser.traverse(self._scene_root)
+            self._traverse_map_pickers()
             self._pick_queue.sortEntries()
-            item_entry = next((
+            tagged_entries = tuple(
                 self._pick_queue.getEntry(index)
                 for index in range(self._pick_queue.getNumEntries())
                 if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag(
                     "map-instance-id"
                 ).isEmpty()
-            ), None)
+            )
+            item_entry = next((
+                entry for entry in tagged_entries
+                if entry.getIntoNodePath().findNetPythonTag(
+                    "field-preview-content"
+                ).isEmpty()
+            ), tagged_entries[0] if tagged_entries else None)
             if item_entry is not None:
                 tag = item_entry.getIntoNodePath().findNetPythonTag("map-instance-id")
                 instance_id = tag.getPythonTag("map-instance-id")
@@ -1163,6 +1211,8 @@ class MapEditor(ShowBase):
             if item.instance_id in self._hidden_instance_ids:
                 node.hide()
 
+        self._render_field_previews(document)
+
         for highway in document.highways:
             gate_definition = load_highway_gate_definition(
                 self.project_root, highway.gate_asset_id
@@ -1201,12 +1251,209 @@ class MapEditor(ShowBase):
         self._highlight_selected()
         self._rendered_document = document
 
+    @staticmethod
+    def _draw_field_ellipsoid(
+        parent: NodePath,
+        name: str,
+        semi_axes: tuple[float, float, float],
+        fraction: float,
+        color: Vec4,
+        thickness: float,
+    ) -> None:
+        axes = tuple(axis * fraction for axis in semi_axes)
+        lines = LineSegs(name)
+        lines.setThickness(thickness)
+        lines.setColor(color)
+        samples = 64
+        for first, second in ((0, 1), (0, 2), (1, 2)):
+            for sample in range(samples + 1):
+                angle = 2.0 * math.pi * sample / samples
+                point = [0.0, 0.0, 0.0]
+                point[first] = axes[first] * math.cos(angle)
+                point[second] = axes[second] * math.sin(angle)
+                if sample == 0:
+                    lines.moveTo(*point)
+                else:
+                    lines.drawTo(*point)
+        parent.attachNewNode(lines.create()).setLightOff(1)
+
+    def _render_field_previews(self, document: MapDocument) -> None:
+        previews = self._field_preview_cache.load_map(self.project_root, document)
+        active_ids = {field.instance_id for field in document.fields}
+        for map_id, roots in self._field_scene_roots.items():
+            for field_id, root in roots.items():
+                if map_id == document.id and field_id in active_ids:
+                    root.show()
+                else:
+                    root.hide()
+
+        self._field_preview_counts = {}
+        for instance in document.fields:
+            key = (document.id, instance.instance_id)
+            asset = load_field_definition(self.project_root, instance.asset_id)
+            root = self._field_scene_roots.get(document.id, {}).get(instance.instance_id)
+            if root is None:
+                root = self.render.attachNewNode(
+                    f"field-{document.id}-{instance.instance_id}"
+                )
+                root.setPythonTag("map-instance-id", instance.instance_id)
+                root.setPythonTag("field-preview-content", True)
+                self._field_scene_roots.setdefault(document.id, {})[
+                    instance.instance_id
+                ] = root
+                self._field_content_roots[key] = root.attachNewNode(
+                    f"field-generated-{instance.instance_id}"
+                )
+                self._field_generated_nodes[key] = []
+                self._field_preview_nodes[key] = []
+                self._field_collision_nodes[key] = []
+                root.show()
+            root.setPos(*instance.position)
+            root.setHpr(*instance.rotation_degrees)
+            if instance.instance_id in self._hidden_instance_ids:
+                root.hide()
+            self._visual_nodes[instance.instance_id] = root
+            self._update_field_boundary(root, instance, asset, key)
+
+            cached = previews.get(instance.instance_id)
+            if cached is None:
+                self._field_preview_counts[instance.instance_id] = None
+            else:
+                if (
+                    self.show_field_preview.get() or self.show_field_collisions.get()
+                ) and not self._field_generated_nodes.get(key) and cached.objects:
+                    self._build_field_preview_content(key, cached)
+                self._field_preview_counts[instance.instance_id] = (
+                    len(cached.objects), cached.definition.object_max_count
+                )
+
+    def _update_field_boundary(
+        self, root: NodePath, instance, asset, key: tuple[str, str]
+    ) -> None:
+        signature = (
+            instance.size,
+            asset.id,
+            bool(asset.object_choices),
+            asset.nebula,
+            instance.object_area,
+            instance.nebula_intensity_area,
+        )
+        if self._field_boundary_signatures.get(key) == signature:
+            return
+        previous = self._field_boundary_roots.get(key)
+        if previous is not None and not previous.isEmpty():
+            previous.removeNode()
+        boundary = root.attachNewNode(f"field-boundaries-{instance.instance_id}")
+        self._draw_field_ellipsoid(
+            boundary, f"field-boundary-{instance.instance_id}",
+            instance.size, 1.0, Vec4(0.30, 0.78, 0.96, 0.9), 2.0,
+        )
+        if asset.object_choices and asset.nebula is not None:
+            self._draw_field_ellipsoid(
+                boundary, f"object-area-{instance.instance_id}",
+                instance.size, instance.object_area,
+                Vec4(0.95, 0.67, 0.24, 0.85), 1.5,
+            )
+        if asset.nebula is not None:
+            self._draw_field_ellipsoid(
+                boundary, f"nebula-fade-{instance.instance_id}",
+                instance.size, instance.nebula_intensity_area,
+                Vec4(*map(float, asset.nebula.color), 0.75), 1.5,
+            )
+        self._field_boundary_roots[key] = boundary
+
+        old_picker = self._field_root_picker_nodes.get(key)
+        if old_picker is not None:
+            old_picker.removeNode()
+        collision = CollisionNode(f"field-pick-{instance.instance_id}")
+        collision.setFromCollideMask(0)
+        collision.setIntoCollideMask(0x2)
+        collision.addSolid(CollisionSphere(0, 0, 0, max(instance.size)))
+        picker = root.attachNewNode(collision)
+        self._field_root_picker_nodes[key] = picker
+        self._field_boundary_signatures[key] = signature
+
+    def _build_field_preview_content(self, key, cached) -> None:
+        content = self._field_content_roots.get(key)
+        if content is None or content.isEmpty():
+            return
+        for item in cached.objects:
+            if not self.show_field_preview.get() and not self.show_field_collisions.get():
+                break
+            definition = load_object_definition(self.project_root, item.asset_id)
+            node = content.attachNewNode(f"field-object-{item.instance_id}")
+            node.setPos(self.render, *item.position)
+            node.setHpr(self.render, *item.rotation_degrees)
+            node.setPythonTag("map-instance-id", item.field_id)
+            node.setPythonTag("field-preview-content", True)
+            self._field_generated_nodes[key].append(node)
+            if self.show_field_preview.get():
+                model, center, _ = load_obj_model(
+                    self.loader, node, definition.model_path,
+                    f"{definition.name}-preview", definition.textures.get("diffuse"),
+                )
+                model.setPos(-center)
+                model.setScale(
+                    definition.configs["scale"] * item.scale_multiplier
+                )
+                self._field_preview_nodes[key].append(model)
+            if self.show_field_collisions.get():
+                radius = (
+                    definition.configs["collision_radius"]
+                    * definition.configs["scale"]
+                    * item.scale_multiplier
+                )
+                collision = node.attachNewNode(f"field-collision-{item.instance_id}")
+                self._draw_field_ellipsoid(
+                    collision, f"field-collision-radius-{item.instance_id}",
+                    (radius, radius, radius), 1.0,
+                    Vec4(1.0, 0.38, 0.24, 0.7), 1.0,
+                )
+                self._field_collision_nodes[key].append(collision)
+
+    def _clear_field_preview_content(self, key: tuple[str, str]) -> None:
+        content = self._field_content_roots.get(key)
+        if content is not None and not content.isEmpty():
+            content.removeNode()
+        self._field_generated_nodes[key] = []
+        self._field_preview_nodes[key] = []
+        self._field_collision_nodes[key] = []
+        map_roots = self._field_scene_roots.get(key[0], {})
+        root = map_roots.get(key[1])
+        if root is not None and not root.isEmpty():
+            self._field_content_roots[key] = root.attachNewNode(
+                f"field-generated-{key[1]}"
+            )
+
+    def _clear_field_preview_scene(self) -> None:
+        for picker in self._field_root_picker_nodes.values():
+            picker.removeNode()
+        for roots in self._field_scene_roots.values():
+            for root in roots.values():
+                if not root.isEmpty():
+                    root.removeNode()
+        self._field_preview_cache.clear()
+        self._field_scene_roots.clear()
+        self._field_boundary_roots.clear()
+        self._field_content_roots.clear()
+        self._field_boundary_signatures.clear()
+        self._field_root_picker_nodes.clear()
+        self._field_generated_nodes.clear()
+        self._field_preview_nodes.clear()
+        self._field_collision_nodes.clear()
+        self._visual_nodes.clear()
+
     def _clear_preview(self) -> None:
         for picker in self._picker_nodes:
             self._pick_traverser.removeCollider(picker)
             picker.removeNode()
         self._picker_nodes.clear()
         self._visual_nodes.clear()
+        for roots in self._field_scene_roots.values():
+            for root in roots.values():
+                if not root.isEmpty():
+                    root.hide()
+        self._field_preview_counts.clear()
         self._gizmo_root = None
         self._gizmo_drag = None
         self._rotation_drag = None
@@ -1334,7 +1581,7 @@ class MapEditor(ShowBase):
             self.mode != "map"
             or self._scene_root is None
             or self.state.selected_object_id is None
-            or self._selected_kind not in {"object", "gate", "highway"}
+            or self._selected_kind not in {"object", "field", "gate", "highway"}
         ):
             return
         pivot = self._selected_gizmo_pivot()
@@ -1802,7 +2049,7 @@ class MapEditor(ShowBase):
         self._pick_queue.clearEntries()
         if self._scene_root is None:
             return
-        self._pick_traverser.traverse(self._scene_root)
+        self._traverse_map_pickers()
         self._pick_queue.sortEntries()
         rotation_entry = next((
             self._pick_queue.getEntry(index)
@@ -1847,11 +2094,19 @@ class MapEditor(ShowBase):
                 return
             if self._begin_gizmo_drag(handle.getPythonTag("editor-gizmo-axis")):
                 return
-        object_entry = next((
+        tagged_entries = tuple(
             self._pick_queue.getEntry(index)
             for index in range(self._pick_queue.getNumEntries())
-            if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag("map-instance-id").isEmpty()
-        ), None)
+            if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag(
+                "map-instance-id"
+            ).isEmpty()
+        )
+        object_entry = next((
+            entry for entry in tagged_entries
+            if entry.getIntoNodePath().findNetPythonTag(
+                "field-preview-content"
+            ).isEmpty()
+        ), tagged_entries[0] if tagged_entries else None)
         if object_entry is None:
             self._log("viewport_pick_miss")
             if not self._commit_inspector_before_selection():
@@ -2119,7 +2374,6 @@ class MapEditor(ShowBase):
     def _refresh_all(self) -> None:
         self._refresh_tree()
         self._draw_galaxy()
-        self._refresh_inspector()
         if self.mode == "map" and self.state.selected_map_id is not None:
             document = self.state.get_map(self.state.selected_map_id)
             if self._rendered_document != document:
@@ -2127,6 +2381,7 @@ class MapEditor(ShowBase):
             else:
                 self._highlight_selected()
                 self._refresh_grid_for_view()
+        self._refresh_inspector()
         self._refresh_selection_heading()
         self._refresh_menu_context()
         self._update_status()
@@ -2152,6 +2407,11 @@ class MapEditor(ShowBase):
                 self.object_tree.insert(root_iid, "end", iid=iid, text=f"Object: {item.instance_id}")
                 self._tree_records[iid] = ("object", document.id, item.instance_id)
                 self._instance_items[item.instance_id] = iid
+            for field in document.fields:
+                iid = f"field|{field.instance_id}"
+                self.object_tree.insert(root_iid, "end", iid=iid, text=f"Field: {field.instance_id}")
+                self._tree_records[iid] = ("field", document.id, field.instance_id)
+                self._instance_items[field.instance_id] = iid
             for highway in document.highways:
                 iid = f"highway|{highway.instance_id}"
                 self.object_tree.insert(root_iid, "end", iid=iid, text=f"Highway: {highway.instance_id}", open=True)
@@ -2710,6 +2970,56 @@ class MapEditor(ShowBase):
             ):
                 self._add_entry(label, key, value)
             self._add_delete_inspector_action()
+        elif self._selected_kind == "field":
+            item = next(item for item in document.fields if item.instance_id == self._selected_id)
+            asset = load_field_definition(self.project_root, item.asset_id)
+            has_objects = bool(asset.object_choices)
+            has_nebula = asset.nebula is not None
+            if has_objects:
+                preview_counts = self._field_preview_counts.get(item.instance_id)
+                if preview_counts is None:
+                    self._add_asset_details(
+                        f"{asset.name}\nPreview not generated; use Renew."
+                    )
+                else:
+                    generated, requested = preview_counts
+                    outcome = "target reached" if generated == requested else "saturated"
+                    self._add_asset_details(
+                        f"{asset.name}\nPreview: {generated}/{requested} objects ({outcome})"
+                    )
+            else:
+                self._add_asset_details(asset.name)
+            self._add_heading(f"Field  {item.instance_id}")
+            self._add_entry("Instance ID", "instance_id", item.instance_id)
+            self._add_combo("Field Asset", "asset_id", item.asset_id, self._asset_ids("field"))
+            for label, axis, value in zip(("X m", "Y m", "Z m"), "xyz", item.position):
+                self._add_entry(label, axis, value)
+            for label, key, value in zip(
+                ("Heading", "Pitch", "Roll"),
+                ("heading", "pitch", "roll"),
+                item.rotation_degrees,
+            ):
+                self._add_entry(label, key, value)
+            for label, axis, value in zip(("Size X", "Size Y", "Size Z"), "xyz", item.size):
+                self._add_entry(label, f"size_{axis}", value)
+            self._add_entry("Seed", "seed", item.seed)
+            if has_objects:
+                self._add_entry("Requested objects", "object_max_count", item.object_max_count)
+                self._add_entry("Object spacing m", "object_spacing", item.object_spacing or 0.0)
+                if has_nebula:
+                    self._add_entry("Object area", "object_area", item.object_area)
+                else:
+                    self._add_asset_details("Object area: 1.0 (entire field; not editable without Nebula)")
+            if has_nebula:
+                self._add_entry(
+                    "Nebula fade area", "nebula_intensity_area",
+                    item.nebula_intensity_area,
+                )
+            self._add_inspector_action(
+                "Renew", lambda field_id=item.instance_id: self._renew_field_preview(field_id)
+            )
+            self._add_inspector_action("Duplicate field", self._clone_selected_objects)
+            self._add_delete_inspector_action()
         elif self._selected_kind == "highway":
             item = next(item for item in document.highways if item.instance_id == self._selected_id)
             self._add_heading(f"Highway  {item.instance_id}")
@@ -2749,6 +3059,8 @@ class MapEditor(ShowBase):
         skyboxes = ["None", *self._skybox_choices]
         current_skybox = document.skybox or "None"
         self._add_combo("Skybox", "skybox", current_skybox, skyboxes)
+        if self.mode == "map":
+            self._add_inspector_action("Add Field", self._choose_field_to_add)
 
     def _add_heading(self, text: str) -> None:
         tk.Label(
@@ -2874,6 +3186,76 @@ class MapEditor(ShowBase):
                     ),
                 )
                 label = "Edit object"
+            elif self._selected_kind == "field":
+                field_id = self._selected_id
+                current = next(item for item in document.fields if item.instance_id == field_id)
+                asset_id = self._form["asset_id"].get()
+                asset = load_field_definition(self.project_root, asset_id)
+                previous_asset = load_field_definition(
+                    self.project_root, current.asset_id
+                )
+                instance_id = self._form["instance_id"].get().strip()
+                if not re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*", instance_id):
+                    raise ValueError("Field instance ID must use lowercase letters, digits, and underscores")
+                seed_text = self._form["seed"].get()
+                if not re.fullmatch(r"[0-9]+", seed_text):
+                    raise ValueError("Seed must be an unsigned 64-bit integer")
+                object_max_count = current.object_max_count
+                object_spacing = current.object_spacing
+                object_area = current.object_area
+                if asset.object_choices:
+                    if "object_max_count" in self._form:
+                        count_text = self._form["object_max_count"].get()
+                        if not re.fullmatch(r"[0-9]+", count_text):
+                            raise ValueError("Requested object count must be a positive integer")
+                        object_max_count = int(count_text)
+                    if "object_spacing" in self._form:
+                        object_spacing = float(self._form["object_spacing"].get())
+                    elif object_spacing is None:
+                        object_spacing = 0.0
+                    if asset.nebula is None:
+                        object_area = 1.0
+                    elif previous_asset.nebula is None:
+                        object_area = 0.75
+                    elif "object_area" not in self._form:
+                        object_area = 0.75
+                    else:
+                        object_area = float(self._form["object_area"].get())
+                elif not asset.object_choices:
+                    object_spacing = None
+                    object_area = 0.75
+                changed = replace(
+                    current,
+                    instance_id=instance_id,
+                    asset_id=asset_id,
+                    position=self._snap_position(
+                        tuple(float(self._form[axis].get()) for axis in "xyz")
+                    ),
+                    rotation_degrees=tuple(
+                        float(self._form[key].get())
+                        for key in ("heading", "pitch", "roll")
+                    ),
+                    size=tuple(
+                        float(self._form[f"size_{axis}"].get()) for axis in "xyz"
+                    ),
+                    seed=int(seed_text),
+                    object_max_count=object_max_count,
+                    object_spacing=object_spacing,
+                    object_area=object_area,
+                    nebula_intensity_area=(
+                        float(self._form["nebula_intensity_area"].get())
+                        if asset.nebula is not None
+                        and "nebula_intensity_area" in self._form
+                        else current.nebula_intensity_area
+                    ),
+                )
+                fields = tuple(
+                    changed if item.instance_id == field_id else item
+                    for item in document.fields
+                )
+                document = replace(document, fields=fields)
+                self._selected_id = instance_id
+                label = "Edit field"
             elif self._selected_kind == "highway":
                 object_id = self._selected_id
                 highway = next(item for item in document.highways if item.instance_id == object_id)
@@ -2907,6 +3289,9 @@ class MapEditor(ShowBase):
                 document = replace(document, highways=tuple(highways))
                 label = "Edit gate transform"
             self.state.update_map(document, label)
+            if self._selected_kind == "field":
+                if self.state.selected_object_id != self._selected_id:
+                    self.state.select_object(self._selected_id)
             self._log(
                 "inspector_commit",
                 action=label,
@@ -2920,6 +3305,8 @@ class MapEditor(ShowBase):
             if refresh:
                 self._refresh_all()
             else:
+                if self._selected_kind == "field" and self.mode == "map":
+                    self._render_map(document)
                 self._refresh_tree()
                 self._draw_galaxy()
                 self._refresh_selection_heading()
@@ -2948,7 +3335,210 @@ class MapEditor(ShowBase):
             if not root.is_dir():
                 return ()
             return tuple(sorted(path.name for path in root.iterdir() if path.is_dir()))
+        if asset_type == "field":
+            from field_asset_state import discover_field_assets
+
+            return discover_field_assets(self.project_root)[0]
         raise ValueError(f"Unknown asset type: {asset_type}")
+
+    def _choose_field_to_add(self) -> None:
+        if self.mode != "map" or self.state.selected_map_id is None:
+            return
+        if not self._commit_inspector_before_selection():
+            return
+        from field_asset_state import discover_field_assets
+
+        asset_ids, asset_errors = discover_field_assets(self.project_root)
+        if not asset_ids:
+            detail = "\n".join(asset_errors)
+            self._show_error(
+                "No valid field asset is available"
+                + (f":\n{detail}" if detail else "")
+            )
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Add Field")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        ttk.Label(dialog, text="Field asset").pack(anchor="w", padx=12, pady=(12, 4))
+        selected = tk.StringVar(value=asset_ids[0])
+        ttk.Combobox(
+            dialog, textvariable=selected, values=asset_ids, state="readonly", width=30
+        ).pack(fill="x", padx=12)
+
+        def create() -> None:
+            try:
+                self._add_field(selected.get())
+            except (ValueError, AssetLoadError, MapRepositoryError) as error:
+                self._show_error(str(error))
+                return
+            dialog.destroy()
+
+        actions = ttk.Frame(dialog)
+        actions.pack(fill="x", padx=12, pady=12)
+        ttk.Button(actions, text="Cancel", command=dialog.destroy).pack(side="right")
+        ttk.Button(actions, text="Create", command=create).pack(side="right", padx=4)
+
+    def _add_field(self, asset_id: str) -> None:
+        document = self.state.get_map(self.state.selected_map_id)
+        asset = load_field_definition(self.project_root, asset_id)
+        used_ids = self._all_instance_ids(document)
+        instance_id = self._next_instance_id(f"field_{asset_id}", used_ids)
+        field = MapFieldInstance(
+            instance_id=instance_id,
+            asset_id=asset_id,
+            position=(0.0, 100.0, 0.0),
+            rotation_degrees=(0.0, 0.0, 0.0),
+            size=(100.0, 100.0, 100.0),
+            seed=0,
+            object_max_count=500,
+            object_spacing=0.0 if asset.object_choices else None,
+            object_area=1.0 if asset.object_choices and asset.nebula is None else 0.75,
+            nebula_intensity_area=0.7,
+        )
+        self.state.update_map(
+            replace(document, fields=(*document.fields, field)), "Create field"
+        )
+        self.state.select_object(instance_id)
+        self._selected_kind, self._selected_id = "field", instance_id
+        self._log("field_created", instance_id=instance_id, asset_id=asset_id)
+        self._refresh_all()
+
+    def _open_field_asset_editor(self) -> None:
+        if not self._commit_inspector_before_selection():
+            return
+        if self._field_asset_editor is not None:
+            try:
+                if self._field_asset_editor.window.winfo_exists():
+                    self._field_asset_editor.window.lift()
+                    self._field_asset_editor.window.focus_force()
+                    return
+            except tk.TclError:
+                self._field_asset_editor = None
+        self._field_asset_editor = FieldAssetEditor(
+            self.root, self.project_root, self._field_assets_changed,
+            documents_provider=lambda: self.state.maps,
+        )
+
+    def _field_assets_changed(self) -> None:
+        if self.mode == "map" and self.state.selected_map_id is not None:
+            try:
+                document = self.state.get_map(self.state.selected_map_id)
+                validate_map_document_assets(self.project_root, document)
+                self._rendered_document = None
+                self._refresh_all()
+            except (AssetLoadError, MapRepositoryError) as error:
+                self._show_error(str(error))
+
+    def _toggle_field_preview(self) -> None:
+        if self.mode != "map" or self.state.selected_map_id is None:
+            return
+        document = self.state.get_map(self.state.selected_map_id)
+        previews = self._field_preview_cache.get_map(document.id)
+        for field in document.fields:
+            key = (document.id, field.instance_id)
+            cached = previews.get(field.instance_id)
+            if cached is None:
+                continue
+            model_nodes = self._field_preview_nodes.get(key, [])
+            if self.show_field_preview.get() and len(model_nodes) < len(
+                cached.objects
+            ):
+                self._clear_field_preview_content(key)
+                self._build_field_preview_content(key, cached)
+                model_nodes = self._field_preview_nodes.get(key, [])
+            for node in model_nodes:
+                if node.isEmpty():
+                    continue
+                if self.show_field_preview.get():
+                    node.show()
+                else:
+                    node.hide()
+
+    def _toggle_field_collisions(self) -> None:
+        if self.mode != "map" or self.state.selected_map_id is None:
+            return
+        document = self.state.get_map(self.state.selected_map_id)
+        previews = self._field_preview_cache.get_map(document.id)
+        for field in document.fields:
+            key = (document.id, field.instance_id)
+            cached = previews.get(field.instance_id)
+            if cached is None:
+                continue
+            current = self._field_collision_nodes.get(key, [])
+            if self.show_field_collisions.get():
+                if len(current) < len(cached.objects):
+                    generated = self._field_generated_nodes.get(key, [])
+                    if len(generated) < len(cached.objects):
+                        self._clear_field_preview_content(key)
+                        self._build_field_preview_content(key, cached)
+                        continue
+                    for item, parent in zip(cached.objects, generated):
+                        definition = load_object_definition(
+                            self.project_root, item.asset_id
+                        )
+                        radius = (
+                            definition.configs["collision_radius"]
+                            * definition.configs["scale"]
+                            * item.scale_multiplier
+                        )
+                        collision = parent.attachNewNode(
+                            f"field-collision-{item.instance_id}"
+                        )
+                        self._draw_field_ellipsoid(
+                            collision, f"field-collision-radius-{item.instance_id}",
+                            (radius, radius, radius), 1.0,
+                            Vec4(1.0, 0.38, 0.24, 0.7), 1.0,
+                        )
+                        current.append(collision)
+                    self._field_collision_nodes[key] = current
+            else:
+                for node in current:
+                    if not node.isEmpty():
+                        node.removeNode()
+                self._field_collision_nodes[key] = []
+
+    def _renew_field_preview(self, field_id: str) -> None:
+        if not self._commit_inspector_before_selection():
+            return
+        map_id = self.state.selected_map_id
+        if map_id is None:
+            return
+        document = self.state.get_map(map_id)
+        selected_id = self.state.selected_object_id
+        if selected_id in {field.instance_id for field in document.fields}:
+            field_id = selected_id
+        instance = next(
+            (field for field in document.fields if field.instance_id == field_id),
+            None,
+        )
+        if instance is None:
+            self._show_error(f"Field '{field_id}' no longer exists")
+            return
+        try:
+            cached = self._field_preview_cache.renew(
+                self.project_root, document, field_id
+            )
+            key = (map_id, field_id)
+            self._clear_field_preview_content(key)
+            asset = load_field_definition(self.project_root, instance.asset_id)
+            root = self._field_scene_roots[map_id][field_id]
+            self._update_field_boundary(root, instance, asset, key)
+            self._build_field_preview_content(key, cached)
+            self._field_preview_counts[field_id] = (
+                len(cached.objects), cached.definition.object_max_count
+            )
+            self._log(
+                "field_preview_renewed",
+                field_id=field_id,
+                generated_count=len(cached.objects),
+                requested_count=cached.definition.object_max_count,
+            )
+            self._refresh_inspector()
+            self._update_status()
+            self.status_var.set(f"Field preview renewed: {field_id}")
+        except (AssetLoadError, KeyError, ValueError) as error:
+            self._show_error(str(error))
 
     @staticmethod
     def _find_gate(document: MapDocument, instance_id: str | None) -> tuple[MapHighway, MapHighwayGate]:
@@ -3199,6 +3789,10 @@ class MapEditor(ShowBase):
                 item.instance_id for item in changed.objects
                 if item.instance_id not in old_ids
             ]
+            new_fields = [
+                item.instance_id for item in changed.fields
+                if item.instance_id not in old_ids
+            ]
             new_highways = [
                 highway.instance_id for highway in changed.highways
                 if highway.instance_id not in old_ids
@@ -3216,7 +3810,7 @@ class MapEditor(ShowBase):
                 if gate.instance_id not in old_ids
                 and gate.instance_id not in cloned_route_gate_ids
             ]
-            clone_ids = tuple((*new_objects, *new_highways, *new_gates))
+            clone_ids = tuple((*new_fields, *new_objects, *new_highways, *new_gates))
             if not clone_ids:
                 self._log(
                     "clone_skipped",
@@ -3227,7 +3821,9 @@ class MapEditor(ShowBase):
             self.state.update_map(changed, "Clone selected instances")
             self.state.select_objects(clone_ids)
             last_id = clone_ids[-1]
-            if last_id in {item.instance_id for item in changed.objects}:
+            if last_id in {item.instance_id for item in changed.fields}:
+                self._selected_kind = "field"
+            elif last_id in {item.instance_id for item in changed.objects}:
                 self._selected_kind = "object"
             elif last_id in {item.instance_id for item in changed.highways}:
                 self._selected_kind = "highway"
@@ -3279,7 +3875,8 @@ class MapEditor(ShowBase):
     @staticmethod
     def _all_instance_ids(document: MapDocument) -> set[str]:
         return (
-            {item.instance_id for item in document.objects}
+            {item.instance_id for item in document.fields}
+            | {item.instance_id for item in document.objects}
             | {highway.instance_id for highway in document.highways}
             | {gate.instance_id for highway in document.highways for gate in highway.gates}
         )
@@ -3345,6 +3942,7 @@ class MapEditor(ShowBase):
             self._skybox_choices = self._discover_skyboxes()
             selected_map_id = self.state.selected_map_id
             self._clear_preview()
+            self._clear_field_preview_scene()
             self.state = EditorState(self.project_root, catalog)
             if self._last_opened_map_id not in {document.id for document in catalog}:
                 self._last_opened_map_id = None
