@@ -125,6 +125,14 @@ Each editor launch writes a timestamped JSON Lines log under `state/map-editor-l
 - The Field Asset Editor protects raw unsaved input on asset switching, New, refresh, Delete and every close path (Cancel, Escape, title-bar close, parent close). Save/Discard/Cancel is explicit; invalid or failed saves retain the form and block navigation.
 - The preview calls the shared field generator with the same assets and Highway clearances as map loading. Identical complete inputs therefore produce the same objects irrespective of viewport visibility or timing.
 
+## Weapon effects
+
+- **Tools → VFX Asset Editor** opens a separate Tkinter window using the Map Editor's existing `ShowBase`; it does not start another game runtime. The left asset list is titled **Shooting effects** and contains weapon shot effects; projectile visuals are not a separate effect category.
+- A resizable Panda3D viewport continuously previews weapon shots and provides muzzle, shield, hull and destruction event previews. The controls cover the current `weapon_effect` visual schema, with optional values enabled at their respective fields and validation feedback shown in the editor.
+- Valid edits update the configuration used for the next preview shot without requiring a save. Projectile speed and shot rate are preview-only controls and are never written to the effect asset. Existing shots may finish with the configuration captured when they were spawned.
+- The asset list supports creating, saving, renaming and deleting projectile effects. Saves use the existing schema and are atomic; rename/delete is rejected when a weapon module references the effect, with the referencing module IDs reported.
+- Closing the editor releases its preview task, renderer resources, camera, scene and Panda3D child window. Closing the Map Editor also closes the VFX editor.
+
 ## Editing, saving and validation
 
 - Use one change/history model for Galaxy and map editing. Undo and redo cover supported changes, including map and Highway creation/deletion, map properties, gate creation/deletion/order and object transforms. A multi-object or multi-map move/delete is one undoable action.

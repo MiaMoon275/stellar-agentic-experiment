@@ -67,6 +67,7 @@ from editor_state import (
 )
 from field_asset_editor import FieldAssetEditor
 from field_preview_cache import FieldPreviewCache
+from vfx_asset_editor import VFXAssetEditor
 from editor_picking import MapPickQueue
 from editor_logging import create_session_logger, log_event, log_exception
 from transform_gizmo import (
@@ -210,6 +211,7 @@ class MapEditor(ShowBase):
         self._field_nebula_shader: Shader | None = None
         self._field_preview_counts: dict[str, tuple[int, int] | None] = {}
         self._field_asset_editor: FieldAssetEditor | None = None
+        self._vfx_asset_editor: VFXAssetEditor | None = None
         self._skybox_choices = self._discover_skyboxes()
         self._object_asset_errors: tuple[str, ...] = ()
         self.root.title("Space Map Editor")
@@ -450,6 +452,8 @@ class MapEditor(ShowBase):
             "tools": (
                 ("command", "field_asset_editor", "Field Asset Editor…", "",
                  self._open_field_asset_editor),
+                ("command", "vfx_asset_editor", "VFX Asset Editor…", "",
+                 self._open_vfx_asset_editor),
             ),
             "objects": (
                 ("command", "new_object", "New Object", "Ctrl+A", self._add_object_from_menu),
@@ -4236,6 +4240,30 @@ class MapEditor(ShowBase):
             documents_provider=lambda: self.state.maps,
         )
 
+    def _open_vfx_asset_editor(self) -> None:
+        if not self._commit_inspector_before_selection():
+            return
+        if self._vfx_asset_editor is not None:
+            try:
+                if self._vfx_asset_editor.window.winfo_exists():
+                    self._vfx_asset_editor.window.lift()
+                    self._vfx_asset_editor.window.focus_force()
+                    return
+            except tk.TclError:
+                self._vfx_asset_editor = None
+        try:
+            self._vfx_asset_editor = VFXAssetEditor(
+                self.root,
+                self.project_root,
+                self,
+                on_close=self._vfx_asset_editor_closed,
+            )
+        except (RuntimeError, tk.TclError) as error:
+            self._show_error(f"VFX Asset Editor could not be opened: {error}")
+
+    def _vfx_asset_editor_closed(self) -> None:
+        self._vfx_asset_editor = None
+
     def _field_assets_changed(self) -> None:
         if self.mode == "map" and self.state.selected_map_id is not None:
             try:
@@ -4908,6 +4936,16 @@ class MapEditor(ShowBase):
             and not asset_editor.confirm_navigation()
         ):
             return
+        vfx_asset_editor = self._vfx_asset_editor
+        if vfx_asset_editor is not None:
+            try:
+                if (
+                    vfx_asset_editor.window.winfo_exists()
+                    and not vfx_asset_editor.confirm_navigation()
+                ):
+                    return
+            except tk.TclError:
+                self._vfx_asset_editor = None
         if not self._commit_inspector_before_selection():
             self._log("close_blocked", reason="inspector_validation_failed")
             return
@@ -4927,6 +4965,8 @@ class MapEditor(ShowBase):
                     return
             else:
                 self._log("close_discarded_unsaved_changes")
+        if self._vfx_asset_editor is not None:
+            self._vfx_asset_editor._close(confirm=False)
         self._log("teardown_begin", dirty=self.state.is_dirty)
         self.destroy()
         self._log("session_end", dirty=self.state.is_dirty)

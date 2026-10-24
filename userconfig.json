@@ -6,7 +6,7 @@
   "panel_opacity": 0.8,
   "resolution_width": 1920,
   "resolution_height": 1080,
-  "window_mode": "fullscreen",
+  "window_mode": "windowed",
   "ui_scale": 0.5,
   "text_scale": 1.0,
   "nebula_enabled": true,

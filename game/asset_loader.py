@@ -848,13 +848,31 @@ def load_weapon_effect_definition(
     if not definition_path.is_file():
         raise AssetLoadError(f"Schusseffekt '{effect_id}' nicht gefunden: {definition_path}")
     data = _read_json(definition_path)
+    return validate_weapon_effect_data(
+        root, data, expected_id=effect_id, context=str(definition_path)
+    )
+
+
+def validate_weapon_effect_data(
+    project_root: str | Path,
+    data: Any,
+    *,
+    expected_id: str | None = None,
+    context: str = "weapon effect",
+) -> WeaponEffectDefinition:
+    """Validate an in-memory weapon effect with the same rules as file loading."""
+    root = Path(project_root).expanduser().resolve()
+    definition_path = Path(context)
     expected_fields = {
         "id", "name", "asset_type", "schema_version", "effect_type", "visual"
     }
     if not isinstance(data, dict) or set(data) != expected_fields:
         raise AssetLoadError(f"Ungültige Schusseffekt-Definition in {definition_path}: unerwartete oder fehlende Felder")
-    if data["id"] != effect_id:
-        raise AssetLoadError(f"Schusseffekt-ID in {definition_path} ist {data['id']!r}, erwartet {effect_id!r}")
+    effect_id = data["id"]
+    if not isinstance(effect_id, str) or not _ID_PATTERN.fullmatch(effect_id):
+        raise AssetLoadError(f"Ungültige Schusseffekt-ID in {definition_path}: {effect_id!r}")
+    if expected_id is not None and effect_id != expected_id:
+        raise AssetLoadError(f"Schusseffekt-ID in {definition_path} ist {effect_id!r}, erwartet {expected_id!r}")
     if data["asset_type"] != "weapon_effect":
         raise AssetLoadError(f"Ungültiger asset_type in {definition_path}: 'weapon_effect' erwartet")
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:

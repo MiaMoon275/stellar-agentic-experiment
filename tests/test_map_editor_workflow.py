@@ -390,6 +390,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._toggle_field_area_boundaries = Mock()
         editor._toggle_highway_path_lines = Mock()
         editor._open_field_asset_editor = Mock()
+        editor._open_vfx_asset_editor = Mock()
         editor._add_object_from_menu = Mock()
         editor._add_highway = Mock()
         editor._add_gate = Mock()
@@ -413,6 +414,8 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._toggle_snap.assert_called_once_with()
         editor._menu_controls["view"]["spacing_1"].options["command"]()
         editor._grid_spacing_changed.assert_called_once_with()
+        editor._menu_controls["tools"]["vfx_asset_editor"].options["command"]()
+        editor._open_vfx_asset_editor.assert_called_once_with()
         self.assertEqual(editor._menu_controls["view"]["show_grid"].options["variable"],
                          editor.show_grid)
         self.assertIn("field_preview", editor._menu_controls["view"])
@@ -421,6 +424,29 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertIn("highway_path_lines", editor._menu_controls["view"])
         self.assertIn("spacing_50", editor._menu_controls["view"])
         self.assertEqual(editor._menu_buttons["objects"].master, editor.menu_bar)
+
+    def test_vfx_asset_editor_opens_once_and_reuses_existing_window(self):
+        editor = self._new_editor()
+        editor._commit_inspector_before_selection = Mock(return_value=True)
+        editor.root = object()
+        editor.project_root = Path("project")
+        editor._vfx_asset_editor = None
+        window = Mock()
+        window.winfo_exists.return_value = True
+        asset_editor = SimpleNamespace(window=window)
+
+        with patch("editor.VFXAssetEditor", return_value=asset_editor) as create:
+            editor._open_vfx_asset_editor()
+            editor._open_vfx_asset_editor()
+
+        create.assert_called_once_with(
+            editor.root,
+            editor.project_root,
+            editor,
+            on_close=editor._vfx_asset_editor_closed,
+        )
+        window.lift.assert_called_once_with()
+        window.focus_force.assert_called_once_with()
 
     def test_alt_menu_mnemonics_open_the_matching_control_menu(self):
         editor = self._new_editor()
