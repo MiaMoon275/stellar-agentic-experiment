@@ -1,0 +1,71 @@
+{
+  "id": "rainbow_prism", "name": "Rainbow projectile references",
+  "asset_type": "weapon_effect", "schema_version": 1, "effect_type": "vfx-wpn-shooting",
+  "visual": {
+    "header": {},
+    "emitters": [
+      {
+        "id": "bands", "shape": "horizontal_line", "size": 1.5, "width": 0.08, "lifetime": 60,
+        "binding": "attached", "orientation": "projectile", "end": "stop", "priority": 10,
+        "emission": {"mode": "once", "count": 1},
+        "color": {"rgb": [1,1,1], "opacity": 1},
+        "spatial_gradient": {"axis": "horizontal", "stops": [
+          {"at": 0, "rgb": [1,0,0], "opacity": 1},
+          {"at": 0.2, "rgb": [1,0.5,0], "opacity": 1},
+          {"at": 0.4, "rgb": [1,1,0], "opacity": 1},
+          {"at": 0.6, "rgb": [0,1,0], "opacity": 1},
+          {"at": 0.8, "rgb": [0,0,1], "opacity": 1},
+          {"at": 1, "rgb": [0.6,0,1], "opacity": 1}
+        ]},
+        "trail": {
+          "lifetime": 0.5, "width": 1.5, "distance": 0.4, "interval": 0.02, "segments": 96,
+          "width_falloff": 0, "opacity_falloff": 1, "color": {"rgb": [1,1,1], "opacity": 1},
+          "spatial_gradient": {"axis": "trail_width", "stops": [
+            {"at": 0, "rgb": [1,0,0], "opacity": 1},
+            {"at": 0.2, "rgb": [1,0.5,0], "opacity": 1},
+            {"at": 0.4, "rgb": [1,1,0], "opacity": 1},
+            {"at": 0.6, "rgb": [0,1,0], "opacity": 1},
+            {"at": 0.8, "rgb": [0,0,1], "opacity": 1},
+            {"at": 1, "rgb": [0.6,0,1], "opacity": 1}
+          ]}
+        }
+      },
+      {
+        "id": "along", "shape": "horizontal_line", "size": 0.3, "width": 0.05, "lifetime": 60,
+        "binding": "attached", "orientation": "world", "offset": [2,0,0], "end": "stop",
+        "emission": {"mode": "once", "count": 1}, "color": {"rgb": [1,1,1], "opacity": 1},
+        "trail": {
+          "lifetime": 0.5, "width": 0.3, "distance": 0.4, "interval": 0.02, "segments": 96,
+          "width_falloff": 0, "opacity_falloff": 1, "color": {"rgb": [1,1,1], "opacity": 1},
+          "spatial_gradient": {"axis": "trail_length", "stops": [
+            {"at": 0, "rgb": [1,0,0], "opacity": 1},
+            {"at": 0.2, "rgb": [1,0.5,0], "opacity": 1},
+            {"at": 0.4, "rgb": [1,1,0], "opacity": 1},
+            {"at": 0.6, "rgb": [0,1,0], "opacity": 1},
+            {"at": 0.8, "rgb": [0,0,1], "opacity": 1},
+            {"at": 1, "rgb": [0.6,0,1], "opacity": 1}
+          ]}
+        }
+      }
+    ],
+    "events": {
+      "size": 0.4, "brightness": 1,
+      "muzzle_flash": {
+        "enabled": true, "core_color": [1,1,1,1], "shell_color": [1,1,1,0.5],
+        "size_scale": 1, "core_scale": 0.4, "shell_scale": 1.8, "lifetime_seconds": 0.06, "fade_power": 1
+      },
+      "impacts": {
+        "hull": {
+          "shape": "orb", "core_color": [1,0.5,0.2,1], "shell_color": [1,0.5,0.2,0.5],
+          "size_scale": 1, "core_scale": 0.4, "shell_scale": 1.8,
+          "lifetime_seconds": 0.2, "fade_power": 1, "growth_scale": 1
+        },
+        "shield": {
+          "shape": "ring", "core_color": [0.2,0.8,1,1], "shell_color": [0.2,0.8,1,0.5],
+          "size_scale": 1, "core_scale": 0.4, "shell_scale": 1.8,
+          "lifetime_seconds": 0.2, "fade_power": 1, "growth_scale": 1
+        }
+      }
+    }
+  }
+}

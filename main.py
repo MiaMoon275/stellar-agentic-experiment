@@ -27,6 +27,10 @@ def main() -> int:
         action="store_true",
         help="show the loaded engine and weapon visual profiles without gameplay hits",
     )
+    parser.add_argument("--vfx-speed", type=float, default=20., help="synthetic preview speed, m/s")
+    parser.add_argument("--vfx-seed", type=int, default=1, help="reproducible VFX seed; -1 chooses a random seed")
+    parser.add_argument("--vfx-stress", type=int, default=1, help="shots per profile per repeated burst (1 is single-shot)")
+    parser.add_argument("--vfx-emitter", help="isolate emitter ID in preview")
     arguments = parser.parse_args()
     runtime = None
     try:
@@ -36,7 +40,13 @@ def main() -> int:
             print(f"Validierung erfolgreich: {module_count} Module, {texture_count} Hull-/Modultexturen.")
             return 0
         if arguments.vfx_demo:
-            profile_count = runtime.create_vfx_showcase()
+            import math
+            import secrets
+            if not math.isfinite(arguments.vfx_speed) or not 0 <= arguments.vfx_speed <= 10000:
+                raise RuntimeError("--vfx-speed must be finite and in [0, 10000]")
+            seed = secrets.randbits(64) if arguments.vfx_seed == -1 else arguments.vfx_seed
+            print(f"VFX seed: {seed}")
+            profile_count = runtime.create_vfx_showcase(arguments.vfx_speed,seed,arguments.vfx_stress,arguments.vfx_emitter)
             print(f"VFX-Profilvorschau gestartet: {profile_count} Waffenprofile, Engine-Layer aktiv.")
         print("Runtime gestartet. Escape beendet das Fenster.")
         runtime.run()

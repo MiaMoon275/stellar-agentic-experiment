@@ -1,0 +1,47 @@
+{
+  "id": "form_study", "name": "Smoke and vertical line study",
+  "asset_type": "weapon_effect", "schema_version": 1, "effect_type": "vfx-wpn-shooting",
+  "visual": {
+    "header": {"duration": 1.5},
+    "emitters": [
+      {
+        "id": "smoke", "shape": "smoke", "size": [0.2,0.5], "lifetime": 2,
+        "growth": 0.7, "binding": "free", "speed_factor": -0.02, "orientation": "camera",
+        "emission": {"mode": "interval", "interval": 0.1, "immediate": false, "count": 1},
+        "fade_in": 0.1, "fade_out": 0.6, "rotation": 10, "angular_velocity": 25,
+        "color": {"rgb": [0.6,0.65,0.7], "opacity": 0.5},
+        "lifetime_gradient": {"stops": [
+          {"at": 0, "rgb": [1,1,1], "opacity": 1},
+          {"at": 1, "rgb": [0.5,0.5,0.5], "opacity": 0}
+        ]}
+      },
+      {
+        "id": "vertical", "shape": "vertical_line", "size": 1, "width": 0.06,
+        "constant_width": true, "growth": -0.1, "lifetime": 2, "binding": "free",
+        "speed_factor": 0.4, "cone_half_angle_degrees": 10, "orientation": "velocity",
+        "emission": {"mode": "rate", "rate": 4, "immediate": true, "count": 1},
+        "color": {"rgb": [1,0.6,0.1], "opacity": 1},
+        "shimmer": {"frequency": 4, "amplitude": 0.4, "random_phase": true}
+      }
+    ],
+    "events": {
+      "size": 0.4, "brightness": 1,
+      "muzzle_flash": {
+        "enabled": true, "core_color": [1,1,1,1], "shell_color": [1,1,1,0.5],
+        "size_scale": 1, "core_scale": 0.4, "shell_scale": 1.8, "lifetime_seconds": 0.06, "fade_power": 1
+      },
+      "impacts": {
+        "hull": {
+          "shape": "orb", "core_color": [1,0.5,0.2,1], "shell_color": [1,0.5,0.2,0.5],
+          "size_scale": 1, "core_scale": 0.4, "shell_scale": 1.8,
+          "lifetime_seconds": 0.2, "fade_power": 1, "growth_scale": 1
+        },
+        "shield": {
+          "shape": "ring", "core_color": [0.2,0.8,1,1], "shell_color": [0.2,0.8,1,0.5],
+          "size_scale": 1, "core_scale": 0.4, "shell_scale": 1.8,
+          "lifetime_seconds": 0.2, "fade_power": 1, "growth_scale": 1
+        }
+      }
+    }
+  }
+}

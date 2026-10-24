@@ -589,7 +589,7 @@ Entry above the Highway's `max_speed` decreases linearly from the entry tangenti
 - Visible live-render Windows clicking, Free-view edge-on fallback, DPI/resize and full menu interaction are not verified in this environment; do not claim visual acceptance until performed.
 
 ## VFX1 - Configurable weapon shooting effects and asset pipeline
-- **Status:** Planned (2026-10-24); implementation and acceptance have not started. Formal review rounds: **0 of 3**.
+- **Status:** Code integrated and automated/offscreen evidence recorded (2026-10-24); **acceptance pending, not complete**. Visible desktop checks and target-environment performance remain open; the full suite and scene validation have separately reproduced baseline failures. Formal review rounds: **2 of 3** (round 1 finding corrected and rechecked in round 2; performance/visual acceptance gates remain open).
 - **Goal:** Replace the existing placeholder shooting effects with composable, JSON-configured `vfx-wpn-shooting` assets: one invisible projectile-bound header drives independent visual emitters for a single actual shot.
 - **Owner:** One end-to-end implementation owner across asset validation/loading, visual lifecycle, Panda3D rendering, weapon/runtime integration, preview, focused tests and directly related documentation. Keep dependent/shared-file work sequential; use specialist assistance only for a bounded demonstrated need.
 - **Relevant documents:** [Asset Systems](asset-system.md), [Architecture](architecture.md), [Combat and Balancing](combat-and-balancing.md), [Multiplayer Architecture](multiplayer-architecture.md), [Scale Guide](scales.md), [Quality and Acceptance](quality-and-acceptance.md), [Decisions and Open Questions](decisions-and-open-questions.md).
@@ -631,3 +631,108 @@ Entry above the Highway's `max_speed` decreases linearly from the entry tangenti
 - **Planned tests:** Focused loader/resource validation and obsolete-payload rejection; emitter scheduling across frame partitions and bounded catch-up; attached/free motion, cone bounds/distribution and dedicated seeded randomness; growth, color/opacity interpolation and trail sampling/expiry/discontinuities; projectile-spawn/end integration, confirmed-event profiles, budgets/pooling and repeated cleanup. Run the narrow affected tests first, then `python -B main.py --validate` and `git diff --check`; run the full suite once at completion because asset loading and shared runtime presentation are affected, recording unrelated baseline failures separately.
 - **Visible/performance acceptance:** Inspect the three reference effects and all forms with live Windows Panda3D rendering from multiple angles and against bright/dark backgrounds. Check ring readability, smoke alpha/depth behavior, rainbow order/axis, shimmer, fast motion, post-hit drains and unchanged engine/event effects. Profile representative concurrent fire and budget saturation; record hardware, resolution, active-shot/element/segment counts, CPU/GPU frame time and memory. Compare against the project's target environment; no arbitrary capacity claim and no headless check substitutes for visible rendering acceptance.
 - **Definition of done:** Placeholder shooting assets/rendering are replaced in place, all bundled references resolve, required examples and invariants pass focused automation and visible acceptance, budget behavior is measured, and directly related documentation reflects the actual contract. Record checks actually run, performance conditions and limitations. Close after at most three formal review rounds, rechecking only corrections and affected integration after round 1; mark complete only if essential criteria pass, otherwise state unmet criteria and blockers.
+
+### VFX1 integration evidence — 2026-10-24
+- `game/shooting_vfx.py` now supplies strict replacement validation, immutable
+  loader-consumed descriptions, deterministic emitter/event/member RNG identities,
+  age-correct sampled births, transported frames, attached/free motion, all five
+  planar forms, appearance gradients/shimmer, world-history ribbons, drains,
+  shared geometry/textures, bounded node reuse, and live drop counters.
+  `game/asset_loader.py`, `game/weapons.py`, `game/runtime.py` and `main.py` consume
+  the replacement together. No new schema version, legacy adapter or independent
+  projectile physics was introduced. Event profiles retain their established
+  muzzle/confirmed shield/hull/destruction behavior; engine code/assets are unchanged.
+- Both original shooting definitions are converted in place, retaining IDs,
+  metadata version and module references. `rainbow_prism` and `form_study` add
+  declarative preview examples without assigning new weapons. The full authoring
+  contract, defaults, coordinates, limits and preview controls are in
+  [Asset Systems](asset-system.md#weapon-shot-effects). No editor code or unrelated
+  documentation was changed; no commit was created.
+- Added `tests/test_shooting_vfx.py` and the reusable bounded probe
+  `tests/profile_shooting_vfx.py`; migrated only obsolete presentation assertions
+  and the affected runtime-update stubs in existing consumer tests.
+
+**Commands and actual results**
+- `python -B -m unittest discover -s tests -p test_shooting_vfx.py`:
+  **21 passed** in the final resumed check (11.610 s), including strict/resource/obsolete validation, deterministic
+  frame partitions (position tolerance 1e-5 m), cone sampling, palette streams,
+  growth, gradients, trails, caps, all forms, independent nodes, reuse/teardown,
+  and a successful projectile that starts and ends inside its first frame.
+  The final focused rerun also covers preview pause, step, slow motion, repeated
+  bursts, emitter isolation, synthetic expiry/confirmed events, camera-control
+  dispatch, reproducible restart and counter cleanup. This additional preview
+  test was added after the once-only full-suite run below; it does not imply a
+  second full-suite pass.
+  The deliberate corrupt-PNG test prints Panda's expected decode error.
+- `python -B -m unittest discover -s tests -p test_weapons.py`: **20 passed**.
+- The same focused command with `test_engine_effects.py`, `test_vfx.py`,
+  `test_ship_assembly.py`, `test_main.py`, and `test_runtime_mouse_aim.py`:
+  **6, 3, 3, 1 and 9 passed**, respectively.
+- `test_runtime_vfx.RuntimeVfxIntegrationTests.test_profile_showcase_does_not_create_gameplay_projectiles`
+  run through `unittest` with `tests` on `sys.path`: **passed**; repeated preview
+  construction uses the shared renderer and creates no gameplay projectiles.
+- `python -B -m unittest discover -s tests -p test_asset_loader.py`:
+  **23 run, 2 baseline failures** (map contents/field expectations); shooting
+  definition/reference checks pass.
+- `python -B -m unittest discover -s tests`: **run once**, **347 tests in
+  147.324 s; 6 failures, 13 errors**. One error was an affected mouse-aim test's
+  zero-argument `_update_projectile_visuals` stub; migrated it to accept the new
+  presentation samples, then reran that file (**9 passed**). The full suite was
+  deliberately not rerun.
+- All remaining **18 failing cases** were then rerun against in-memory unchanged
+  `git show HEAD:game/asset_loader.py`, `game/weapons.py`, `game/runtime.py`,
+  intercepting shooting JSON reads with their original HEAD payloads. Result:
+  **the same 6 failures and 12 errors**. They concern map/field/object expectations,
+  highway fixture IDs, float equality and editor fixture initialization/selection.
+  These baseline defects were not fixed or described as passed.
+- `python -B main.py --validate`, and from `$env:TEMP`,
+  `python -B M:/Projekte/SpaceGamePrototype/main.py --validate`: both resolve
+  project resources and construct the scene, then **fail** the existing scene
+  assertion for incomplete `field_asteroid_belt_02_slot_0012`. The exact assertion
+  was independently reproduced with unchanged HEAD runtime and original effects.
+  Outside-root **resource resolution is exercised; clean validation is blocked**.
+- AST parsing of the edited runtime/loader/weapons/entry/new-test/probe sources
+  passed without generating bytecode. `git diff --check` passed (only Git line-ending
+  conversion warnings). No dependency/runtime-version change was made.
+
+**Offscreen rendering and measured safety budgets — not desktop acceptance**
+
+A separate 320×240 offscreen WGL check rendered all four definitions (all five
+forms), 16 elements/45 segments: GLSL shader error flag **false**. Hardware:
+NVIDIA GeForce RTX 2060; Python 3.12.1, Windows, AMD64 Family 25 Model 33 Stepping 2.
+The reusable probe uses 960×540 offscreen rendering, fixed seed identities,
+20 m/s synthetic speed, `dt=1/60`, all four profiles, no full-game world load:
+
+| Exact probe command | Peak headers / elements / segments | Simulation + presentation wall time median / p95 | Render + sync wall median | Process working set start / end | Birth / segment drops |
+|---|---:|---:|---:|---:|---:|
+| `python -B tests/profile_shooting_vfx.py --repeat` (60 frames; 2 shots/profile every 0.25 s) | 32 / 206 / 510 | 13.06 / 24.41 ms | 1.79 ms | 90.0 / 116.0 MiB | 0 / 0 |
+| `python -B tests/profile_shooting_vfx.py --burst 32 --frames 30` | 128 / 512 / 2048 | 65.33 / 99.56 ms | 8.88 ms | 90.1 / 145.3 MiB | 252 / 352 |
+| `python -B tests/profile_shooting_vfx.py --burst 1 --frames 30` (final resumed rendering check) | 4 / 24 / 75 | 2.40 / 3.69 ms | 0.46 ms | 90.6 / 99.6 MiB | 0 / 0 |
+
+All three probes reported shader error **false** and clean teardown. The final
+small probe was run alongside focused tests as a rendering correctness recheck,
+not as a comparable isolated performance benchmark. An earlier
+less-restricted probe reached 764 elements/2400 segments at 75.4 ms median
+simulation/presentation time; safety ceilings were reduced to **512 elements /
+2048 segments**, and repeated global segment scans were removed. These bounded
+lossy limits are not a supported concurrency claim. The saturated probe is slow;
+optimization/target-environment acceptance is still necessary. Render+sync is
+wall time, **not an isolated GPU timer measurement**, and working set is for the
+whole probe process, not attributed particle memory.
+
+**Open gates:** live Windows inspection of ring planes/readability, smoke alpha
+and depth behavior, rainbow axes/order from multiple angles/backgrounds, shimmer,
+fast motion and post-hit drains; visible engine/event regression checks;
+representative **full-game** target-hardware/resolution CPU/GPU timing and memory
+acceptance (including isolated GPU timing and sustained/repeated fire). Offscreen
+shader execution and headless node tests do not close these gates. Package is
+therefore **not marked complete**.
+
+### VFX1 formal review round 1 and performance correction — 2026-10-24
+- **Round 1 finding (medium):** QA measured the repeated medium offscreen profile at 48 headers / 314 elements / 765 trail segments with 17.71 ms simulation-plus-presentation median and 37.24 ms p95 at 960×540. This VFX-only workload exceeded the 16.67 ms frame budget at the median; no full-game or desktop acceptance was implied. Review used GPT-6 Luna with high reasoning effort. The finding was localized to per-frame trail mesh rebuilding and repeated per-vertex color/gradient calculations.
+- **Correction:** `ShootingRenderer._trail` now keeps each trail's dynamic vertex data and geometry node, updates vertex rows in place, and rebuilds triangle indices only when the trail point/width/break topology changes. Trail base color and per-point lifetime tint are shared across ribbon widths; gradients are prepared once per emitted element instead of repeatedly linearizing authored stop colors in the per-vertex loop.
+- **Focused checks after correction:** `python -B -m unittest discover -s tests -p test_shooting_vfx.py` — 21 passed; `... -p test_vfx.py` — 3 passed; `... -p test_engine_effects.py` — 6 passed. `test_runtime_vfx.py` ran 12 tests and reported 3 failures / 3 errors, including the previously observed incomplete field instance `field_asteroid_belt_02_slot_0012`, stale Highway IDs and exact-float assertion; these match the repository's recorded baseline issue categories, and are not claimed as passing. The full suite was not rerun after this focused rendering optimization.
+- **Reprofiled, offscreen WGL only:** `python -B tests/profile_shooting_vfx.py --repeat --burst 3 --frames 60` at 960×540 measured 48 / 314 / 765, 10.74 ms median / 19.88 ms p95 simulation-plus-presentation, 2.02 ms render/sync median, 90.3 / 126.2 MiB process working set, no birth/segment drops, shader error false. Compared with round 1, median fell from 17.71 to 10.74 ms and p95 from 37.24 to 19.88 ms. The small repeated profile `--repeat --burst 1 --frames 60` measured 16 / 105 / 255, 3.72 / 6.81 ms, 0.78 ms render/sync median, 90.3 / 107.8 MiB, no drops/errors. These are short VFX-only 960×540 wall-clock measurements, not isolated GPU timing or full-game 1920×1068 acceptance. The medium p95 remains above 16.67 ms; workload headroom and target-environment performance remain open.
+- **Round 2 recheck:** The reviewer found the in-place vertex update and topology key sound; no new concrete code defect. Focused `test_shooting_vfx.py` again passed (21 tests). The reviewer repeated the medium 60-frame probe at 11.79 ms median / 21.00 ms p95; this independently confirms substantial improvement from round 1, but p95 remains above 16.67 ms. The review counter is **2 of 3**.
+- **Longer stress probe:** `python -B tests/profile_shooting_vfx.py --repeat --burst 3 --frames 180` reached 132 headers / 512 elements / 1308 trail segments, 26.94 ms median / 36.84 ms p95 simulation-plus-presentation, 7.23 ms render/sync median, and 90.3 / 276.9 MiB process working set. The element cap caused 880 dropped births; no segment drops or shader error. This repeated four-profile preview workload is a VFX-only stress case, not normal-fire/full-game performance acceptance, but it demonstrates that budget saturation still costs substantially more than the 60-FPS frame budget. The brief 60-frame small/medium probes therefore do not establish sustained performance.
+- Visible Windows form/gradient/drain checks, engine/event desktop regression checks and sustained full-game 1920×1068 CPU/GPU/memory measurements remain required before completion. Isolated GPU timing is unavailable from the current probe. Do not repeat the full suite or broaden formal review; round 3, if required, must recheck only corrected areas and affected integration, then close with unmet criteria if these essential gates remain unavailable or fail.

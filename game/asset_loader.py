@@ -861,95 +861,36 @@ def load_weapon_effect_definition(
         raise AssetLoadError(f"Nicht unterstützte schema_version in {definition_path}: {data['schema_version']!r}")
     if not isinstance(data["name"], str) or not data["name"].strip():
         raise AssetLoadError(f"Ungültiger Anzeigename in {definition_path}")
-    if data["effect_type"] != "energy_projectile":
+    if data["effect_type"] != "vfx-wpn-shooting":
         raise AssetLoadError(f"Nicht unterstützter effect_type in {definition_path}: {data['effect_type']!r}")
 
     visual = data["visual"]
-    visual_fields = {"shape", "color", "size", "glow_intensity", "trail"}
-    optional_visual_fields = {"layers", "muzzle_flash", "impacts"}
-    if (
-        not isinstance(visual, dict)
-        or not visual_fields <= set(visual)
-        or set(visual) - visual_fields - optional_visual_fields
-    ):
-        raise AssetLoadError(f"Ungültige visual-Definition in {definition_path}")
-    if not isinstance(visual["shape"], str) or visual["shape"] not in {"orb", "diamond"}:
-        raise AssetLoadError(f"Ungültige visual.shape in {definition_path}: 'orb' oder 'diamond' erwartet")
-    _validate_color(visual["color"], f"{definition_path}: visual.color")
-    if not _is_finite_number(visual["size"]) or not 0.01 <= visual["size"] <= 5.0:
-        raise AssetLoadError(f"Ungültiger visual.size in {definition_path}: erwartet 0.01 bis 5 Meter")
-    if (
-        not _is_finite_number(visual["glow_intensity"])
-        or not 0.0 <= visual["glow_intensity"] <= 8.0
-    ):
-        raise AssetLoadError(f"Ungültiger visual.glow_intensity in {definition_path}: erwartet 0 bis 8")
-
-    trail = visual["trail"]
-    trail_fields = {"enabled", "duration_seconds", "width_pixels", "color"}
-    if (
-        not isinstance(trail, dict)
-        or not trail_fields <= set(trail)
-        or set(trail) - trail_fields - {"fade_power", "segments"}
-    ):
-        raise AssetLoadError(f"Ungültige visual.trail-Definition in {definition_path}")
-    if not isinstance(trail["enabled"], bool):
-        raise AssetLoadError(f"Ungültiger visual.trail.enabled in {definition_path}: Boolean erwartet")
-    if (
-        not _is_finite_number(trail["duration_seconds"])
-        or not 0.0 <= trail["duration_seconds"] <= 2.0
-        or (trail["enabled"] and trail["duration_seconds"] <= 0.0)
-    ):
-        raise AssetLoadError(f"Ungültige visual.trail.duration_seconds in {definition_path}: erwartet 0 bis 2 Sekunden")
-    if (
-        not _is_finite_number(trail["width_pixels"])
-        or not 0.0 <= trail["width_pixels"] <= 16.0
-        or (trail["enabled"] and trail["width_pixels"] <= 0.0)
-    ):
-        raise AssetLoadError(f"Ungültige visual.trail.width_pixels in {definition_path}: erwartet 0 bis 16 Pixel")
-    _validate_color(trail["color"], f"{definition_path}: visual.trail.color")
-    if "fade_power" in trail and (
-        not _is_finite_number(trail["fade_power"])
-        or not 0.2 <= trail["fade_power"] <= 4.0
-    ):
-        raise AssetLoadError(f"Ungültiges visual.trail.fade_power in {definition_path}")
-    if "segments" in trail and (type(trail["segments"]) is not int or not 2 <= trail["segments"] <= 24):
-        raise AssetLoadError(f"Ungültiges visual.trail.segments in {definition_path}")
-    _validate_weapon_visual_profiles(visual, definition_path)
-
+    from game.shooting_vfx import validate
+    try:
+        validate(visual, root, str(definition_path))
+    except ValueError as exc:
+        raise AssetLoadError(str(exc)) from exc
+    _validate_weapon_event_profiles(visual["events"], definition_path)
     return WeaponEffectDefinition(
-        id=effect_id,
-        name=data["name"],
-        effect_type=data["effect_type"],
-        definition_path=definition_path,
-        visual=_freeze(visual),
+        id=effect_id, name=data["name"], effect_type=data["effect_type"],
+        definition_path=definition_path, visual=_freeze(visual),
     )
 
 
-def _validate_weapon_visual_profiles(visual: dict[str, Any], definition_path: Path) -> None:
-    layers = visual.get("layers")
-    if layers is not None:
-        if not isinstance(layers, dict) or set(layers) != {"core", "shell"}:
-            raise AssetLoadError(f"Ungültige visual.layers-Definition in {definition_path}")
-        for layer_name, layer in layers.items():
-            context = f"{definition_path}: visual.layers.{layer_name}"
-            if not isinstance(layer, dict) or set(layer) != {"color", "size_scale", "opacity"}:
-                raise AssetLoadError(f"Ungültige Sprite-Layerdefinition in {context}")
-            _validate_color(layer["color"], f"{context}.color")
-            for field, minimum, maximum in (("size_scale", 0.05, 5.0), ("opacity", 0.0, 1.0)):
-                if not _is_finite_number(layer[field]) or not minimum <= layer[field] <= maximum:
-                    raise AssetLoadError(f"Ungültiger Wert in {context}.{field}")
-
+def _validate_weapon_event_profiles(visual: dict[str, Any], definition_path: Path) -> None:
+    if not all(isinstance(visual[key], dict) for key in ("muzzle_flash", "impacts")):
+        raise AssetLoadError(f"{definition_path}: visual.events.muzzle_flash/impacts: expected profile objects")
     muzzle = visual.get("muzzle_flash")
     if muzzle is not None:
         if not isinstance(muzzle, dict) or set(muzzle) != {
             "enabled", "core_color", "shell_color", "size_scale", "core_scale", "shell_scale",
             "lifetime_seconds", "fade_power"
         }:
-            raise AssetLoadError(f"Ungültige visual.muzzle_flash-Definition in {definition_path}")
+            raise AssetLoadError(f"Ungültige visual.events.muzzle_flash-Definition in {definition_path}")
         if not isinstance(muzzle["enabled"], bool):
-            raise AssetLoadError(f"Ungültiger visual.muzzle_flash.enabled in {definition_path}")
-        _validate_color(muzzle["core_color"], f"{definition_path}: visual.muzzle_flash.core_color")
-        _validate_color(muzzle["shell_color"], f"{definition_path}: visual.muzzle_flash.shell_color")
+            raise AssetLoadError(f"Ungültiger visual.events.muzzle_flash.enabled in {definition_path}")
+        _validate_color(muzzle["core_color"], f"{definition_path}: visual.events.muzzle_flash.core_color")
+        _validate_color(muzzle["shell_color"], f"{definition_path}: visual.events.muzzle_flash.shell_color")
         for field, minimum, maximum in (
             ("size_scale", 0.1, 5.0),
             ("core_scale", 0.05, 2.0),
@@ -958,7 +899,7 @@ def _validate_weapon_visual_profiles(visual: dict[str, Any], definition_path: Pa
             ("fade_power", 0.2, 4.0),
         ):
             if not _is_finite_number(muzzle[field]) or not minimum <= muzzle[field] <= maximum:
-                raise AssetLoadError(f"Ungültiger visual.muzzle_flash.{field} in {definition_path}")
+                raise AssetLoadError(f"Ungültiger visual.events.muzzle_flash.{field} in {definition_path}")
 
     impacts = visual.get("impacts")
     if impacts is not None:
@@ -967,16 +908,16 @@ def _validate_weapon_visual_profiles(visual: dict[str, Any], definition_path: Pa
             or not {"hull", "shield"} <= set(impacts)
             or set(impacts) - {"hull", "shield", "destruction"}
         ):
-            raise AssetLoadError(f"Ungültige visual.impacts-Definition in {definition_path}")
+            raise AssetLoadError(f"Ungültige visual.events.impacts-Definition in {definition_path}")
         for impact_name, impact in impacts.items():
-            context = f"{definition_path}: visual.impacts.{impact_name}"
+            context = f"{definition_path}: visual.events.impacts.{impact_name}"
             if not isinstance(impact, dict) or set(impact) != {
                 "shape", "core_color", "shell_color", "size_scale", "core_scale", "shell_scale",
                 "lifetime_seconds", "fade_power", "growth_scale"
             }:
                 raise AssetLoadError(f"Ungültiges Trefferprofil in {context}")
             if not isinstance(impact["shape"], str) or impact["shape"] not in {"orb", "diamond", "ring"}:
-                raise AssetLoadError(f"Ungültiges visual.impacts.{impact_name}.shape in {definition_path}")
+                raise AssetLoadError(f"Ungültiges visual.events.impacts.{impact_name}.shape in {definition_path}")
             _validate_color(impact["core_color"], f"{context}.core_color")
             _validate_color(impact["shell_color"], f"{context}.shell_color")
             for field, minimum, maximum in (

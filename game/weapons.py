@@ -16,13 +16,6 @@ _ENERGY_RESERVE_UNSET = object()
 
 
 @dataclass(frozen=True)
-class SpriteLayerConfig:
-    color: tuple[float, float, float, float]
-    size_scale: float
-    opacity: float
-
-
-@dataclass(frozen=True)
 class TimedFlashConfig:
     enabled: bool
     core_color: tuple[float, float, float, float]
@@ -49,18 +42,9 @@ class ImpactVisualConfig:
 
 @dataclass(frozen=True)
 class ProjectileVisualConfig:
-    shape: str
-    color: tuple[float, float, float, float]
     size: float
     glow_intensity: float
-    trail_enabled: bool
-    trail_duration_seconds: float
-    trail_width_pixels: float
-    trail_color: tuple[float, float, float, float]
-    trail_fade_power: float = 1.8
-    trail_segments: int = 8
-    core_layer: SpriteLayerConfig = SpriteLayerConfig((1.0, 1.0, 1.0, 1.0), 0.5, 1.0)
-    shell_layer: SpriteLayerConfig = SpriteLayerConfig((0.2, 0.8, 1.0, 0.45), 1.8, 0.45)
+    shooting: Mapping[str, Any]
     muzzle_flash: TimedFlashConfig = TimedFlashConfig(
          True, (1.0, 1.0, 1.0, 1.0), (1.0, 1.0, 1.0, 0.45), 1.5, 0.45, 1.8, 0.06, 1.0
     )
@@ -92,19 +76,10 @@ class WeaponConfig:
     @classmethod
     def from_asset_config(cls, config: Mapping[str, Any]) -> WeaponConfig:
         effect = config["effect"]
-        visual = effect["visual"]
-        trail = visual["trail"]
-        layers = visual.get("layers", {})
+        shooting = effect["visual"]
+        visual = shooting["events"]
         muzzle = visual.get("muzzle_flash", {})
         impacts = visual.get("impacts", {})
-
-        def layer_config(name: str, fallback: tuple[float, float, float, float], size: float, opacity: float) -> SpriteLayerConfig:
-            layer = layers.get(name, {})
-            return SpriteLayerConfig(
-                color=tuple(float(value) for value in layer.get("color", fallback)),
-                size_scale=float(layer.get("size_scale", size)),
-                opacity=float(layer.get("opacity", opacity)),
-            )
 
         def impact_config(name: str, fallback: tuple[float, float, float, float], size: float, lifetime: float) -> ImpactVisualConfig:
             impact = impacts.get(name, {})
@@ -126,22 +101,13 @@ class WeaponConfig:
             effect_id=effect["id"],
             effect_type=effect["type"],
             visual=ProjectileVisualConfig(
-                shape=visual["shape"],
-                color=tuple(float(value) for value in visual["color"]),
                 size=float(visual["size"]),
-                glow_intensity=float(visual["glow_intensity"]),
-                trail_enabled=trail["enabled"],
-                trail_duration_seconds=float(trail["duration_seconds"]),
-                trail_width_pixels=float(trail["width_pixels"]),
-                trail_color=tuple(float(value) for value in trail["color"]),
-                trail_fade_power=float(trail.get("fade_power", 1.8)),
-                trail_segments=int(trail.get("segments", 8)),
-                core_layer=layer_config("core", tuple(float(value) for value in visual["color"]), 0.48, 1.0),
-                shell_layer=layer_config("shell", tuple(float(value) for value in visual["color"]), 1.8, 0.42),
+                glow_intensity=float(visual["brightness"]),
+                shooting=shooting,
                 muzzle_flash=TimedFlashConfig(
                     enabled=bool(muzzle.get("enabled", True)),
-                    core_color=tuple(float(value) for value in muzzle.get("core_color", visual["color"])),
-                    shell_color=tuple(float(value) for value in muzzle.get("shell_color", muzzle.get("color", visual["color"]))),
+                    core_color=tuple(float(value) for value in muzzle["core_color"]),
+                    shell_color=tuple(float(value) for value in muzzle["shell_color"]),
                     size_scale=float(muzzle.get("size_scale", 1.5)),
                     core_scale=float(muzzle.get("core_scale", 0.45)),
                     shell_scale=float(muzzle.get("shell_scale", 1.8)),
@@ -149,7 +115,7 @@ class WeaponConfig:
                     fade_power=float(muzzle.get("fade_power", 1.0)),
                 ),
                 hull_impact=impact_config("hull", (1.0, 0.5, 0.2, 1.0), 1.0, 0.16),
-                shield_impact=impact_config("shield", tuple(float(value) for value in visual["color"]), 1.3, 0.2),
+                shield_impact=impact_config("shield", (0.2, 0.8, 1, 1), 1.3, 0.2),
                 destruction=(
                     impact_config("destruction", (1.0, 0.6, 0.25, 1.0), 2.0, 0.4)
                     if "destruction" in impacts
@@ -196,15 +162,6 @@ class Projectile:
     owner_id: str | None = None
     mount_id: str | None = None
     travelled: float = 0.0
-
-    @property
-    def trail_progress(self) -> float:
-        """Fraction of the configured trail lifetime elapsed since firing."""
-        duration = self.visual.trail_duration_seconds
-        if not self.visual.trail_enabled or duration <= 0.0 or self.speed <= 0.0:
-            return 0.0
-        elapsed = self.travelled / self.speed
-        return max(0.0, min(1.0, elapsed / duration))
 
 
 @dataclass(frozen=True)

@@ -363,7 +363,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             runtime.camera = object()
             runtime._fire_held = True
             runtime.vfx = None
-            runtime._update_projectile_visuals = lambda: None
+            runtime._update_projectile_visuals = lambda *args: None
             with patch(
                 "game.runtime.camera_world_ray",
                 return_value=(Vec3(10000, -1000, 0), Vec3(0, 1, 0)),
@@ -615,16 +615,16 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
         try:
             preview_count = runtime.create_vfx_showcase()
 
-            self.assertEqual(preview_count, 3)
+            self.assertEqual(preview_count, 4)
             self.assertEqual(runtime.weapon_system.projectiles, [])
-            self.assertEqual(len(runtime._vfx_demo_projectiles), 3)
-            self.assertEqual(runtime.vfx.active_count, 12)
+            self.assertEqual(len(runtime._vfx_demo_projectiles), 4)
+            self.assertEqual(len(runtime.shooting_vfx.shots), 4)
             runtime.create_vfx_showcase()
-            self.assertEqual(len(runtime._vfx_demo_projectiles), 3)
-            self.assertEqual(runtime.vfx.active_count, 12)
+            self.assertEqual(len(runtime._vfx_demo_projectiles), 4)
+            self.assertEqual(len(runtime.shooting_vfx.shots), 4)
             self.assertEqual(
-                len(runtime.scene_root.findAllMatches("**/projectile-visual")),
-                3,
+                len(runtime.scene_root.findAllMatches("**/shooting-sphere")),
+                2,
             )
             self.assertEqual(
                 runtime._update_vfx_showcase(SimpleNamespace(cont="continue")),

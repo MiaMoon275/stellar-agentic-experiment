@@ -89,19 +89,10 @@ class AssetLoaderTests(unittest.TestCase):
                     "name": "Test Effect",
                     "asset_type": "weapon_effect",
                     "schema_version": 1,
-                    "effect_type": "energy_projectile",
-                    "visual": {
-                        "shape": "orb",
-                        "color": [0.2, 0.8, 1.0, 1.0],
-                        "size": 0.4,
-                        "glow_intensity": 1.5,
-                        "trail": {
-                            "enabled": True,
-                            "duration_seconds": 0.02,
-                            "width_pixels": 2.0,
-                            "color": [0.2, 0.8, 1.0, 1.0],
-                        },
-                    },
+                    "effect_type": "vfx-wpn-shooting",
+                    "visual": json.loads(
+                        (Path(__file__).resolve().parents[1] / "assets/weapon_effects/blaster_pulse/effect.json").read_text()
+                    )["visual"],
                 }
             ),
             encoding="utf-8",
@@ -712,14 +703,13 @@ class AssetLoaderTests(unittest.TestCase):
         blaster = load_weapon_effect_definition(project_root, "blaster_pulse")
         sentinel = load_weapon_effect_definition(project_root, "sentinel_burst")
 
-        self.assertEqual(blaster.effect_type, "energy_projectile")
-        self.assertEqual(blaster.visual["shape"], "orb")
-        self.assertEqual(blaster.visual["muzzle_flash"]["lifetime_seconds"], 0.055)
-        self.assertEqual(blaster.visual["impacts"]["shield"]["shape"], "ring")
-        self.assertGreater(blaster.visual["impacts"]["destruction"]["growth_scale"], 1.0)
-        self.assertEqual(sentinel.visual["shape"], "diamond")
-        self.assertEqual(sentinel.visual["trail"]["segments"], 12)
-        self.assertNotEqual(blaster.visual["color"], sentinel.visual["color"])
+        self.assertEqual(blaster.effect_type, "vfx-wpn-shooting")
+        self.assertEqual(blaster.visual["emitters"][0]["shape"], "sphere")
+        self.assertEqual(blaster.visual["events"]["muzzle_flash"]["lifetime_seconds"], 0.055)
+        self.assertEqual(blaster.visual["events"]["impacts"]["shield"]["shape"], "ring")
+        self.assertGreater(blaster.visual["events"]["impacts"]["destruction"]["growth_scale"], 1.0)
+        self.assertEqual(sentinel.visual["emitters"][0]["trail"]["lifetime"], 0.5)
+        self.assertNotEqual(blaster.visual["emitters"][0]["color"], sentinel.visual["emitters"][0]["color"])
 
     def test_missing_weapon_effect_reference_is_rejected(self) -> None:
         valid_configs = {

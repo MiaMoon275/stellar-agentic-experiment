@@ -40,12 +40,12 @@ class ShipAssemblyTests(unittest.TestCase):
         self.assertEqual(weapons[0].weapon_config["energy_per_shot"], 5.0)
         self.assertEqual(weapons[0].weapon_config["fire_rate"], 3.0)
         self.assertEqual(weapons[0].weapon_config["effect"]["id"], "blaster_pulse")
-        self.assertEqual(weapons[0].weapon_config["effect"]["visual"]["shape"], "orb")
+        self.assertEqual(weapons[0].weapon_config["effect"]["visual"]["emitters"][0]["shape"], "sphere")
         self.assertEqual(weapons[0].weapon_config["firing_cone_angle"], 30.0)
         self.assertEqual(weapons[0].weapon_config["muzzle_offset"], (0.0, 1.62, 0.0))
         self.assertEqual(weapons[2].weapon_config["firing_cone_angle"], 120.0)
         self.assertEqual(weapons[2].weapon_config["effect"]["id"], "sentinel_burst")
-        self.assertEqual(weapons[2].weapon_config["effect"]["visual"]["shape"], "diamond")
+        self.assertEqual(weapons[2].weapon_config["effect"]["visual"]["emitters"][0]["trail"]["lifetime"], 0.5)
         self.assertIsNone(assembly.modules[-1].weapon_config)
 
     def test_effective_modifiers_are_pure_unique_and_deterministic(self) -> None:

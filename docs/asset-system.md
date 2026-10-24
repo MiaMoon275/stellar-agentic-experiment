@@ -189,42 +189,121 @@ A gate below maximum hull is unavailable for route traversal. A ship following t
 ## Weapon shot effects
 A weapon shot effect is a standalone `weapon_effect` asset stored at `assets/weapon_effects/<effect_id>/effect.json`. Weapon module definitions reference it by stable ID in `configs.effect_id`; they do not embed effect presentation data. Damage, projectile speed, range, lifetime and fire rate remain module gameplay values, separate from the effect's visual description.
 
-Schema v1 requires `id`, `name`, `asset_type` (`weapon_effect`), `schema_version`, `effect_type` and `visual`. The currently supported `effect_type` is `energy_projectile`. `visual` requires:
+VFX1 replaces the placeholder payload **in place**. Metadata and `schema_version: 1`
+remain unchanged; `effect_type` is now `vfx-wpn-shooting`. Old `energy_projectile`
+payloads, `visual.layers`, fixed backward trail lines and obsolete fields are rejected,
+not adapted. `visual` has exactly `header`, `emitters`, and `events`.
 
-- `shape`: `orb` or `diamond`.
-- `color`: four RGBA components in the range 0 to 1.
-- `size`: projectile diameter in meters, from 0.01 to 5.
-- `glow_intensity`: color multiplier from 0 to 8. It controls the radial sprite brightness; it is not a post-processing bloom setting.
-- `trail`: required object with `enabled`, `duration_seconds`, `width_pixels` and `color`; optional `fade_power` ranges from 0.2 to 4 and `segments` from 2 to 24. Duration is from 0 to 2 seconds; width is from 0 to 16 pixels. When enabled, both duration and width must be greater than zero. Trail length is derived from projectile speed multiplied by duration; its segmented alpha falloff trails the simulated projectile direction.
-- Optional `layers` defines `core` and `shell`, each with RGBA `color`, `size_scale` and `opacity`. Defaults preserve compatibility with earlier effect assets.
-- Optional `muzzle_flash` defines `enabled`, separate RGBA `core_color` and `shell_color`, `size_scale`, `core_scale`, `shell_scale`, `lifetime_seconds` and `fade_power`.
-- Optional `impacts` defines separate `hull` and `shield` profiles and may define `destruction`. Each profile selects `orb`, `diamond` or `ring` and defines separate `core_color`/`shell_color`, overall/core/shell scales, `lifetime_seconds`, `fade_power` and `growth_scale`. Destruction is requested only after authoritative damage marks the target destroyed.
+### Shooting contract
+- `header`: invisible presentation follower of the successful authoritative projectile
+  spawn. Optional positive `duration` limits emission only. It never changes projectile
+  speed, collision, range, lifetime, energy, or cooldown.
+- `emitters`: 1–16 independent objects with unique nonempty `id`; required `shape`,
+  `emission`, `size`, `lifetime`, `binding`, `orientation`, and `color`. No recursion.
+- `emission`: `mode` is `once`, `interval`, or `rate`; `count` is 1–64 per event.
+  Interval requires positive `interval` seconds; rate requires positive `rate` elements
+  per second (before count multiplication). Repeating modes require explicit Boolean
+  `immediate`; the other mode's field is forbidden. Optional `delay` and `duration`
+  are seconds relative to shot start and emitter delay respectively. The duration
+  endpoint is inclusive. Each update samples the observed projectile path linearly;
+  overdue births receive scheduled positions and correct ages, not a frame-end clump.
+- `shape`: `sphere`, `ring`, `smoke`, `horizontal_line`, or `vertical_line`.
+  `size` is initial diameter (sphere/smoke/ring) or length (line), in metres.
+  Positive size ≤100 m and lifetime ≤60 s may be scalars or ordered `[min,max]`
+  random ranges. Ring requires `plane: "XZ"|"XY"|"YZ"` and `width` in metres,
+  less than the smallest initial radius. Lines require positive `width` (thickness).
+  `constant_width: true` retains ring width/line thickness while growing; a shrinking
+  ring clamps its inner radius at zero. Otherwise all proportions scale together.
+  Spheres and smoke are shared soft planar impostors, **not** true 3D volumes.
+- `binding: "attached"` follows the header plus local XYZ `offset` (default zero);
+  velocity fields are forbidden. `"free"` detaches at birth, with optional
+  `speed_factor` (default 0, scalar/range within −10…10) multiplying projectile speed
+  **at birth**, not adding to it. Subsequent speed changes do not accelerate it.
+  Optional `cone_half_angle_degrees` uses uniform solid-angle sampling.
+- Coordinates are Z-up, +Y forward, +X right. A continuously transported local
+  frame avoids the world-up pole. `orientation` is `camera` (billboard), `projectile`
+  (current header frame), `velocity` (own velocity, header direction for attached),
+  or `world` (birth-fixed frame). Ring planes and line axes refer to this frame.
+- Optional `brightness` (default 1, 0–100), `growth` (metres/second, default 0),
+  `fade_in`/`fade_out` seconds, `rotation` degrees and `angular_velocity` degrees/second.
+  Size is `initial_size + growth * age`; zero ends visibility, with no inverted scale.
+  `shimmer` requires `frequency` Hz, `amplitude` 0–1 and Boolean `random_phase`.
+  This is sinusoidal brightness, not refraction, illumination, or bloom.
+- `color` is `{"rgb":[r,g,b],"opacity":0…1}` with sRGB components in 0…1.
+  Optional `palette` entries add nonnegative `weight`, with positive total; choose once
+  per element, independently of gameplay randomness. Seed/emitter/event/member
+  identities determine random choices, including discarded birth identities.
+- Optional `spatial_gradient` requires `axis: horizontal|vertical|radial`;
+  `lifetime_gradient` has no axis and uses normalized age. Both have ordered `stops`
+  of `{"at":0…1,"rgb":[...],"opacity":...}` with strictly increasing positions,
+  including endpoints 0 and 1 (2–32 stops). Interpolation clamps endpoints.
+  Base × selected palette × spatial × lifetime modulation is computed in linear
+  light, then brightness/shimmer and opacity/fades. White/1 is neutral.
+  The shared GLSL 1.30 shader handles texture sRGB decoding and display encoding
+  (or leaves encoding to an sRGB framebuffer).
+- Optional `texture` must be a decodable project-relative image under `assets/` or
+  `content/`, ≤4096 pixels per axis. Absolute paths, directory escapes (including
+  resolved links), scripts/shader paths and missing/corrupt resources fail loading
+  with asset/emitter/field context. Procedural textures and geometry are shared.
+  `blend: alpha|additive` defaults to alpha, with depth testing but no depth writes.
+  Use alpha for smoke and readable rainbow bands; no per-particle dynamic lights.
+- `end: stop|drain` defaults to stop for attached and drain for free.
+  Confirmed hit, expiry, or removal stops emission. Stop hides elements immediately;
+  drain lets their lifetimes finish. Existing trails drain in either case.
+  Scene replacement and shutdown forcibly release all nodes and resources.
 
-The runtime renders `orb` and `diamond` projectile silhouettes as two nested camera-facing sprites. Trails, muzzle flashes and impacts share one pooled sprite manager, capped at 96 simultaneous transient flashes. Muzzle flashes originate at the projectile's actual spawn position. Impact visuals are spawned only after a `DamageResult`; shield damage uses its configured ring profile, hull damage its configured profile, and destruction its optional expanding profile. The current projectile collision is against target spheres and does not provide a surface normal, so impacts use camera-facing sprites at the exact simulated hit position.
+### World-history trails and safety budgets
+Optional `trail` requires positive `lifetime` seconds, `width` metres, sampling
+`distance` metres and maximum `interval` seconds, integer `segments` (1–256),
+`width_falloff`/`opacity_falloff` exponents (0–8), and `color`. Optional
+`spatial_gradient` selects `trail_length` (oldest→newest) or `trail_width`
+(negative→positive ribbon side); these are distinct from lifetime coloring.
+Width is subdivided at authored color stops to preserve parallel rainbow bands.
+Trail color modulates the element's birth/palette and appearance at the point's
+sample time; point-age falloff is separate. Points are world-fixed and expire at
+their configured age within update resolution. No duplicate stationary segments.
+`break_distance` (default 1000 m) or an explicit discontinuity separates histories;
+no connecting segment crosses the break. At constant speed, length approximates
+visual speed × point lifetime, subject to sample/segment limits.
 
-Run `python main.py --vfx-demo` to open a repeatable preview of the installed weapon profiles, projectile trails, muzzle/impact/destruction sprites and live engine layers. Preview visuals do not enter `WeaponSystem` or apply damage.
+Safety ceilings: 256 shot headers, 512 retained elements globally, 192 per shot,
+64 per emitter by default (`limit` 1–256), 2048 trail segments globally, and 64
+processed births per shot/update. Excess births are discarded, advancing identities
+without a deferred burst. `priority` 0–10 sorts emitters within a shot, reserving
+earlier opportunities for its core. No cross-shot priority guarantee is claimed.
+Caches and detached node pools are bounded (128 entries each); ribbons batch
+segments in one mesh per element. Counters expose dropped births/segments without
+per-element logging. These are conservative safety limits, **not measured supported
+capacity**; representative desktop CPU/GPU/memory acceptance remains required.
 
-```json
-{
-  "id": "blaster_pulse",
-  "name": "Blaster Pulse",
-  "asset_type": "weapon_effect",
-  "schema_version": 1,
-  "effect_type": "energy_projectile",
-  "visual": {
-    "shape": "orb",
-    "color": [0.2, 0.78, 1.0, 1.0],
-    "size": 0.44,
-    "glow_intensity": 1.8,
-    "trail": {
-      "enabled": true,
-      "duration_seconds": 0.018,
-      "width_pixels": 3.0,
-      "color": [0.15, 0.62, 1.0, 0.9]
-    }
-  }
-}
-```
+### Event profiles and shared preview
+`events` requires `size` (metres), `brightness`, `muzzle_flash`, and `impacts`.
+The explicit event profiles retain their established RGBA colors and core/shell
+scales: muzzle adds `enabled`; muzzle and impacts have `lifetime_seconds` and
+`fade_power`; impact profiles add `shape` (`orb|diamond|ring`) and `growth_scale`.
+`impacts` requires `hull` and `shield`, with optional `destruction`.
+These remain separate pooled event sprites (96 transient flashes), not flying
+header emitters. Muzzle appears only for actual spawns; impacts/destruction require
+confirmed `DamageResult`, never inferred projectile disappearance. Collision still
+provides no surface normal.
+
+Bundled authoring references are `blaster_pulse` (blue core, purple 0.2 s rings:
+0.4 m + 1.2 m/s × 3 s = 4 m, slower palette sparks in a **20° total / 10° half**
+cone), `sentinel_burst` (red projectile with 0.5 s history), `rainbow_prism`
+(parallel-width and along-history rainbow examples), and `form_study`
+(smoke, shrinking vertical lines, shimmer, negative speed). The latter two are
+preview references, not new weapon assignments. Speeds/rates are visual tuning.
+
+`python -B main.py --vfx-demo --vfx-speed 20 --vfx-seed 1` loads these through the
+same validator and renderer as gameplay. `--vfx-seed -1` prints a fresh seed;
+`--vfx-emitter rings` isolates an emitter; `--vfx-stress 8` repeatedly spawns eight
+shots/profile/burst (clamped to 64), with live budget counters. Speed/fire cadence
+are preview inputs, never saved into shooting assets. Controls: P pause, O 0.1×,
+N one 1/60 s step, J single burst, R repeat toggle, H synthetic confirmed shield
+hit, U hull, D destruction (where authored), E expiry, B bright/dark background,
+V alternate camera. Synthetic shots expire after two seconds and drain; preview
+never enters `WeaponSystem` or applies real damage. Engine layers remain active.
+Offscreen shader execution is automated evidence, not visible desktop acceptance.
 
 Each weapon module has its own effect asset: `blaster_mk1` references `blaster_pulse`, and `sentinel_mk1` references `sentinel_burst`. The booster is an engine module and has no shot effect.
 
@@ -242,7 +321,7 @@ The effect consists of separate core and shell Panda3D SpriteParticleRenderer st
 The current `booster_mk1` module references `booster_exhaust`. The same engine asset is used for both installed Booster-Mk1 instances; changing the asset reference allows a different engine module to use another effect.
 
 ## Supported weapon boundary
-The runtime implements energy-projectile visuals and prototype shield/hull damage. Schema-v2 weapon modules define level, projectile speed, fire rate, separate shield/hull damage, energy units per shot, range, lifetime and firing cone. At hit start, positive shield receives only shield damage; a hit that depletes it does not damage hull, and a later hit against zero shield applies hull damage. `energy_projectile` is an effect/projectile family, not a third damage category. Ship energy/cargo capacities are loaded base attributes; runtime maintains per-instance energy when a maximum is configured (`None` remains unavailable), charges only successfully spawned shots, and applies optional time-based energy/shield recovery. Cargo remains capacity data only; no cargo simulation exists. The runtime does not implement kinetic projectiles, beam simulation, guided or unguided rockets, explosions, material-dependent impacts, shield surfaces or collision normals. The effect schema keeps projectile, muzzle and impact profiles separate from gameplay values; additional families should be added only with their corresponding authoritative simulation events. A visual effect never changes targeting, collision or damage.
+The runtime implements projectile shooting visuals and prototype shield/hull damage. Schema-v2 weapon modules define level, projectile speed, fire rate, separate shield/hull damage, energy units per shot, range, lifetime and firing cone. At hit start, positive shield receives only shield damage; a hit that depletes it does not damage hull, and a later hit against zero shield applies hull damage. `vfx-wpn-shooting` is a presentation contract, not a damage category. Ship energy/cargo capacities are loaded base attributes; runtime maintains per-instance energy when a maximum is configured (`None` remains unavailable), charges only successfully spawned shots, and applies optional time-based energy/shield recovery. Cargo remains capacity data only; no cargo simulation exists. The runtime does not implement kinetic projectiles, beam simulation, guided or unguided rockets, explosions, material-dependent impacts, shield surfaces or collision normals. The effect schema keeps projectile, muzzle and impact profiles separate from gameplay values; additional families should be added only with their corresponding authoritative simulation events. A visual effect never changes targeting, collision or damage.
 
 ## Validation and implementation boundary
 Load and validate each definition by stable ID, schema version, asset type, required fields, finite numeric values, ranges and typed references. Resolve all references before using the content; report the source asset and invalid reference on failure. Keep per-session discovery, reputation, alignment, docking permission and other mutable state outside static asset definitions.

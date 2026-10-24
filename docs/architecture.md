@@ -112,7 +112,23 @@ Static map assets and weapon/engine effect assets are specified in [Asset System
 
 Runtime target-velocity providers for moving targets, pathfinding, autopilot, NPC intent/combat, economy/orders and persistent simulation must communicate through data/state interfaces rather than scene nodes. P17's `game/targeting.py` is a pure calculation boundary; the player runtime currently supplies stationary asteroid snapshots and consumes the shared lead. Active weapon mounts contribute only when firing geometry, own-ship path and calculated range/lifetime permit an intercept; cooldown and energy are excluded from lead eligibility. The HUD weapon panel sends active-state commands to runtime, while actual shot spawning still enforces cooldown and energy. Other proposed module boundaries are described in their domain documents; those modules and their APIs do not exist yet.
 
-`game/vfx.py` owns shared transient sprite rendering, radial/ring textures, fade timing and pooling. Weapon logic emits projectile/hit data; the runtime applies confirmed damage before requesting impact presentation. VFX nodes never participate in aiming, collision or damage. Effect assets configure the currently supported energy-projectile and engine-particle layers; unsupported weapon families remain outside gameplay until authoritative simulation events exist. Engine particles use two configured systems per module, with the global Panda particle manager owning frame updates and cleanup bounded by the scene lifecycle.
+`game/shooting_vfx.py` owns the replacement `vfx-wpn-shooting` contract validation,
+independent emitter schedules/random streams, sampled visual motion, world-history
+trails, bounded shared geometry/node pools and GLSL appearance. The invisible shot
+header samples actual projectile positions; the runtime starts it only from successful
+spawn results and explicitly stops it on hits/expiry/removal, including shots that end
+within their first simulation frame. Renderer state stays outside `WeaponSystem`.
+`game/vfx.py` retains the separate pooled muzzle/confirmed impact/destruction sprites
+and shared procedural textures. Runtime applies confirmed damage before requesting
+impact presentation; header disappearance never implies damage. Neither presentation
+path participates in aiming, collision, energy, cooldown or projectile physics.
+Both gameplay and `--vfx-demo` use the same validated immutable emitter descriptions
+and shooting renderer; the demo owns only synthetic trajectory/time/seed controls.
+All nodes/resources are scene-owned and force-cleaned on rebuild/shutdown, while
+ordinary projectile ends allow authored element/trail drains. Engine particles remain
+unchanged: two configured systems per module, global Panda particle-manager updates,
+and cleanup bounded by the scene lifecycle. See [Asset Systems](asset-system.md) for
+the replacement fields, safety ceilings and explicit desktop-acceptance limitations.
 
 Each interactive object maps collision hits to a registered world object. Presentation nodes may be hierarchical; selection and filters operate on registered object data, not arbitrary geometry nodes.
 

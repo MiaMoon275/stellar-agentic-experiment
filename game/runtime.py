@@ -18,7 +18,6 @@ from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
     AmbientLight,
     AudioSound,
-    CardMaker,
     ClockObject,
     CullFaceAttrib,
     DirectionalLight,
@@ -29,7 +28,6 @@ from panda3d.core import (
     GeomVertexData,
     GeomVertexFormat,
     GeomVertexWriter,
-    LineSegs,
     LODNode,
     NodePath,
     Point2,
@@ -107,6 +105,7 @@ from game.targeting import (
 from game.user_config import load_user_config
 from game.video_config import load_video_config
 from game.vfx import VisualEffectManager
+from game.shooting_vfx import ShootingRenderer, Shot
 from game.world_object_state import (
     InMemoryWorldObjectStateStore,
     WorldObjectState,
@@ -130,7 +129,6 @@ START_MAP_ID = "sol"
 PLAYER_SHIP_POSITION = Vec3(0, 0, 8)
 INITIAL_CAMERA_POSITION = Vec3(26, -44, 32)
 INITIAL_CAMERA_TARGET = Vec3(0, 14, 1)
-PROJECTILE_VISUAL_POOL_CAPACITY = 128
 ENGINE_PARTICLE_POOL_CAPACITY = 512
 
 
@@ -153,12 +151,10 @@ class EngineEffectNodes:
 
 @dataclass
 class VfxDemoProjectile:
-    node: NodePath
+    shot: Shot
     origin: Vec3
     direction: Vec3
-    side: Vec3
     speed: float
-    distance: float = 0.0
 
 
 class GameRuntime(ShowBase):
@@ -242,10 +238,8 @@ class GameRuntime(ShowBase):
         self.target_manager = TargetManager()
         self.damage_system = DamageSystem()
         self.weapon_system = WeaponSystem()
-        self.projectile_visuals: dict[int, NodePath] = {}
-        self._projectile_trails: dict[int, NodePath] = {}
-        self._projectile_visual_pool: dict[str, list[NodePath]] = {}
-        self._projectile_visual_keys: dict[int, str] = {}
+        self.projectile_visuals: dict[int, Shot] = {}
+        self.shooting_vfx: ShootingRenderer | None = None
         self.engine_effects: dict[str, EngineEffectNodes] = {}
         self.module_sounds: dict[str, AudioSound] = {}
         self.vfx: VisualEffectManager | None = None
@@ -372,6 +366,10 @@ class GameRuntime(ShowBase):
         self.field_lod_nodes.clear()
         self.scene_root = self.render.attachNewNode("runtime-scene")
         self.vfx = VisualEffectManager(self.scene_root)
+        self.shooting_vfx = ShootingRenderer(
+            self.scene_root, self.vfx.texture, self.project_root,
+            bool(self.win and self.win.getFbProperties().getSrgbColor()),
+        )
         self.test_world_root = None
         self.cube_ids = ()
         self.flight_state = FlightState(
@@ -392,9 +390,6 @@ class GameRuntime(ShowBase):
         self.damage_system = DamageSystem()
         self.weapon_system = WeaponSystem()
         self.projectile_visuals.clear()
-        self._projectile_trails.clear()
-        self._projectile_visual_pool.clear()
-        self._projectile_visual_keys.clear()
         self.player_destroyed = False
         assembly = self.ship_assembly
         self.player_ship = self.scene_root.attachNewNode(f"player-ship-{self.ship_assembly.ship_id}")
@@ -889,6 +884,8 @@ class GameRuntime(ShowBase):
         self._actual_acceleration = Vec3(0, 0, 0)
 
     def _update_flight(self, task):
+        if hasattr(self, "_vfx_demo_templates"):
+            return task.cont
         if self.win is None or not self.win.isActive():
             if self._window_focused:
                 self._clear_flight_input()
@@ -1151,6 +1148,13 @@ class GameRuntime(ShowBase):
         ):
             raise RuntimeError("Energiereserve änderte sich während der autorisierten Schussanfrage")
         for projectile in spawned:
+            if self.shooting_vfx is not None:
+                shot = self.shooting_vfx.start(
+                    projectile.visual.shooting, projectile.id, projectile.position,
+                    projectile.direction, projectile.speed, projectile.id,
+                )
+                if shot is not None:
+                    self.projectile_visuals[projectile.id] = shot
             muzzle = projectile.visual.muzzle_flash
             if muzzle.enabled and self.vfx is not None:
                 muzzle_core = _scaled_effect_color(muzzle.core_color, projectile.visual.glow_intensity)
@@ -1178,9 +1182,10 @@ class GameRuntime(ShowBase):
             for target in self.target_manager.objects()
             if target.interactive and target.active and not target.destroyed
         )
+        observed_projectiles = tuple(self.weapon_system.projectiles)
         for hit in self.weapon_system.advance_projectiles(dt, targets):
             self._apply_projectile_hit(hit)
-        self._update_projectile_visuals()
+        self._update_projectile_visuals(dt, observed_projectiles)
 
     def _apply_projectile_hit(self, hit: ProjectileHit) -> DamageResult | None:
         object_state = self.object_states.get(hit.target_id)
@@ -1317,188 +1322,176 @@ class GameRuntime(ShowBase):
                 continue
             node.show()
 
-    def _create_projectile_visual(
-        self,
-        visual_config: ProjectileVisualConfig,
-        speed: float,
-    ) -> NodePath:
-        if self.scene_root is None:
-            raise RuntimeError("Szenenwurzel fehlt für Projektilvisualisierung")
-        shape = visual_config.shape
-        if self.vfx is None:
-            raise RuntimeError("VFX-Verwaltung fehlt für Projektilvisualisierung")
-        texture = self.vfx.texture(shape)
+    def _update_projectile_visuals(self, dt: float = 0.0, observed=None) -> None:
+        renderer = self.shooting_vfx
+        if renderer is None:
+            return
+        active = {p.id for p in self.weapon_system.projectiles}
+        updated = set()
+        for projectile in observed if observed is not None else self.weapon_system.projectiles:
+            shot = self.projectile_visuals.get(projectile.id)
+            if shot is None:
+                # Only successful request_fire spawns create presentation headers.
+                continue
+            updated.add(id(shot))
+            previous_age = shot.age
+            elapsed = min(dt, (projectile.position-shot.position).length()/max(1e-9,projectile.speed))
+            renderer.advance(shot, previous_age+elapsed, projectile.position, projectile.direction, projectile.speed)
+            if projectile.id not in active:
+                renderer.end(shot)
+                self.projectile_visuals.pop(projectile.id, None)
+            if elapsed < dt:
+                renderer.advance(shot, previous_age+dt, projectile.position, projectile.direction, projectile.speed)
+        for shot in tuple(renderer.shots):
+            if id(shot) not in updated and shot.key is not None:
+                if not shot.ended:
+                    renderer.end(shot)
+                    self.projectile_visuals.pop(shot.key, None)
+                renderer.advance(shot, shot.age+dt, shot.position, shot.direction, shot.speed)
+        renderer.render(self.camera)
 
-        visual = self.scene_root.attachNewNode("projectile-visual")
-        if visual_config.trail_enabled:
-            trail = LineSegs("projectile-trail")
-            trail.setThickness(visual_config.trail_width_pixels)
-            trail_color = visual_config.trail_color
-            intensity = visual_config.glow_intensity
-            trail.setColor(
-                trail_color[0] * intensity,
-                trail_color[1] * intensity,
-                trail_color[2] * intensity,
-                trail_color[3],
-            )
-            trail_length = speed * visual_config.trail_duration_seconds
-            segment_count = visual_config.trail_segments
-            for segment_index in range(segment_count):
-                near_fraction = segment_index / segment_count
-                far_fraction = (segment_index + 1) / segment_count
-                fade = (
-                    1.0 - (near_fraction + far_fraction) * 0.5
-                ) ** visual_config.trail_fade_power
-                trail.setColor(
-                    trail_color[0] * intensity,
-                    trail_color[1] * intensity,
-                    trail_color[2] * intensity,
-                    trail_color[3] * fade,
-                )
-                trail.moveTo(0, -trail_length * near_fraction, 0)
-                trail.drawTo(0, -trail_length * far_fraction, 0)
-            trail_node = visual.attachNewNode(trail.create())
-            trail_node.setName("projectile-trail")
-            trail_node.setScale(1, 0, 1)
-            trail_node.setTransparency(TransparencyAttrib.M_alpha)
-            trail_node.setLightOff(1)
-
-        for layer_name, layer in (
-            ("shell", visual_config.shell_layer),
-            ("core", visual_config.core_layer),
-        ):
-            card = CardMaker(f"projectile-{layer_name}")
-            card.setFrame(-0.5, 0.5, -0.5, 0.5)
-            sprite = visual.attachNewNode(card.generate())
-            sprite.setName(f"projectile-{layer_name}")
-            sprite.setTexture(texture, 1)
-            sprite.setScale(visual_config.size * layer.size_scale)
-            color = layer.color
-            sprite.setColorScale(
-                color[0] * visual_config.glow_intensity,
-                color[1] * visual_config.glow_intensity,
-                color[2] * visual_config.glow_intensity,
-                color[3] * layer.opacity,
-            )
-            sprite.setTransparency(TransparencyAttrib.M_alpha)
-            sprite.setDepthWrite(False)
-            sprite.setBillboardPointEye()
-            sprite.setLightOff(1)
-        return visual
-
-    def _update_projectile_visuals(self) -> None:
-        active_ids: set[int] = set()
-        for projectile in self.weapon_system.projectiles:
-            active_ids.add(projectile.id)
-            visual = self.projectile_visuals.get(projectile.id)
-            if visual is None:
-                pool_key = f"{projectile.effect_id}:{projectile.speed}"
-                pool = self._projectile_visual_pool.setdefault(pool_key, [])
-                if pool:
-                    visual = pool.pop()
-                elif len(self.projectile_visuals) < PROJECTILE_VISUAL_POOL_CAPACITY:
-                    visual = self._create_projectile_visual(projectile.visual, projectile.speed)
-                else:
-                    continue
-                self.projectile_visuals[projectile.id] = visual
-                self._projectile_visual_keys[projectile.id] = pool_key
-                trail_node = visual.find("**/projectile-trail")
-                if not trail_node.isEmpty():
-                    self._projectile_trails[projectile.id] = trail_node
-            visual.show()
-            visual.setPos(projectile.position)
-            up = Vec3(0, 0, 1) if abs(projectile.direction.z) < 0.98 else Vec3(0, 1, 0)
-            visual.lookAt(self.render, projectile.position + projectile.direction, up)
-            trail_node = self._projectile_trails.get(projectile.id)
-            if trail_node is not None:
-                trail_node.setScale(1, projectile.trail_progress, 1)
-                if projectile.trail_progress > 0.0:
-                    trail_node.show()
-                else:
-                    trail_node.hide()
-        for projectile_id, visual in tuple(self.projectile_visuals.items()):
-            if projectile_id not in active_ids:
-                self.projectile_visuals.pop(projectile_id)
-                self._projectile_trails.pop(projectile_id, None)
-                visual.hide()
-                pool_key = self._projectile_visual_keys.pop(projectile_id)
-                self._projectile_visual_pool.setdefault(pool_key, []).append(visual)
-
-    def create_vfx_showcase(self) -> int:
-        """Preview loaded weapon and engine profiles without creating gameplay hits."""
-        if self.vfx is None or self.scene_root is None:
+    def create_vfx_showcase(self, speed: float = 20.0, seed: int = 1, stress: int = 1,
+                            isolate: str | None = None) -> int:
+        """Synthetic projectiles use the exact gameplay validator/simulation/renderer."""
+        from game.asset_loader import load_weapon_effect_definition
+        if self.vfx is None or self.shooting_vfx is None or self.scene_root is None:
             raise RuntimeError("VFX-Verwaltung fehlt für Profilvorschau")
         self._clear_vfx_showcase()
+        self._clear_flight_input()
+        self._vfx_demo_paused = False
+        self._vfx_demo_scale = 1.
+        self._vfx_demo_step = 0.
+        self._vfx_demo_seed = seed
+        self._vfx_demo_speed = speed
+        self._vfx_demo_stress = max(1, min(64, stress))
+        self._vfx_demo_isolate = isolate
+        self._vfx_demo_repeat = stress > 1
+        self._vfx_demo_since_repeat = 0.
+        self._vfx_demo_sequence = 0
+        self._vfx_demo_templates = []
+        if self.camera is not None:
+            self.camera.setPos(0,-18,10)
+            self.camera.lookAt(0,10,2)
         self.flight_state.speed_input_percent = 100.0
         self._update_engine_effects()
-        preview_count = 0
-        for module in self.ship_assembly.modules:
-            if module.weapon_config is None:
-                continue
-            module_node = self.module_nodes[module.anchor_id]
-            orientation = module_node.getQuat(self.render)
-            config = WeaponConfig.from_asset_config(module.weapon_config)
-            muzzle = module_node.getPos(self.render) + orientation.xform(Vec3(*config.muzzle_offset))
-            direction = orientation.xform(Vec3(*module.module_forward))
-            if direction.lengthSquared() <= 1e-12:
-                continue
-            direction.normalize()
-            side = orientation.xform(Vec3(1, 0, 0))
-            muzzle_profile = config.visual.muzzle_flash
-            if muzzle_profile.enabled:
-                self.vfx.spawn_flash(
-                    muzzle,
-                    _scaled_effect_color(muzzle_profile.core_color, config.visual.glow_intensity),
-                    _scaled_effect_color(muzzle_profile.shell_color, config.visual.glow_intensity),
-                    config.visual.size * muzzle_profile.size_scale,
-                    muzzle_profile.shell_scale,
-                    muzzle_profile.core_scale,
-                    muzzle_profile.lifetime_seconds,
-                    muzzle_profile.fade_power,
-                )
-
-            projectile_node = self._create_projectile_visual(config.visual, config.projectile_speed)
-            trail_node = projectile_node.find("**/projectile-trail")
-            if not trail_node.isEmpty():
-                trail_node.setScale(1, 1, 1)
-                trail_node.show()
-            origin = muzzle + side * (preview_count * 0.7)
-            projectile_node.setPos(origin + direction * 2.0)
-            projectile_node.lookAt(self.render, origin + direction * 3.0)
-            self._vfx_demo_projectiles.append(
-                VfxDemoProjectile(projectile_node, origin, direction, side, config.projectile_speed)
-            )
-
-            for impact_index, impact in enumerate(
-                (config.visual.hull_impact, config.visual.shield_impact, config.visual.destruction)
-            ):
-                if impact is None:
+        for path in sorted((self.project_root/"assets"/"weapon_effects").glob("*/effect.json")):
+            definition = load_weapon_effect_definition(self.project_root,path.parent.name)
+            visual = definition.visual
+            if isolate:
+                visual = dict(visual, emitters=tuple(e for e in visual["emitters"] if e["id"] == isolate))
+                if not visual["emitters"]:
                     continue
-                impact_position = origin + direction * (7.0 + impact_index * 1.5) + side * (impact_index - 1) * 0.8
-                self._spawn_impact_flash(impact_position, config.visual, impact)
-            preview_count += 1
-
+            self._vfx_demo_templates.append(visual)
+        self._spawn_vfx_demo()
         if not self.headless:
+            from direct.gui.OnscreenText import OnscreenText
+            self._vfx_demo_label = OnscreenText(text="", pos=(-1.3,.88), scale=.035, align=0)
+            for key, action in (
+                ("p", "pause"), ("o", "slow"), ("n", "step"), ("r", "repeat"),
+                ("h", "hit"), ("u", "hull"), ("d", "destruction"), ("e", "expiry"),
+                ("b", "background"), ("v", "camera"), ("j", "single"),
+            ):
+                self.accept(key,self._vfx_demo_control,[action])
             self.taskMgr.add(self._update_vfx_showcase, "vfx-showcase-update")
-        return preview_count
+        return len(self._vfx_demo_templates)
+
+    def _spawn_vfx_demo(self) -> None:
+        for i, definition in enumerate(self._vfx_demo_templates):
+            for j in range(self._vfx_demo_stress):
+                origin=Vec3((i-(len(self._vfx_demo_templates)-1)/2)*4, 0, 2+j*.15)
+                direction=Vec3(0,1,0)
+                seed=self._vfx_demo_seed+self._vfx_demo_sequence
+                self._vfx_demo_sequence+=1
+                shot=self.shooting_vfx.start(definition,seed,origin,direction,self._vfx_demo_speed)
+                if shot is not None:
+                    self._vfx_demo_projectiles.append(VfxDemoProjectile(shot,origin,direction,self._vfx_demo_speed))
+                    event=definition["events"]["muzzle_flash"]
+                    if event["enabled"]:
+                        self.vfx.spawn_flash(origin,tuple(event["core_color"]),tuple(event["shell_color"]),
+                            definition["events"]["size"]*event["size_scale"],event["shell_scale"],
+                            event["core_scale"],event["lifetime_seconds"],event["fade_power"])
+        self.shooting_vfx.render(self.camera)
+
+    def _vfx_demo_control(self, action: str) -> None:
+        if action == "pause":
+            self._vfx_demo_paused=not self._vfx_demo_paused
+        elif action == "slow":
+            self._vfx_demo_scale=.1 if self._vfx_demo_scale == 1 else 1
+        elif action == "step":
+            self._vfx_demo_paused=True
+            self._vfx_demo_step=1/60
+        elif action == "repeat":
+            self._vfx_demo_repeat=not self._vfx_demo_repeat
+        elif action == "single":
+            self._spawn_vfx_demo()
+        elif action in {"hit","hull","destruction","expiry"}:
+            for p in self._vfx_demo_projectiles:
+                if not p.shot.ended:
+                    self.shooting_vfx.end(p.shot)
+            # Synthetic confirmed hit is explicit, never inferred from header ending.
+            if action != "expiry":
+                for definition in self._vfx_demo_templates:
+                    event=definition["events"]["impacts"].get(
+                        {"hit":"shield","hull":"hull","destruction":"destruction"}[action])
+                    if event is None:
+                        continue
+                    self.vfx.spawn_flash(Vec3(0,5,2),tuple(event["core_color"]),tuple(event["shell_color"]),
+                        definition["events"]["size"]*event["size_scale"],event["shell_scale"],
+                        event["core_scale"],event["lifetime_seconds"],event["fade_power"],event["shape"],
+                        event["growth_scale"])
+        elif action == "background":
+            self._vfx_demo_bright=not getattr(self,"_vfx_demo_bright",False)
+            self.setBackgroundColor(*((.7,.7,.7,1) if self._vfx_demo_bright else (.01,.01,.025,1)))
+        elif action == "camera" and self.camera is not None:
+            self._vfx_demo_side=not getattr(self,"_vfx_demo_side",False)
+            self.camera.setPos(18,8,12) if self._vfx_demo_side else self.camera.setPos(0,-18,10)
+            self.camera.lookAt(0,10,2)
 
     def _clear_vfx_showcase(self) -> None:
         if hasattr(self, "taskMgr"):
             self.taskMgr.remove("vfx-showcase-update")
         if self.vfx is not None:
             self.vfx.clear_transient()
-        for projectile in self._vfx_demo_projectiles:
-            if not projectile.node.isEmpty():
-                projectile.node.removeNode()
+        if self.shooting_vfx is not None:
+            for projectile in self._vfx_demo_projectiles:
+                self.shooting_vfx.discard(projectile.shot)
         self._vfx_demo_projectiles.clear()
+        if hasattr(self,"_vfx_demo_templates"):
+            del self._vfx_demo_templates
+            for key in ("p","o","n","r","h","u","d","e","b","v","j"):
+                self.ignore(key)
+            if not self.headless:
+                self._bind_flight_input()
+        if hasattr(self,"_vfx_demo_label"):
+            self._vfx_demo_label.destroy()
+            del self._vfx_demo_label
 
     def _update_vfx_showcase(self, task: Any) -> Any:
-        dt = max(0.0, ClockObject.getGlobalClock().getDt())
-        for projectile in self._vfx_demo_projectiles:
-            projectile.distance = (projectile.distance + projectile.speed * dt) % 12.0
-            position = projectile.origin + projectile.direction * (2.0 + projectile.distance)
-            projectile.node.setPos(position)
-            projectile.node.lookAt(self.render, position + projectile.direction)
+        dt = self._vfx_demo_step if self._vfx_demo_paused else max(0.0, ClockObject.getGlobalClock().getDt())*self._vfx_demo_scale
+        self._vfx_demo_step=0.
+        self.vfx.update(dt)
+        for p in tuple(self._vfx_demo_projectiles):
+            age=p.shot.age+dt
+            if not p.shot.ended:
+                active_age=min(age,2.)
+                position=p.origin+p.direction*(p.speed*active_age)
+                self.shooting_vfx.advance(p.shot,active_age,position,p.direction,p.speed)
+                if age>=2:
+                    self.shooting_vfx.end(p.shot)
+            self.shooting_vfx.advance(p.shot,age,p.shot.position,p.direction,p.speed)
+            if p.shot.ended and not p.shot.elements:
+                self._vfx_demo_projectiles.remove(p)
+        self._vfx_demo_since_repeat+=dt
+        if self._vfx_demo_repeat and self._vfx_demo_since_repeat>=.25:
+            self._vfx_demo_since_repeat=0
+            self._spawn_vfx_demo()
+        self.shooting_vfx.render(self.camera)
+        if hasattr(self,"_vfx_demo_label"):
+            renderer=self.shooting_vfx
+            self._vfx_demo_label.setText(
+                f"P pause O slow N step J single R repeat H shield U hull D destroy E expiry B background V angle\n"
+                f"shots {len(renderer.shots)} elements {renderer.element_count} segments {renderer.segment_count} "
+                f"dropped births {renderer.dropped_births} segments {renderer.dropped_segments}")
         return task.cont
 
     def _create_engine_effect(
@@ -1685,6 +1678,9 @@ class GameRuntime(ShowBase):
             self.module_sounds[module.anchor_id] = sound
 
     def _clear_runtime_effects(self) -> None:
+        if self.shooting_vfx is not None:
+            self.shooting_vfx.cleanup()
+            self.shooting_vfx = None
         if self.vfx is not None:
             self.vfx.cleanup()
             self.vfx = None

@@ -149,7 +149,7 @@ class RuntimeMouseAimTests(unittest.TestCase):
         mount = WeaponMount("mouse-test", ray_origin, cursor_direction, config)
         self.runtime._mounted_weapons = lambda: (mount,)
         self.runtime._own_ship_path_blocked = lambda *_args: False
-        self.runtime._update_projectile_visuals = lambda: None
+        self.runtime._update_projectile_visuals = lambda *args: None
         self.runtime.vfx = None
         self.runtime._current_screen_point = lambda: Point2(0.4, -0.2)
         targets = tuple(

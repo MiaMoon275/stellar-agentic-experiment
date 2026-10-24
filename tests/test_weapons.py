@@ -23,16 +23,11 @@ def make_config(
 ) -> WeaponConfig:
     return WeaponConfig(
         effect_id="test_effect",
-        effect_type="energy_projectile",
+        effect_type="vfx-wpn-shooting",
         visual=ProjectileVisualConfig(
-            shape="orb",
-            color=(0.2, 0.8, 1.0, 1.0),
             size=0.4,
             glow_intensity=1.5,
-            trail_enabled=True,
-            trail_duration_seconds=0.02,
-            trail_width_pixels=2.0,
-            trail_color=(0.2, 0.8, 1.0, 1.0),
+            shooting={"header": {}, "emitters": ()},
         ),
         level=1,
         fire_rate=fire_rate,
@@ -114,7 +109,7 @@ class WeaponSystemTests(unittest.TestCase):
         self.assertEqual(len(shots), 1)
         self.assertEqual(shots[0].effect_id, "test_effect")
         self.assertEqual(shots[0].mount_id, "weapon_a")
-        self.assertEqual(shots[0].visual.shape, "orb")
+        self.assertEqual(shots[0].visual.shooting["header"], {})
         self.assertIsNone(targets.selected_id)
         targets.select_target("enemy")
         self.assertEqual(weapons.request_fire(False, Vec3(0, 1, 0), (mount,), 0.1, lambda *_: False), ())
@@ -241,9 +236,9 @@ class WeaponSystemTests(unittest.TestCase):
         weapons = WeaponSystem()
         self.assertEqual(weapons.request_fire(False, Vec3(0, 1, 0), (mount,), 0.1, lambda *_: False), ())
         weapons.request_fire(True, Vec3(0, 1, 0), (mount,), 0, lambda *_: False)
-        self.assertEqual(weapons.projectiles[0].trail_progress, 0.0)
+        self.assertEqual(weapons.projectiles[0].travelled, 0.0)
         weapons.advance_projectiles(0.005, ())
-        self.assertAlmostEqual(weapons.projectiles[0].trail_progress, 0.25)
+        self.assertAlmostEqual(weapons.projectiles[0].travelled, 0.1)
         weapons.advance_projectiles(0.0, ())
         self.assertEqual(len(weapons.projectiles), 1)
 
