@@ -8,9 +8,10 @@ independent declarative emitters and sampled world-history trails. See
 validation evidence and remaining desktop/performance gates. This is not a claim of
 completed visible acceptance.
 
-VFX3 is planned to reuse those emitter/rendering capabilities for throttle-driven
-engine effects and add a configurable flame; it is not implemented yet. See
-[VFX3](implementation-plan.md#vfx3---shared-effect-emitters-and-configurable-engine-flames).
+VFX3 is planned to make emitter effects reusable by weapons and thrusters, with
+per-thruster emission and thrust-scaled size/lifetime settings; it is not
+implemented yet. See
+[VFX3](implementation-plan.md#vfx3---shared-emitter-effects-for-weapons-and-thrusters).
 
 This documentation is the authoritative technical foundation for a playable 3D arcade space-flight prototype built with Panda3D. It defines intended behavior and records which systems are implemented; proposed behavior is not evidence that code exists.
 
