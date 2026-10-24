@@ -20,6 +20,7 @@ from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
     AmbientLight,
     ClockObject,
+    CullFaceAttrib,
     CollisionNode,
     CollisionRay,
     CollisionSphere,
@@ -35,7 +36,9 @@ from panda3d.core import (
     Point2,
     Point3,
     Quat,
+    Shader,
     TextNode,
+    Texture,
     Vec3,
     Vec4,
     WindowProperties,
@@ -83,7 +86,14 @@ from game.asset_loader import (
     validate_map_document_assets,
 )
 from game.highway_geometry import RouteGate, build_route, transform_local_point
-from game.map_presentation import build_route_visualization, create_equirectangular_skybox
+from game.field_generation import FieldDefinition, instantiate_field
+from game.map_presentation import (
+    build_route_visualization,
+    create_equirectangular_skybox,
+    create_nebula_noise_texture,
+    create_nebula_volume_node,
+    create_nebula_volume_shader,
+)
 from game.map_repository import (
     MapRepositoryError,
     load_map_catalog,
@@ -181,6 +191,7 @@ class MapEditor(ShowBase):
         self.selected_visible = tk.BooleanVar(value=True)
         self.show_field_preview = tk.BooleanVar(value=True)
         self.show_field_collisions = tk.BooleanVar(value=False)
+        self.show_field_nebula = tk.BooleanVar(value=True)
         self.show_field_area_boundaries = tk.BooleanVar(value=False)
         self.show_highway_path_lines = tk.BooleanVar(value=True)
         self._field_preview_cache = FieldPreviewCache()
@@ -193,6 +204,10 @@ class MapEditor(ShowBase):
         self._field_generated_nodes: dict[tuple[str, str], list[NodePath]] = {}
         self._field_preview_nodes: dict[tuple[str, str], list[NodePath]] = {}
         self._field_collision_nodes: dict[tuple[str, str], list[NodePath]] = {}
+        self._field_nebula_nodes: dict[tuple[str, str], NodePath] = {}
+        self._field_nebula_camera_inside: dict[tuple[str, str], bool] = {}
+        self._field_nebula_noise_texture: Texture | None = None
+        self._field_nebula_shader: Shader | None = None
         self._field_preview_counts: dict[str, tuple[int, int] | None] = {}
         self._field_asset_editor: FieldAssetEditor | None = None
         self._skybox_choices = self._discover_skyboxes()
@@ -425,6 +440,8 @@ class MapEditor(ShowBase):
                  self._toggle_field_preview),
                 ("check", "field_collisions", "Field collision radii", self.show_field_collisions,
                  self._toggle_field_collisions),
+                ("check", "field_nebula", "Field Nebula",
+                 self.show_field_nebula, self._toggle_field_nebula),
                 ("check", "field_area_boundaries", "Field area boundaries",
                  self.show_field_area_boundaries, self._toggle_field_area_boundaries),
                 ("check", "highway_path_lines", "Highway path lines",
@@ -1258,6 +1275,8 @@ class MapEditor(ShowBase):
                         camera_distance=self._camera_distance,
                     )
                 self._orbit_last = None
+        if self.mode == "map":
+            self._sync_field_nebula_volumes()
         self._update_gizmo_hover()
         self.taskMgr.step()
         self.root.after(16, self._step_panda)
@@ -1513,6 +1532,8 @@ class MapEditor(ShowBase):
             root = self._field_scene_roots.get(document.id, {}).pop(field_id, None)
             if root is not None and not root.isEmpty():
                 root.removeNode()
+            self._field_nebula_nodes.pop(key, None)
+            self._field_nebula_camera_inside.pop(key, None)
             for mapping in (
                 self._field_content_roots, self._field_boundary_roots,
                 self._field_area_boundary_roots,
@@ -1557,6 +1578,9 @@ class MapEditor(ShowBase):
                 root.hide()
             self._visual_nodes[instance.instance_id] = root
             self._update_field_boundary(root, instance, asset, key)
+            self._create_field_nebula_preview(
+                key, root, instantiate_field(asset, instance)
+            )
 
             cached = previews.get(instance.instance_id)
             if cached is None:
@@ -1569,6 +1593,72 @@ class MapEditor(ShowBase):
                 self._field_preview_counts[instance.instance_id] = (
                     len(cached.objects), cached.definition.object_max_count
                 )
+        self._sync_field_nebula_volumes()
+
+    def _create_field_nebula_preview(
+        self,
+        key: tuple[str, str],
+        root: NodePath,
+        field: FieldDefinition,
+    ) -> None:
+        previous = self._field_nebula_nodes.pop(key, None)
+        if previous is not None and not previous.isEmpty():
+            previous.removeNode()
+        self._field_nebula_camera_inside.pop(key, None)
+        if field.nebula is None or field.nebula.density <= 0:
+            return
+        if self._field_nebula_noise_texture is None:
+            self._field_nebula_noise_texture = create_nebula_noise_texture()
+        if self._field_nebula_shader is None:
+            self._field_nebula_shader = create_nebula_volume_shader()
+        local_field = replace(
+            field,
+            position_mm=(0, 0, 0),
+            rotation_millidegrees=(0, 0, 0),
+        )
+        node = create_nebula_volume_node(
+            root,
+            local_field,
+            self._field_nebula_noise_texture,
+            self._field_nebula_shader,
+        )
+        node.setColorScaleOff()
+        if not self.show_field_nebula.get():
+            node.hide()
+        self._field_nebula_nodes[key] = node
+
+    def _sync_field_nebula_volumes(self) -> None:
+        if not self._field_nebula_nodes:
+            return
+        camera_position = self.camera.getPos(self.render)
+        for key, node in self._field_nebula_nodes.items():
+            if node.isEmpty():
+                continue
+            root = self._field_scene_roots.get(key[0], {}).get(key[1])
+            if root is None or root.isEmpty():
+                continue
+            orientation = root.getQuat(self.render)
+            node.setShaderInput("cameraOrigin", camera_position)
+            node.setShaderInput("fieldCenter", root.getPos(self.render))
+            node.setShaderInput(
+                "fieldAxisX", orientation.xform(Vec3(1.0, 0.0, 0.0))
+            )
+            node.setShaderInput(
+                "fieldAxisY", orientation.xform(Vec3(0.0, 1.0, 0.0))
+            )
+            node.setShaderInput(
+                "fieldAxisZ", orientation.xform(Vec3(0.0, 0.0, 1.0))
+            )
+            camera_local = node.getRelativePoint(self.render, camera_position)
+            camera_inside = camera_local.lengthSquared() < 1.0
+            if self._field_nebula_camera_inside.get(key) != camera_inside:
+                node.setDepthTest(not camera_inside)
+                node.setAttrib(CullFaceAttrib.make(
+                    CullFaceAttrib.MCullCounterClockwise
+                    if camera_inside
+                    else CullFaceAttrib.MCullClockwise
+                ))
+                self._field_nebula_camera_inside[key] = camera_inside
 
     def _update_field_boundary(
         self, root: NodePath, instance, asset, key: tuple[str, str]
@@ -1612,6 +1702,7 @@ class MapEditor(ShowBase):
             area_boundaries.hide()
         self._field_boundary_roots[key] = boundary
         self._field_area_boundary_roots[key] = area_boundaries
+        self._update_field_boundary_visibility()
 
         old_picker = self._field_root_picker_nodes.get(key)
         if old_picker is not None:
@@ -1624,6 +1715,28 @@ class MapEditor(ShowBase):
         picker.setPythonTag("field-pick-size", instance.size)
         self._field_root_picker_nodes[key] = picker
         self._field_boundary_signatures[key] = signature
+
+    def _update_field_boundary_visibility(self) -> None:
+        show_areas = self.show_field_area_boundaries.get()
+        selected_field_key = (
+            (self.state.selected_map_id, self._selected_id)
+            if self._selected_kind == "field"
+            else None
+        )
+        for key, boundary in self._field_boundary_roots.items():
+            if boundary.isEmpty():
+                continue
+            if show_areas or key == selected_field_key:
+                boundary.show()
+            else:
+                boundary.hide()
+            area_boundary = self._field_area_boundary_roots.get(key)
+            if area_boundary is None or area_boundary.isEmpty():
+                continue
+            if show_areas:
+                area_boundary.show()
+            else:
+                area_boundary.hide()
 
     def _build_field_preview_content(self, key, cached) -> None:
         content = self._field_content_roots.get(key)
@@ -1701,6 +1814,8 @@ class MapEditor(ShowBase):
         self._field_generated_nodes.clear()
         self._field_preview_nodes.clear()
         self._field_collision_nodes.clear()
+        self._field_nebula_nodes.clear()
+        self._field_nebula_camera_inside.clear()
         self._visual_nodes.clear()
 
     def _clear_preview(self) -> None:
@@ -2630,6 +2745,11 @@ class MapEditor(ShowBase):
             node = self._visual_nodes.get(instance_id)
             if node is not None:
                 node.setPos(self.render, start_position + translation)
+        if self._gizmo_root is not None and not self._gizmo_root.isEmpty():
+            pivot = self._scene_root.getRelativePoint(
+                self.render, Point3(*(drag["pivot"] + translation))
+            )
+            self._gizmo_root.setPos(self._scene_root, pivot)
 
     def _end_gizmo_drag(self) -> None:
         drag = self._gizmo_drag
@@ -3044,6 +3164,7 @@ class MapEditor(ShowBase):
                 node.setColorScale(1.0, 0.82, 0.43, 1.0)
             else:
                 node.clearColorScale()
+        self._update_field_boundary_visibility()
         self._update_gizmo()
 
     def _refresh_all(self) -> None:
@@ -3499,13 +3620,7 @@ class MapEditor(ShowBase):
     def _toggle_field_area_boundaries(self) -> None:
         visible = self.show_field_area_boundaries.get()
         self._log("field_area_boundaries_visibility_changed", visible=visible)
-        for root in self._field_area_boundary_roots.values():
-            if root.isEmpty():
-                continue
-            if visible:
-                root.show()
-            else:
-                root.hide()
+        self._update_field_boundary_visibility()
 
     def _toggle_highway_path_lines(self) -> None:
         visible = self.show_highway_path_lines.get()
@@ -4198,6 +4313,17 @@ class MapEditor(ShowBase):
                     if not node.isEmpty():
                         node.removeNode()
                 self._field_collision_nodes[key] = []
+
+    def _toggle_field_nebula(self) -> None:
+        visible = self.show_field_nebula.get()
+        self._log("field_nebula_visibility_changed", visible=visible)
+        for node in self._field_nebula_nodes.values():
+            if node.isEmpty():
+                continue
+            if visible:
+                node.show()
+            else:
+                node.hide()
 
     def _renew_field_preview(self, field_id: str) -> None:
         if not self._commit_inspector_before_selection():

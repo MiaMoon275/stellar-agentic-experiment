@@ -16,6 +16,7 @@ from editor_state import EditorState, delete_map_objects, move_map_objects
 from field_asset_editor import FieldAssetEditor
 from field_preview_cache import FieldPreviewCache, CachedFieldPreview
 from game.asset_loader import generate_map_field_preview, load_field_definition
+from game.field_generation import instantiate_field
 from game.map_repository import load_map_catalog
 
 
@@ -106,7 +107,7 @@ class CacheTests(unittest.TestCase):
         document = next(d for d in load_map_catalog(ROOT) if d.fields)
         return replace(document, fields=(replace(document.fields[0], object_max_count=2),))
 
-    def test_field_area_toggle_hides_only_internal_boundaries(self):
+    def test_field_area_toggle_hides_outer_and_internal_unless_field_selected(self):
         document = self.document()
         field = document.fields[0]
         asset = load_field_definition(ROOT, field.asset_id)
@@ -119,18 +120,66 @@ class CacheTests(unittest.TestCase):
             _field_area_boundary_roots={},
             _field_root_picker_nodes={},
             _draw_field_ellipsoid=MapEditor._draw_field_ellipsoid,
+            _update_field_boundary_visibility=lambda: MapEditor._update_field_boundary_visibility(editor),
+            state=SimpleNamespace(selected_map_id=document.id),
+            _selected_kind="object",
+            _selected_id=None,
         )
 
         MapEditor._update_field_boundary(editor, root, field, asset, (document.id, field.instance_id))
 
         outer = editor._field_boundary_roots[(document.id, field.instance_id)]
         internal = editor._field_area_boundary_roots[(document.id, field.instance_id)]
-        self.assertFalse(outer.isHidden())
+        self.assertTrue(outer.isHidden())
         self.assertTrue(internal.isHidden())
         editor.show_field_area_boundaries = SimpleNamespace(get=lambda: True)
         MapEditor._toggle_field_area_boundaries(editor)
-        self.assertFalse(internal.isHidden())
         self.assertFalse(outer.isHidden())
+        self.assertFalse(internal.isHidden())
+        editor.show_field_area_boundaries = SimpleNamespace(get=lambda: False)
+        MapEditor._toggle_field_area_boundaries(editor)
+        self.assertTrue(outer.isHidden())
+        self.assertTrue(internal.isHidden())
+        editor._selected_kind = "field"
+        editor._selected_id = field.instance_id
+        MapEditor._update_field_boundary_visibility(editor)
+        self.assertFalse(outer.isHidden())
+        self.assertTrue(internal.isHidden())
+        root.removeNode()
+
+    def test_field_nebula_preview_uses_shared_volume_presentation(self):
+        document = next(
+            item for item in load_map_catalog(ROOT)
+            if any(
+                load_field_definition(ROOT, field.asset_id).nebula is not None
+                for field in item.fields
+            )
+        )
+        field = next(
+            item for item in document.fields
+            if load_field_definition(ROOT, item.asset_id).nebula is not None
+        )
+        definition = instantiate_field(
+            load_field_definition(ROOT, field.asset_id), field
+        )
+        root = NodePath("field")
+        editor = SimpleNamespace(
+            _field_nebula_nodes={},
+            _field_nebula_camera_inside={},
+            _field_nebula_noise_texture=None,
+            _field_nebula_shader=None,
+            show_field_nebula=SimpleNamespace(get=lambda: True),
+        )
+
+        MapEditor._create_field_nebula_preview(
+            editor, (document.id, field.instance_id), root, definition
+        )
+
+        node = editor._field_nebula_nodes[(document.id, field.instance_id)]
+        self.assertIsNotNone(node.getShaderInput("nebulaIntensityArea"))
+        self.assertEqual(tuple(node.getPos(root)), (0.0, 0.0, 0.0))
+        self.assertEqual(tuple(node.getScale()), definition.size)
+        self.assertFalse(node.isHidden())
         root.removeNode()
 
     def test_delete_recreate_and_undo_redo_restore_distinct_lifetimes(self):

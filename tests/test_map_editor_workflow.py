@@ -366,6 +366,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor.selected_visible = object()
         editor.show_field_preview = object()
         editor.show_field_collisions = object()
+        editor.show_field_nebula = object()
         editor.show_field_area_boundaries = object()
         editor.show_highway_path_lines = object()
         editor._build_context_menus = lambda: None
@@ -385,6 +386,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._toggle_selected_visibility = Mock()
         editor._toggle_field_preview = Mock()
         editor._toggle_field_collisions = Mock()
+        editor._toggle_field_nebula = Mock()
         editor._toggle_field_area_boundaries = Mock()
         editor._toggle_highway_path_lines = Mock()
         editor._open_field_asset_editor = Mock()
@@ -414,6 +416,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertEqual(editor._menu_controls["view"]["show_grid"].options["variable"],
                          editor.show_grid)
         self.assertIn("field_preview", editor._menu_controls["view"])
+        self.assertIn("field_nebula", editor._menu_controls["view"])
         self.assertIn("field_area_boundaries", editor._menu_controls["view"])
         self.assertIn("highway_path_lines", editor._menu_controls["view"])
         self.assertIn("spacing_50", editor._menu_controls["view"])
@@ -454,7 +457,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
             "top", "front", "side", "free", "focus", "show_grid", "snap",
             "grid_spacing_label", "spacing_0.1", "spacing_1", "spacing_10",
             "spacing_50", "selected_visible", "field_preview", "field_collisions",
-            "field_area_boundaries", "highway_path_lines",
+            "field_nebula", "field_area_boundaries", "highway_path_lines",
         )
         editor._menu_controls = {
             "view": {key: FakeControl() for key in view_keys},
@@ -586,12 +589,27 @@ class MapEditorWorkflowTests(unittest.TestCase):
             def setPos(self, *_args):
                 self.position = Vec3(_args[-1])
 
+        class SceneRoot:
+            def getRelativePoint(self, _other, point):
+                return Vec3(point)
+
+        class GizmoRoot:
+            def __init__(self):
+                self.position = Vec3(0, 0, 0)
+
+            def isEmpty(self):
+                return False
+
+            def setPos(self, *_args):
+                self.position = Vec3(_args[-1])
+
         editor = self._new_editor()
         editor.state = SimpleNamespace(
             selected_object_id="object_a",
             selected_object_ids=("object_a",),
         )
-        editor._scene_root = object()
+        editor._scene_root = SceneRoot()
+        editor._gizmo_root = GizmoRoot()
         editor.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: True)
         editor._selected_kind = "object"
         editor._camera_mode = "top"
@@ -618,6 +636,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertAlmostEqual(node.position.x, 7.0)
         self.assertAlmostEqual(node.position.y, 0.0)
         self.assertAlmostEqual(node.position.z, 0.0)
+        self.assertEqual(editor._gizmo_root.position, Vec3(7, 0, 0))
 
     def test_near_end_on_axis_uses_frozen_upward_screen_fallback(self):
         class SceneNode:
@@ -840,23 +859,54 @@ class MapEditorWorkflowTests(unittest.TestCase):
                 self.visible = False
 
         editor = self._new_editor()
-        area, route = VisibilityNode(), VisibilityNode()
+        outer, area, route, nebula = (
+            VisibilityNode(), VisibilityNode(), VisibilityNode(), VisibilityNode()
+        )
+        editor._field_boundary_roots = {("map", "field"): outer}
         editor._field_area_boundary_roots = {("map", "field"): area}
+        editor.state = SimpleNamespace(selected_map_id="map")
+        editor._selected_kind = "object"
+        editor._selected_id = None
         editor._highway_route_nodes = {"highway": route}
+        editor._field_nebula_nodes = {("map", "field"): nebula}
         editor.show_field_area_boundaries = SimpleNamespace(get=lambda: False)
         editor.show_highway_path_lines = SimpleNamespace(get=lambda: False)
+        editor.show_field_nebula = SimpleNamespace(get=lambda: False)
+        editor._log = Mock()
 
-        editor._toggle_field_area_boundaries()
-        editor._toggle_highway_path_lines()
+        editor._toggle_field_nebula()
 
-        self.assertFalse(area.visible)
-        self.assertFalse(route.visible)
-        editor.show_field_area_boundaries = SimpleNamespace(get=lambda: True)
-        editor.show_highway_path_lines = SimpleNamespace(get=lambda: True)
-        editor._toggle_field_area_boundaries()
-        editor._toggle_highway_path_lines()
+        self.assertFalse(nebula.visible)
+        self.assertTrue(outer.visible)
         self.assertTrue(area.visible)
         self.assertTrue(route.visible)
+        editor.show_field_nebula = SimpleNamespace(get=lambda: True)
+        editor._toggle_field_nebula()
+        self.assertTrue(nebula.visible)
+        self.assertTrue(outer.visible)
+        self.assertTrue(area.visible)
+        self.assertTrue(route.visible)
+
+        editor.show_field_area_boundaries = SimpleNamespace(get=lambda: False)
+        editor.show_highway_path_lines = SimpleNamespace(get=lambda: False)
+        editor.show_field_nebula = SimpleNamespace(get=lambda: False)
+        editor._toggle_field_area_boundaries()
+        editor._toggle_highway_path_lines()
+        editor._toggle_field_nebula()
+        self.assertFalse(outer.visible)
+        self.assertFalse(area.visible)
+        self.assertFalse(route.visible)
+        self.assertFalse(nebula.visible)
+        editor.show_field_area_boundaries = SimpleNamespace(get=lambda: True)
+        editor.show_highway_path_lines = SimpleNamespace(get=lambda: True)
+        editor.show_field_nebula = SimpleNamespace(get=lambda: True)
+        editor._toggle_field_area_boundaries()
+        editor._toggle_highway_path_lines()
+        editor._toggle_field_nebula()
+        self.assertTrue(outer.visible)
+        self.assertTrue(area.visible)
+        self.assertTrue(route.visible)
+        self.assertTrue(nebula.visible)
 
     def test_free_camera_orbit_follows_vertical_mouse_drag_direction(self):
         editor = self._new_editor()
