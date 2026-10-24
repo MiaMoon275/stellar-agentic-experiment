@@ -320,6 +320,35 @@ The effect consists of separate core and shell Panda3D SpriteParticleRenderer st
 
 The current `booster_mk1` module references `booster_exhaust`. The same engine asset is used for both installed Booster-Mk1 instances; changing the asset reference allows a different engine module to use another effect.
 
+### VFX3 target (planned; not implemented)
+VFX3 replaces the engine-specific core/shell particle and plume configuration with
+a small `engine_effect` schema-v2 description at the same asset path. Keep stable
+effect IDs and module `configs.effect_id` references; migrate `booster_exhaust`
+instead of adding a parallel engine-effect family or a schema-v1 compatibility
+renderer. A flame-only profile must not require particle-emitter settings.
+
+The runtime derives one normalized output factor from commanded target throttle:
+`clamp(target_throttle_percent / 100, 0, 1)`. It does not use actual ship velocity.
+There is no idle output: at zero throttle the flame and engine-emitted elements are
+not visible and no new elements are born. Between zero and full throttle, effect
+strength varies continuously and linearly. The optional flame's authored color,
+maximum strength (0-1), and full-throttle size define its appearance at full output;
+its dimensions, including exhaust depth, scale by the normalized factor, and its
+visible strength is that factor multiplied by `maximum_strength`.
+
+`visual` keeps the module-local nozzle offset and may define the flame and/or a flat
+list of continuous emitters. Emitters reuse the family-independent shape,
+appearance, color/palette, gradient, texture and blend behavior of the VFX1
+shooting emitters, including sphere, ring, smoke and line shapes; the engine
+adapter supplies the module/nozzle frame, continuous births and exhaust motion.
+Throttle scales emitter birth rate and visible strength. Only `flame` is a new
+visual primitive: it uses the shared appearance/gradient path and adds no separate
+engine shader. Projectile headers, projectile-speed binding, shot trails and
+muzzle/impact/destruction event profiles remain weapon-specific. Preserve the
+existing shape limitations, deterministic VFX randomness, bounded resource use
+and scene-owned cleanup. Do not add a VFX editor, custom shader authoring,
+dynamic lights, bloom or gameplay behavior in this package.
+
 ## Supported weapon boundary
 The runtime implements projectile shooting visuals and prototype shield/hull damage. Schema-v2 weapon modules define level, projectile speed, fire rate, separate shield/hull damage, energy units per shot, range, lifetime and firing cone. At hit start, positive shield receives only shield damage; a hit that depletes it does not damage hull, and a later hit against zero shield applies hull damage. `vfx-wpn-shooting` is a presentation contract, not a damage category. Ship energy/cargo capacities are loaded base attributes; runtime maintains per-instance energy when a maximum is configured (`None` remains unavailable), charges only successfully spawned shots, and applies optional time-based energy/shield recovery. Cargo remains capacity data only; no cargo simulation exists. The runtime does not implement kinetic projectiles, beam simulation, guided or unguided rockets, explosions, material-dependent impacts, shield surfaces or collision normals. The effect schema keeps projectile, muzzle and impact profiles separate from gameplay values; additional families should be added only with their corresponding authoritative simulation events. A visual effect never changes targeting, collision or damage.
 
