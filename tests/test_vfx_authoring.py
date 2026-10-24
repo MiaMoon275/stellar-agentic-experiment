@@ -4,6 +4,7 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
+from tkinter import ttk
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -11,7 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "map-editor"))
 
 from game.asset_loader import AssetLoadError, load_weapon_effect_definition
-from vfx_asset_editor import VFXAssetEditor, default_weapon_visual
+from vfx_asset_editor import (
+    VFXAssetEditor, _EMITTER, default_weapon_visual, _VISUAL_SPEC,
+)
 from vfx_asset_state import (
     delete_weapon_effect_asset,
     discover_weapon_effect_assets,
@@ -274,6 +277,116 @@ class WeaponEffectAuthoringTests(unittest.TestCase):
         scene.removeNode.assert_called_once_with()
         self.assertEqual(editor.panda_base.camList, [])
         self.assertTrue(editor._closed)
+
+
+class VFXConfigurationLayoutTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.editor = object.__new__(VFXAssetEditor)
+        self.editor.visual = default_weapon_visual()
+        self.editor._expanded_sections = {}
+        self.editor._visual_changed = Mock()
+        self.editor.form_scroll = SimpleNamespace(content=ttk.Frame(self.root))
+        self.editor._rebuild_form()
+
+    def widgets(self, parent=None):
+        if parent is None:
+            parent = self.editor.form_scroll.content
+        for child in parent.winfo_children():
+            yield child
+            yield from self.widgets(child)
+
+    def button(self, text):
+        return next(
+            widget for widget in self.widgets()
+            if isinstance(widget, ttk.Button) and widget.cget("text") == text
+        )
+
+    def test_sections_are_lazy_and_expansion_preserves_asset_data(self):
+        before = json.dumps(self.editor.visual, sort_keys=True)
+        initial_count = len(list(self.widgets()))
+        self.assertEqual([
+            widget.cget("text") for widget in self.widgets()
+            if isinstance(widget, ttk.Checkbutton)
+        ], ["Random range", "Random range"])
+        while True:
+            closed = [
+                widget for widget in self.widgets()
+                if isinstance(widget, ttk.Button)
+                and str(widget.cget("text")).startswith("[+]")
+            ]
+            if not closed:
+                break
+            for button in closed:
+                button.invoke()
+        self.assertGreater(len(list(self.widgets())), initial_count * 2)
+        self.assertEqual(json.dumps(self.editor.visual, sort_keys=True), before)
+        self.editor._visual_changed.assert_not_called()
+        self.button("[-] Events").invoke()
+        self.editor._rebuild_form()
+        self.button("[+] Events")
+        self.assertEqual(json.dumps(self.editor.visual, sort_keys=True), before)
+
+    def test_add_remove_optional_setting_is_separate_from_collapsing(self):
+        self.button("[+] Motion").invoke()
+        motion = self.button("[-] Motion").master
+        choice = next(
+            widget for widget in self.widgets(motion)
+            if isinstance(widget, ttk.Combobox)
+        )
+        choice.set(_EMITTER["fields"]["offset"]["label"])
+        add = next(
+            widget for widget in self.widgets(motion)
+            if isinstance(widget, ttk.Button)
+            and widget.cget("text") == "Add setting"
+        )
+        add.invoke()
+        emitter = self.editor.visual["emitters"][0]
+        self.assertEqual(emitter["offset"], [0.0, 0.0, 0.0])
+        self.button("[-] Motion").invoke()
+        self.assertIn("offset", emitter)
+        self.button("[+] Motion").invoke()
+        motion = self.button("[-] Motion").master
+        remove = next(
+            widget for widget in self.widgets(motion)
+            if isinstance(widget, ttk.Button) and widget.cget("text") == "Remove"
+        )
+        remove.invoke()
+        self.assertNotIn("offset", emitter)
+        self.assertEqual(self.editor._visual_changed.call_count, 2)
+
+    def test_emitter_controls_cover_schema_and_new_emitters_open(self):
+        emitter_path = ("emitters", 0)
+        captured = []
+        self.editor._build_section = lambda parent, title, key, build, **kwargs: (
+            build(parent)
+        )
+        self.editor._build_fields = lambda parent, data, spec, path: (
+            captured.extend(spec["fields"])
+        )
+        self.editor._build_object_fields(
+            self.editor.form_scroll.content,
+            self.editor.visual["emitters"][0], _EMITTER, emitter_path,
+        )
+        visible = {
+            key for key in _EMITTER["fields"]
+            if self.editor._field_visible(
+                self.editor.visual["emitters"][0], key, emitter_path
+            )
+        }
+        self.assertEqual(set(captured), visible)
+        self.assertEqual(len(captured), len(visible))
+        self.editor._rebuild_form = Mock()
+        self.editor._add_array_item(
+            ("emitters",), _VISUAL_SPEC["fields"]["emitters"]
+        )
+        self.assertEqual(len(self.editor.visual["emitters"]), 2)
+        self.assertTrue(self.editor._expanded_sections[("emitters", 1)])
 
 
 if __name__ == "__main__":

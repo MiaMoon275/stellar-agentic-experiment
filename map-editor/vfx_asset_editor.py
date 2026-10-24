@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, ttk
-from typing import Any
+from typing import Any, Callable
 
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import ClockObject, NodePath, OrthographicLens, Vec3, WindowProperties
@@ -560,6 +560,7 @@ class VFXAssetEditor:
         self._resize_job: str | None = None
         self._layout_initialized = False
         self._closed = False
+        self._expanded_sections: dict[tuple[Any, ...], bool] = {}
 
         self._build()
         self.window.protocol("WM_DELETE_WINDOW", self._close)
@@ -1001,30 +1002,128 @@ class VFXAssetEditor:
         spec: dict[str, Any],
         path: tuple[Any, ...],
     ) -> None:
+        if len(path) == 2 and path[0] == "emitters":
+            groups = {
+                "Basics": tuple(
+                    key for key in spec["fields"] if key not in spec["optional"]
+                ),
+                "Appearance": (
+                    "brightness", "growth", "fade_in", "fade_out", "palette",
+                    "spatial_gradient", "lifetime_gradient", "shimmer",
+                    "width", "constant_width", "plane", "texture", "blend",
+                ),
+                "Motion": (
+                    "offset", "rotation", "angular_velocity", "speed_factor",
+                    "cone_half_angle_degrees",
+                ),
+                "Trail": ("trail",),
+                "Limits and end behavior": ("end", "limit", "priority"),
+            }
+            for title, keys in groups.items():
+                subset = {
+                    **spec,
+                    "fields": {
+                        key: spec["fields"][key] for key in keys
+                        if self._field_visible(data, key, path)
+                    },
+                }
+                if subset["fields"]:
+                    self._build_section(
+                        parent, title, (*path, "group", title),
+                        lambda content, s=subset: self._build_fields(
+                            content, data, s, path
+                        ),
+                        expanded=title == "Basics",
+                    )
+            return
+        self._build_fields(parent, data, spec, path)
+
+    def _build_section(
+        self,
+        parent: tk.Misc,
+        title: str,
+        key: tuple[Any, ...],
+        build: Callable[[ttk.Frame], None],
+        *,
+        expanded: bool = False,
+    ) -> None:
+        section = ttk.Frame(parent)
+        section.pack(fill="x", pady=3)
+        content = ttk.Frame(section, padding=(12, 2, 0, 2))
+        built = False
+        opened = self._expanded_sections.get(key, expanded)
+
+        def show() -> None:
+            nonlocal built
+            button.configure(text=f"{'[-]' if opened else '[+]'} {title}")
+            if opened:
+                if not built:
+                    build(content)
+                    built = True
+                content.pack(fill="x")
+            else:
+                content.pack_forget()
+
+        def toggle() -> None:
+            nonlocal opened
+            opened = not opened
+            self._expanded_sections[key] = opened
+            show()
+
+        button = ttk.Button(section, command=toggle)
+        button.pack(fill="x")
+        show()
+
+    def _build_fields(
+        self,
+        parent: tk.Misc,
+        data: dict[str, Any],
+        spec: dict[str, Any],
+        path: tuple[Any, ...],
+    ) -> None:
         optional = spec.get("optional", ())
+        available = {
+            child_spec["label"]: (key, child_spec)
+            for key, child_spec in spec["fields"].items()
+            if key in optional and key not in data
+            and self._field_visible(data, key, path)
+        }
         for key, child_spec in spec["fields"].items():
-            if not self._field_visible(data, key, path):
+            if not self._field_visible(data, key, path) or (
+                key in optional and key not in data
+            ):
                 continue
             label = child_spec["label"]
             field_path = (*path, key)
             row = ttk.Frame(parent)
             row.pack(fill="x", padx=4, pady=2)
             if key in optional:
-                enabled = tk.BooleanVar(value=key in data)
-                checkbox = ttk.Checkbutton(
+                ttk.Button(
                     row,
-                    text=label,
-                    variable=enabled,
-                    command=lambda p=path, k=key, s=child_spec, v=enabled:
-                    self._toggle_optional(p, k, s, v.get()),
-                )
-                checkbox.pack(anchor="w")
-                if key in data:
-                    content = ttk.Frame(row, padding=(12, 2, 0, 2))
-                    content.pack(fill="x")
-                    self._build_value(content, child_spec, field_path, "")
-            else:
-                self._build_value(row, child_spec, field_path, label)
+                    text="Remove",
+                    command=lambda p=path, k=key, s=child_spec:
+                    self._toggle_optional(p, k, s, False),
+                ).pack(side="right", anchor="n", padx=(6, 0))
+            content = ttk.Frame(row)
+            content.pack(side="left", fill="x", expand=True)
+            self._build_value(content, child_spec, field_path, label)
+        if available:
+            actions = ttk.Frame(parent)
+            actions.pack(fill="x", padx=4, pady=4)
+            selection = tk.StringVar(value=next(iter(available)))
+            ttk.Combobox(
+                actions, textvariable=selection, values=tuple(available),
+                state="readonly", width=28,
+            ).pack(side="left", fill="x", expand=True)
+
+            def add() -> None:
+                key, child_spec = available[selection.get()]
+                self._expanded_sections[(*path, key)] = True
+                self._toggle_optional(path, key, child_spec, True)
+
+            ttk.Button(actions, text="Add setting", command=add).pack(
+                side="left", padx=(6, 0)
+            )
 
     @staticmethod
     def _field_visible(
@@ -1056,10 +1155,13 @@ class VFXAssetEditor:
     ) -> None:
         kind = spec["kind"]
         if kind == "object":
-            section = ttk.LabelFrame(parent, text=label or spec["label"], padding=6)
-            section.pack(fill="x", expand=True, pady=3)
-            data = self._get_path(path)
-            self._build_object_fields(section, data, spec, path)
+            self._build_section(
+                parent, label or spec["label"], path,
+                lambda content: self._build_object_fields(
+                    content, self._get_path(path), spec, path
+                ),
+                expanded=len(path) == 2 and path[0] == "emitters",
+            )
         elif kind == "array":
             self._build_array(parent, spec, path, label)
         elif kind in {"number", "integer"}:
@@ -1095,32 +1197,12 @@ class VFXAssetEditor:
         section.pack(fill="x", expand=True, pady=3)
         values = self._get_path(path)
         for index, _value in enumerate(values):
-            item_frame = ttk.LabelFrame(section, text=self._array_item_label(path, index))
-            item_frame.pack(fill="x", expand=True, padx=3, pady=3)
-            actions = ttk.Frame(item_frame)
-            actions.pack(fill="x", anchor="e")
-            ttk.Button(
-                actions,
-                text="↑",
-                width=3,
-                state="normal" if index > 0 else "disabled",
-                command=lambda i=index, p=path: self._move_array_item(p, i, -1),
-            ).pack(side="right")
-            ttk.Button(
-                actions,
-                text="↓",
-                width=3,
-                state="normal" if index + 1 < len(values) else "disabled",
-                command=lambda i=index, p=path: self._move_array_item(p, i, 1),
-            ).pack(side="right")
-            ttk.Button(
-                actions,
-                text="Remove",
-                state="normal" if len(values) > spec["minimum"] else "disabled",
-                command=lambda i=index, p=path, s=spec: self._remove_array_item(p, i, s),
-            ).pack(side="right", padx=3)
-            self._build_value(
-                item_frame, spec["item"], (*path, index), ""
+            self._build_section(
+                section, self._array_item_label(path, index), (*path, index),
+                lambda content, i=index: self._build_array_item(
+                    content, spec, path, i
+                ),
+                expanded=index == 0,
             )
         ttk.Button(
             section,
@@ -1128,6 +1210,43 @@ class VFXAssetEditor:
             state="normal" if len(values) < spec["maximum"] else "disabled",
             command=lambda p=path, s=spec: self._add_array_item(p, s),
         ).pack(anchor="w", padx=3, pady=3)
+
+    def _build_array_item(
+        self,
+        item_frame: ttk.Frame,
+        spec: dict[str, Any],
+        path: tuple[Any, ...],
+        index: int,
+    ) -> None:
+        values = self._get_path(path)
+        actions = ttk.Frame(item_frame)
+        actions.pack(fill="x", anchor="e")
+        ttk.Button(
+            actions,
+            text="↑",
+            width=3,
+            state="normal" if index > 0 else "disabled",
+            command=lambda i=index, p=path: self._move_array_item(p, i, -1),
+        ).pack(side="right")
+        ttk.Button(
+            actions,
+            text="↓",
+            width=3,
+            state="normal" if index + 1 < len(values) else "disabled",
+            command=lambda i=index, p=path: self._move_array_item(p, i, 1),
+        ).pack(side="right")
+        ttk.Button(
+            actions,
+            text="Remove",
+            state="normal" if len(values) > spec["minimum"] else "disabled",
+            command=lambda i=index, p=path, s=spec: self._remove_array_item(p, i, s),
+        ).pack(side="right", padx=3)
+        if spec["item"]["kind"] == "object":
+            self._build_object_fields(
+                item_frame, values[index], spec["item"], (*path, index)
+            )
+        else:
+            self._build_value(item_frame, spec["item"], (*path, index), "")
 
     def _array_item_label(self, path: tuple[Any, ...], index: int) -> str:
         value = self._get_path((*path, index))
@@ -1148,6 +1267,7 @@ class VFXAssetEditor:
                 identifier = f"{base}_{suffix}"
                 suffix += 1
             item["id"] = identifier
+            values.append(item)
         elif "at" in item:
             gaps = [
                 (values[index + 1]["at"] - value["at"], index)
@@ -1160,6 +1280,7 @@ class VFXAssetEditor:
             values.insert(index + 1, item)
         else:
             values.append(item)
+        self._expanded_sections[(*path, values.index(item))] = True
         self._rebuild_form()
         self._visual_changed()
 

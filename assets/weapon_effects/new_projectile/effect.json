@@ -10,8 +10,8 @@
       {
         "id": "core",
         "shape": "sphere",
-        "size": 0.4,
-        "lifetime": 1.0,
+        "size": 0.8948555771812081,
+        "lifetime": 5.100672055928412,
         "emission": {
           "mode": "once",
           "count": 1
@@ -20,12 +20,61 @@
         "orientation": "camera",
         "color": {
           "rgb": [
-            0.25,
-            0.75,
-            1.0
+            0.0,
+            1.0,
+            0.0
+          ],
+          "opacity": 0.615819209039548
+        },
+        "trail": {
+          "lifetime": 0.3833875750798722,
+          "width": 0.09584764376996806,
+          "distance": 4.600639900958466,
+          "interval": 0.05,
+          "segments": 10,
+          "width_falloff": 0.4728434504792332,
+          "opacity_falloff": 3.0,
+          "color": {
+            "rgb": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "opacity": 1.0
+          }
+        }
+      },
+      {
+        "id": "emitter",
+        "shape": "smoke",
+        "size": 1.1185692214765102,
+        "lifetime": 7.449665305369128,
+        "emission": {
+          "mode": "once",
+          "count": 1
+        },
+        "binding": "attached",
+        "orientation": "projectile",
+        "color": {
+          "rgb": [
+            0.0,
+            0.466667,
+            0.0
           ],
           "opacity": 1.0
-        }
+        },
+        "growth": 500.0,
+        "palette": [
+          {
+            "rgb": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "opacity": 1.0,
+            "weight": 1.0
+          }
+        ]
       }
     ],
     "events": {
