@@ -17,11 +17,11 @@
   },
   "configs": {
     "effect_id": "blaster_pulse",
-    "fire_rate": 100.0,
+    "fire_rate": 1.0,
     "level": 1,
     "shield_damage": 12.0,
     "hull_damage": 12.0,
-    "projectile_speed": 20.0,
+    "projectile_speed": 220.0,
     "range": 900.0,
     "projectile_lifetime": 4.5,
     "energy_per_shot": 0.0,

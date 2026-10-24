@@ -15,7 +15,9 @@
           "mode": "once",
           "count": 1
         },
-        "binding": "attached",
+        "binding": "free",
+        "bind_to_source": true,
+        "speed_factor": 1.0,
         "orientation": "camera",
         "color": {
           "rgb": [
@@ -39,7 +41,9 @@
           "mode": "once",
           "count": 1
         },
-        "binding": "attached",
+        "binding": "free",
+        "bind_to_source": true,
+        "speed_factor": 1.0,
         "orientation": "projectile",
         "color": {
           "rgb": [
@@ -64,7 +68,9 @@
           "mode": "once",
           "count": 1
         },
-        "binding": "attached",
+        "binding": "free",
+        "bind_to_source": false,
+        "speed_factor": 1.0,
         "orientation": "projectile",
         "color": {
           "rgb": [

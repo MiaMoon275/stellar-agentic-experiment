@@ -105,6 +105,7 @@ _EMITTER_DEFAULT = {
     "lifetime": 1.0,
     "emission": {"mode": "once", "count": 1},
     "binding": "attached",
+    "bind_to_source": True,
     "orientation": "camera",
     "color": {"rgb": [0.25, 0.75, 1.0], "opacity": 1.0},
 }
@@ -261,6 +262,11 @@ _EMITTER = _object(
         },
         "emission": _EMISSION_SPEC,
         "binding": _choice("Binding", ("attached", "free"), "attached"),
+        "bind_to_source": {
+            "kind": "boolean",
+            "label": "Bind to source",
+            "default": True,
+        },
         "orientation": _choice(
             "Orientation", ("camera", "projectile", "velocity", "world"), "camera"
         ),

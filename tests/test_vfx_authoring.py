@@ -328,7 +328,7 @@ class VFXConfigurationLayoutTests(unittest.TestCase):
         self.assertEqual([
             widget.cget("text") for widget in self.widgets()
             if isinstance(widget, ttk.Checkbutton)
-        ], ["Random range", "Random range"])
+        ], ["Random range", "Random range", "Bind to source"])
         while True:
             closed = [
                 widget for widget in self.widgets()

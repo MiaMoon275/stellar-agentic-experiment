@@ -18,6 +18,7 @@
           "count": 1
         },
         "binding": "attached",
+        "bind_to_source": true,
         "orientation": "camera",
         "color": {
           "rgb": [
@@ -80,6 +81,7 @@
           "immediate": true
         },
         "binding": "free",
+        "bind_to_source": false,
         "orientation": "projectile",
         "color": {
           "rgb": [

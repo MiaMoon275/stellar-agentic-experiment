@@ -646,6 +646,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             self.assertTrue(all(
                 emitter["emission"]["rate"] == effect.config["emission_rate"]
                 and emitter["binding"] == "free"
+                and emitter["bind_to_source"]
                 for emitter in effect.definition["emitters"]
             ))
             self.assertEqual(effect.shot.speed, effect.config["projectile_speed"])
@@ -664,6 +665,35 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             initial_count = len(effect.shot.elements)
             runtime._update_engine_effects(0.35)
             self.assertGreater(len(effect.shot.elements), initial_count)
+
+            initial_positions = tuple(Vec3(element.position) for element in effect.shot.elements)
+            translation = Vec3(5000.0, 0.0, 0.0)
+            module_position = effect.module_node.getPos(runtime.render)
+            effect.module_node.setPos(runtime.render, module_position + translation)
+            runtime._update_engine_effects(0.0)
+            for element, initial_position in zip(effect.shot.elements, initial_positions):
+                self.assertLess(
+                    (element.position - initial_position - translation).length(),
+                    1e-3,
+                )
+
+            previous_positions = tuple(Vec3(element.position) for element in effect.shot.elements)
+            previous_nozzle_position, _, previous_axes = runtime._engine_nozzle_pose(
+                effect.module_node, effect.nozzle_offset
+            )
+            effect.module_node.setH(effect.module_node.getH() + 90.0)
+            runtime._update_engine_effects(0.0)
+            new_nozzle_position, _, new_axes = runtime._engine_nozzle_pose(
+                effect.module_node, effect.nozzle_offset
+            )
+            for element, previous_position in zip(effect.shot.elements, previous_positions):
+                relative_position = previous_position - previous_nozzle_position
+                local_position = tuple(relative_position.dot(axis) for axis in previous_axes)
+                expected_position = new_nozzle_position + sum(
+                    (axis * value for axis, value in zip(new_axes, local_position)),
+                    Vec3(0),
+                )
+                self.assertLess((element.position - expected_position).length(), 1e-3)
 
             runtime.flight_state.speed_input_percent = 50.0
             runtime._update_engine_effects(0.0)

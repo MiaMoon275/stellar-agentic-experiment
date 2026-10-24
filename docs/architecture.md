@@ -126,8 +126,10 @@ Both gameplay and `--vfx-demo` use the same validated immutable emitter descript
 and shooting renderer; the demo owns only synthetic trajectory/time/seed controls.
 All nodes/resources are scene-owned and force-cleaned on rebuild/shutdown, while
 ordinary projectile ends allow authored element/trail drains. Thruster modules adapt
-the shared emitters to their configured continuous rate, exhaust speed and thrust
-scaling; they do not use the old Panda particle-manager or mesh placeholder. See
+the shared emitters to their configured continuous rate and thrust scaling; each
+emitter's `bind_to_source` setting controls whether its particles follow the current
+source transform, independent of whether the source is a weapon or thruster. They do
+not use the old Panda particle-manager or mesh placeholder. See
 [Asset Systems](asset-system.md) for the module fields, safety ceilings and explicit
 desktop-acceptance limitations.
 

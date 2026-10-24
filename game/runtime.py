@@ -1513,7 +1513,7 @@ class GameRuntime(ShowBase):
             self.flight_state.travel_blend,
         )
         scale_engine_emitters(definition, base_emitters, output.force_multiplier)
-        nozzle_position, exhaust_direction = self._engine_nozzle_pose(
+        nozzle_position, exhaust_direction, nozzle_axes = self._engine_nozzle_pose(
             module_node, Vec3(*nozzle_offset)
         )
         seed_bytes = hashlib.sha256(
@@ -1525,6 +1525,7 @@ class GameRuntime(ShowBase):
             nozzle_position,
             exhaust_direction,
             float(config["projectile_speed"]),
+            axes=nozzle_axes,
         )
         if shot is None:
             raise RuntimeError(f"Shared emitter capacity exhausted while mounting thruster {anchor_id}")
@@ -1562,7 +1563,7 @@ class GameRuntime(ShowBase):
             if self.player_destroyed and not effect.ended:
                 renderer.end(effect.shot)
                 effect.ended = True
-            nozzle_position, exhaust_direction = self._engine_nozzle_pose(
+            nozzle_position, exhaust_direction, nozzle_axes = self._engine_nozzle_pose(
                 effect.module_node,
                 effect.nozzle_offset,
             )
@@ -1573,6 +1574,7 @@ class GameRuntime(ShowBase):
                 nozzle_position,
                 exhaust_direction,
                 float(config["projectile_speed"]),
+                axes=nozzle_axes,
             )
             sound = self.module_sounds.get(effect.anchor_id)
             if sound is not None:
@@ -1582,14 +1584,21 @@ class GameRuntime(ShowBase):
         self,
         module_node: NodePath,
         nozzle_offset: Vec3,
-    ) -> tuple[Vec3, Vec3]:
+    ) -> tuple[Vec3, Vec3, tuple[Vec3, Vec3, Vec3]]:
         module_quaternion = module_node.getQuat(self.render)
         position = module_node.getPos(self.render) + module_quaternion.xform(nozzle_offset)
+        right = module_quaternion.xform(Vec3(1, 0, 0))
         direction = module_quaternion.xform(Vec3(0, -1, 0))
         if direction.lengthSquared() <= 1e-12:
             raise RuntimeError(f"Thruster {module_node.getName()} has no exhaust direction")
         direction.normalize()
-        return position, direction
+        right -= direction * right.dot(direction)
+        if right.lengthSquared() <= 1e-12:
+            raise RuntimeError(f"Thruster {module_node.getName()} has no local right axis")
+        right.normalize()
+        up = right.cross(direction)
+        up.normalize()
+        return position, direction, (right, direction, up)
 
     def _load_module_sound(self, module: MountedModule) -> None:
         for sound_name, sound_path in module.sounds.items():

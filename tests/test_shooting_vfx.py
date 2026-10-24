@@ -59,6 +59,8 @@ class ValidationTests(unittest.TestCase):
             ("boolean_number", lambda d: d["emitters"][0].update(size=True)),
             ("life", lambda d: d["emitters"][0].update(lifetime=-1)),
             ("attached", lambda d: d["emitters"][0].update(speed_factor=1)),
+            ("invalid_binding", lambda d: d["emitters"][0].update(binding="invalid")),
+            ("invalid_source_binding", lambda d: d["emitters"][0].update(bind_to_source="yes")),
             ("emission", lambda d: d["emitters"][1]["emission"].update(rate=10)),
             ("immediate", lambda d: d["emitters"][1]["emission"].pop("immediate")),
             ("range", lambda d: d["emitters"][2].update(size=[1,.1])),
@@ -195,6 +197,26 @@ class SimulationTests(unittest.TestCase):
         attached["emitters"][0]["offset"]=[1,2,3]
         _,shot=self.trajectory([.2],attached)
         self.assertLess((shot.elements[0].position-Vec3(1,4,3)).length(),1e-6)
+
+    def test_source_bound_particles_move_within_the_current_emitter_frame(self):
+        data = one_emitter(
+            binding="free",
+            bind_to_source=True,
+            speed_factor=1.0,
+            emission={"mode": "once", "count": 1},
+        )
+        validate(data, ROOT, "source-binding")
+        sim = ShootingSimulation()
+        initial_axes = (Vec3(1, 0, 0), Vec3(0, -1, 0), Vec3(0, 0, -1))
+        shot = sim.start(
+            data, 42, Vec3(0), Vec3(0, -1, 0), 4.0, axes=initial_axes
+        )
+        sim.advance(
+            shot, 1.0, Vec3(10, 0, 0), Vec3(1, 0, 0), 4.0,
+            axes=(Vec3(0, 1, 0), Vec3(1, 0, 0), Vec3(0, 0, -1)),
+        )
+        self.assertEqual(len(shot.elements), 1)
+        self.assertLess((shot.elements[0].position - Vec3(14, 0, 0)).length(), 1e-6)
 
     def test_uniform_solid_angle_and_palette_dedicated_rng(self):
         data=one_emitter(size=1,lifetime=10,speed_factor=1,cone_half_angle_degrees=10,

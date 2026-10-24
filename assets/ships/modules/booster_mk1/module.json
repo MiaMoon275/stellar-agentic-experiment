@@ -17,9 +17,9 @@
   },
   "configs": {
     "effect_id": "thrust_test",
-    "projectile_speed": 0.1,
-    "emission_rate": 10.0,
-    "force_travel": 2.0,
+    "projectile_speed": 3.0,
+    "emission_rate": 5.0,
+    "force_travel": 1.0,
     "force_max": 0.5,
     "force_min": 0.2
   }

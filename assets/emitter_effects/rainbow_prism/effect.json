@@ -6,7 +6,7 @@
     "emitters": [
       {
         "id": "bands", "shape": "horizontal_line", "size": 1.5, "width": 0.08, "lifetime": 60,
-        "binding": "attached", "orientation": "projectile", "end": "stop", "priority": 10,
+        "binding": "attached", "bind_to_source": true, "orientation": "projectile", "end": "stop", "priority": 10,
         "emission": {"mode": "once", "count": 1},
         "color": {"rgb": [1,1,1], "opacity": 1},
         "spatial_gradient": {"axis": "horizontal", "stops": [
@@ -32,7 +32,7 @@
       },
       {
         "id": "along", "shape": "horizontal_line", "size": 0.3, "width": 0.05, "lifetime": 60,
-        "binding": "attached", "orientation": "world", "offset": [2,0,0], "end": "stop",
+        "binding": "attached", "bind_to_source": true, "orientation": "world", "offset": [2,0,0], "end": "stop",
         "emission": {"mode": "once", "count": 1}, "color": {"rgb": [1,1,1], "opacity": 1},
         "trail": {
           "lifetime": 0.5, "width": 0.3, "distance": 0.4, "interval": 0.02, "segments": 96,

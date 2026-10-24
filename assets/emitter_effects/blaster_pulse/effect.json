@@ -9,7 +9,7 @@
       {
         "id": "core", "shape": "sphere", "size": 0.44, "lifetime": 60,
         "emission": {"mode": "once", "count": 1},
-        "binding": "attached", "orientation": "camera", "end": "stop",
+        "binding": "attached", "bind_to_source": true, "orientation": "camera", "end": "stop",
         "priority": 10, "brightness": 1.8,
         "color": {"rgb": [0.2, 0.78, 1], "opacity": 1}
       },
@@ -17,14 +17,14 @@
         "id": "rings", "shape": "ring", "plane": "XZ", "width": 0.035,
         "size": 0.4, "growth": 1.2, "lifetime": 3,
         "emission": {"mode": "interval", "interval": 0.2, "immediate": true, "count": 1},
-        "binding": "free", "speed_factor": 0.35, "orientation": "projectile",
+        "binding": "free", "bind_to_source": false, "speed_factor": 0.35, "orientation": "projectile",
         "end": "drain", "fade_out": 0.5,
         "color": {"rgb": [0.65, 0.25, 1], "opacity": 0.8}
       },
       {
         "id": "sparks", "shape": "sphere", "size": [0.04, 0.09], "lifetime": [0.4, 0.8],
         "emission": {"mode": "rate", "rate": 18, "immediate": false, "count": 1},
-        "binding": "free", "speed_factor": [0.05, 0.2], "cone_half_angle_degrees": 10,
+        "binding": "free", "bind_to_source": false, "speed_factor": [0.05, 0.2], "cone_half_angle_degrees": 10,
         "orientation": "camera", "end": "drain", "fade_out": 0.2,
         "color": {"rgb": [1, 1, 1], "opacity": 1},
         "palette": [

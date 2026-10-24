@@ -43,7 +43,7 @@ def engine_emitter_definition(
     visual: Mapping[str, Any],
     emission_rate: float,
 ) -> dict[str, Any]:
-    """Adapt shared per-shot emitters to the module's continuous exhaust rate."""
+    """Adapt shared emitters to a continuous rate without changing authored behavior."""
     rate = _positive(emission_rate, "emission_rate")
     emitters: list[dict[str, Any]] = []
     for source in visual["emitters"]:
@@ -55,8 +55,6 @@ def engine_emitter_definition(
             "rate": rate,
             "immediate": True,
         }
-        emitter["binding"] = "free"
-        emitter.setdefault("speed_factor", 1.0)
         emitters.append(emitter)
     return {"header": {}, "emitters": emitters}
 

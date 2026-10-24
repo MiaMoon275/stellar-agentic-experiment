@@ -146,7 +146,7 @@ def validate(data, root: Path, context: str) -> None:
     ids = set()
     for i, e in enumerate(emitters):
         p = f"emitters[{i}]({e.get('id', '?') if isinstance(e, dict) else '?'})"
-        obj(e, p, {"id", "shape", "emission", "size", "lifetime", "binding", "orientation", "color"},
+        obj(e, p, {"id", "shape", "emission", "size", "lifetime", "binding", "bind_to_source", "orientation", "color"},
             {"offset", "brightness", "growth", "fade_in", "fade_out", "rotation", "angular_velocity",
              "shimmer", "speed_factor", "cone_half_angle_degrees", "palette", "spatial_gradient",
              "lifetime_gradient", "trail", "width", "constant_width", "plane", "texture", "blend",
@@ -156,6 +156,7 @@ def validate(data, root: Path, context: str) -> None:
         ids.add(e["id"])
         choice(e["shape"], p + ".shape", {"sphere", "ring", "smoke", "horizontal_line", "vertical_line"})
         choice(e["binding"], p + ".binding", {"attached", "free"})
+        boolean(e["bind_to_source"], p + ".bind_to_source")
         choice(e["orientation"], p + ".orientation", {"camera", "projectile", "velocity", "world"})
         choice(e.get("end", "stop" if e["binding"] == "attached" else "drain"), p + ".end", {"stop", "drain"})
         choice(e.get("blend", "alpha"), p + ".blend", {"alpha", "additive"})
@@ -351,14 +352,14 @@ class Element:
 
 
 class Shot:
-    def __init__(self, definition, seed, position, direction, speed, key=None):
+    def __init__(self, definition, seed, position, direction, speed, key=None, axes=None):
         self.definition = definition
         self.seed = seed
         self.key = key
         self.position = Vec3(position)
         self.direction = Vec3(direction)
         self.speed = speed
-        self.axes = frame(direction)
+        self.axes = frame(direction, axes) if axes is not None else frame(direction)
         self.age = 0.
         self.ended = False
         self.elements: list[Element] = []
@@ -382,13 +383,13 @@ class ShootingSimulation:
     def segment_count(self):
         return self._segment_total
 
-    def start(self, definition, seed, position, direction, speed, key=None):
+    def start(self, definition, seed, position, direction, speed, key=None, axes=None):
         if len(self.shots) >= MAX_INSTANCES:
             self.dropped_births += 1
             return None
-        shot = Shot(definition, seed, position, direction, speed, key)
+        shot = Shot(definition, seed, position, direction, speed, key, axes)
         self.shots.append(shot)
-        self.advance(shot, 0, position, direction, speed)
+        self.advance(shot, 0, position, direction, speed, axes=axes)
         return shot
 
     def end(self, shot):
@@ -397,10 +398,10 @@ class ShootingSimulation:
             if e.emitter.get("end", "stop" if e.emitter["binding"] == "attached" else "drain") == "stop":
                 e.visible = False
 
-    def advance(self, shot, age, position, direction, speed, discontinuity=False):
+    def advance(self, shot, age, position, direction, speed, discontinuity=False, axes=None):
         age = max(shot.age, age)
         old_age, old_pos, old_axes, old_speed = shot.age, Vec3(shot.position), shot.axes, shot.speed
-        shot.axes = frame(direction, old_axes)
+        shot.axes = frame(direction, axes) if axes is not None else frame(direction, old_axes)
         shot.position, shot.direction, shot.speed = Vec3(position), Vec3(direction), speed
         dt = age - old_age
         if not shot.ended:
@@ -428,7 +429,8 @@ class ShootingSimulation:
                     f = min(1, max(0, (born - old_age) / dt)) if dt else 1
                     birth_pos = shot.position if discontinuity else old_pos + (shot.position - old_pos) * f
                     birth_dir = old_axes[1] * (1-f) + shot.axes[1] * f
-                    axes = frame(birth_dir, old_axes)
+                    birth_right = old_axes[0] * (1-f) + shot.axes[0] * f if axes is not None else old_axes[0]
+                    axes = frame(birth_dir, (birth_right,))
                     birth_speed = old_speed + (speed-old_speed)*f
                     for j in range(schedule["count"]):
                         if (sum(e.visible and e.emitter["id"] == em["id"] for e in shot.elements) >= em.get("limit", 64)
@@ -443,7 +445,14 @@ class ShootingSimulation:
                         cosine = rng.uniform(math.cos(math.radians(em.get("cone_half_angle_degrees", 0))), 1)
                         azimuth = rng.uniform(0, math.tau)
                         sine = math.sqrt(max(0, 1-cosine*cosine))
-                        velocity = transform((sine*math.cos(azimuth), cosine, sine*math.sin(azimuth)), axes) * (birth_speed*factor)
+                        local_velocity = Vec3(
+                            sine*math.cos(azimuth), cosine, sine*math.sin(azimuth)
+                        ) * (birth_speed*factor)
+                        velocity = (
+                            Vec3(0) if em["binding"] == "attached"
+                            else local_velocity if em["bind_to_source"]
+                            else transform(local_velocity, axes)
+                        )
                         palette = em.get("palette")
                         color = rgba(em["color"])
                         if palette:
@@ -475,7 +484,13 @@ class ShootingSimulation:
             end_time = e.birth + end_age
             previous = Vec3(e.position)
             if e.emitter["binding"] == "attached":
-                e.position = shot.position + transform(e.emitter.get("offset", (0,0,0)), shot.axes)
+                e.position = (
+                    shot.position + transform(e.emitter.get("offset", (0,0,0)), shot.axes)
+                    if e.emitter["bind_to_source"] else e.origin
+                )
+            elif e.emitter["bind_to_source"]:
+                local_position = Vec3(e.emitter.get("offset", (0,0,0))) + e.velocity * end_age
+                e.position = shot.position + transform(local_position, shot.axes)
             else:
                 e.position = e.origin + e.velocity * end_age
             t = e.emitter.get("trail")
@@ -692,7 +707,9 @@ class ShootingRenderer(ShootingSimulation):
                 node.setPos(e.position)
                 axes=shot.axes if em["orientation"] == "projectile" else frame(e.velocity,e.axes) if em["orientation"] == "velocity" and e.velocity.lengthSquared() else e.axes
                 if em["orientation"] == "velocity" and em["binding"] == "attached":
-                    axes=shot.axes
+                    axes=shot.axes if em["bind_to_source"] else e.axes
+                elif em["orientation"] == "velocity" and em["bind_to_source"]:
+                    axes=frame(transform(e.velocity,shot.axes),shot.axes) if e.velocity.lengthSquared() else shot.axes
                 if em["orientation"] == "camera":
                     node.setBillboardPointEye()
                     node.setHpr(0,0,0)

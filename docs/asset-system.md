@@ -200,7 +200,8 @@ optional weapon-presentation data and are ignored by thruster adapters.
   spawn. Optional positive `duration` limits emission only. It never changes projectile
   speed, collision, range, lifetime, energy, or cooldown.
 - `emitters`: 1–16 independent objects with unique nonempty `id`; required `shape`,
-  `emission`, `size`, `lifetime`, `binding`, `orientation`, and `color`. No recursion.
+  `emission`, `size`, `lifetime`, `binding`, `bind_to_source`, `orientation`, and
+  `color`. No recursion.
 - `emission`: `mode` is `once`, `interval`, or `rate`; `count` is 1–64 per event.
   Interval requires positive `interval` seconds; rate requires positive `rate` elements
   per second (before count multiplication). Repeating modes require explicit Boolean
@@ -216,15 +217,22 @@ optional weapon-presentation data and are ignored by thruster adapters.
   `constant_width: true` retains ring width/line thickness while growing; a shrinking
   ring clamps its inner radius at zero. Otherwise all proportions scale together.
   Spheres and smoke are shared soft planar impostors, **not** true 3D volumes.
-- `binding: "attached"` follows the header plus local XYZ `offset` (default zero);
-  velocity fields are forbidden. `"free"` detaches at birth, with optional
-  `speed_factor` (default 0, scalar/range within −10…10) multiplying projectile speed
-  **at birth**, not adding to it. Subsequent speed changes do not accelerate it.
-  Optional `cone_half_angle_degrees` uses uniform solid-angle sampling.
+- `binding: "attached"|"free"` controls independent particle motion. `attached`
+  particles have no velocity settings and remain at their emission point; `free`
+  particles move with optional `speed_factor` (default 0, scalar/range within
+  −10…10) multiplying header speed **at birth**, not adding to it. Subsequent speed
+  changes do not accelerate a particle. Optional `cone_half_angle_degrees` uses
+  uniform solid-angle sampling.
+- `bind_to_source` is a Boolean per-emitter checkbox. When true, existing particles
+  follow the source's current position and orientation; with `binding: "free"`, their
+  velocity is evaluated in that moving local frame. When false, particles remain at
+  their emission point or continue in world space after birth. This setting belongs
+  to the emitter asset and behaves the same for weapon, thruster, or other sources.
 - Coordinates are Z-up, +Y forward, +X right. A continuously transported local
   frame avoids the world-up pole. `orientation` is `camera` (billboard), `projectile`
-  (current header frame), `velocity` (own velocity, header direction for attached),
-  or `world` (birth-fixed frame). Ring planes and line axes refer to this frame.
+  (current header frame), `velocity` (own velocity, source direction for bound
+  attached particles), or `world` (birth-fixed frame). Ring planes and line axes
+  refer to this frame.
 - Optional `brightness` (default 1, 0–100), `growth` (metres/second, default 0),
   `fade_in`/`fade_out` seconds, `rotation` degrees and `angular_velocity` degrees/second.
   Size is `initial_size + growth * age`; zero ends visibility, with no inverted scale.
@@ -322,15 +330,19 @@ doubles authored emitter size and lifetime. `force_max` must be at least
 `force_min`.
 
 Each module's configured emission rate replaces the effect emitter schedules with
-continuous births; configured projectile speed controls the exhaust elements'
-motion. The runtime adapts each module's emitter data independently and places it
-at that module's exhaust nozzle along local negative Y. Authored emitter size and
-lifetime are the 100% baseline. Normal thrust linearly interpolates from `force_min`
-at zero commanded thrust to `force_max` at full commanded thrust. Travel blend
-interpolates from the normal-thrust result toward `force_travel`. Ship velocity
-does not affect the selected multiplier. A zero force multiplier uses the 0.1%
-floor (0.001), and force values scale size and lifetime, not emission rate. The
-old engine-specific mesh and particle placeholder is removed.
+continuous births; the adapter does not alter an emitter's `binding` or
+`bind_to_source`. In the Booster's `thrust_test` asset, each exhaust emitter uses
+`binding: "free"` with `bind_to_source: true`, so particles move away from the nozzle
+inside the moving nozzle frame. The same effect configuration behaves identically
+when used by another source. The module's `projectile_speed` supplies header speed
+for this local motion, while authored `speed_factor` and cone settings remain in
+effect control. Authored emitter size and lifetime are the 100% baseline. Normal
+thrust linearly interpolates from `force_min` at zero commanded thrust to
+`force_max` at full commanded thrust. Travel blend interpolates from the
+normal-thrust result toward `force_travel`. Ship velocity does not affect the
+selected multiplier. A zero force multiplier uses the 0.1% floor (0.001), and
+force values scale size and lifetime, not emission rate. The old engine-specific
+mesh and particle placeholder is removed.
 
 ## Supported weapon boundary
 The runtime implements projectile shooting visuals and prototype shield/hull damage. Schema-v2 weapon modules define level, projectile speed, fire rate, separate shield/hull damage, energy units per shot, range, lifetime and firing cone. At hit start, positive shield receives only shield damage; a hit that depletes it does not damage hull, and a later hit against zero shield applies hull damage. `vfx-wpn-shooting` is a presentation contract, not a damage category. Ship energy/cargo capacities are loaded base attributes; runtime maintains per-instance energy when a maximum is configured (`None` remains unavailable), charges only successfully spawned shots, and applies optional time-based energy/shield recovery. Cargo remains capacity data only; no cargo simulation exists. The runtime does not implement kinetic projectiles, beam simulation, guided or unguided rockets, explosions, material-dependent impacts, shield surfaces or collision normals. The effect schema keeps projectile, muzzle and impact profiles separate from gameplay values; additional families should be added only with their corresponding authoritative simulation events. A visual effect never changes targeting, collision or damage.

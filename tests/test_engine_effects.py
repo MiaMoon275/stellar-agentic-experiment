@@ -60,6 +60,7 @@ class EngineEffectTests(unittest.TestCase):
                 "immediate": True,
             })
             self.assertEqual(emitter["binding"], "free")
+            self.assertTrue(emitter["bind_to_source"])
             self.assertEqual(emitter["speed_factor"], 1.0)
 
         scale_engine_emitters(definition, base_emitters, 0.2)
@@ -71,6 +72,27 @@ class EngineEffectTests(unittest.TestCase):
         for emitter, baseline in zip(definition["emitters"], base_emitters):
             self.assertEqual(emitter["size"], baseline["size"] * 2.0)
             self.assertEqual(emitter["lifetime"], baseline["lifetime"] * 2.0)
+
+    def test_thruster_adapter_preserves_emitter_source_binding(self) -> None:
+        free_emitter = dict(self.visual["emitters"][0])
+        free_emitter.update(
+            binding="free",
+            bind_to_source=False,
+            speed_factor=0.75,
+            cone_half_angle_degrees=15.0,
+        )
+
+        definition = engine_emitter_definition({"emitters": [free_emitter]}, 3.0)
+
+        emitter = definition["emitters"][0]
+        self.assertEqual(emitter["binding"], "free")
+        self.assertFalse(emitter["bind_to_source"])
+        self.assertEqual(emitter["speed_factor"], 0.75)
+        self.assertEqual(emitter["cone_half_angle_degrees"], 15.0)
+        self.assertEqual(free_emitter["binding"], "free")
+        self.assertFalse(free_emitter["bind_to_source"])
+        self.assertEqual(free_emitter["speed_factor"], 0.75)
+        self.assertEqual(free_emitter["cone_half_angle_degrees"], 15.0)
 
     def test_emergency_stop_uses_thruster_minimum_force(self) -> None:
         state = FlightState(speed_input_percent=100.0, forward_speed=80.0)
