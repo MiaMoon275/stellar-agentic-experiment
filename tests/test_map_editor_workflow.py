@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from panda3d.core import ButtonThrower, KeyboardButton, ModifierButtons, MouseButton, Vec3
 
@@ -321,6 +321,152 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertEqual(len(queued), 1)
         queued[0]()
         self.assertEqual(called, ["object"])
+
+    def test_main_menu_uses_controls_and_keeps_command_and_view_state_wiring(self):
+        class FakeWidget:
+            def __init__(self, master=None, **options):
+                self.master = master
+                self.options = options
+                self.children = []
+                if hasattr(master, "children"):
+                    master.children.append(self)
+
+            def pack(self, **_options):
+                pass
+
+            def pack_forget(self):
+                pass
+
+            def bind(self, *_args, **_kwargs):
+                pass
+
+        class FakeRoot(FakeWidget):
+            def winfo_children(self):
+                return self.children
+
+            def bind_all(self, *_args, **_kwargs):
+                pass
+
+        editor = self._new_editor()
+        editor.root = FakeRoot()
+        editor._active_menu = None
+        editor.show_grid = object()
+        editor.snap_enabled = object()
+        editor.snap_step = object()
+        editor.selected_visible = object()
+        editor.show_field_preview = object()
+        editor.show_field_collisions = object()
+        editor._build_context_menus = lambda: None
+        editor._new_map = Mock()
+        editor._reload_all = Mock()
+        editor._save_all = Mock()
+        editor._undo = Mock()
+        editor._redo = Mock()
+        editor._delete_selection = Mock()
+        editor._show_galaxy = Mock()
+        editor._open_last_map = Mock()
+        editor._set_camera_mode = Mock()
+        editor._focus_selection = Mock()
+        editor._toggle_grid = Mock()
+        editor._toggle_snap = Mock()
+        editor._grid_spacing_changed = Mock()
+        editor._toggle_selected_visibility = Mock()
+        editor._toggle_field_preview = Mock()
+        editor._toggle_field_collisions = Mock()
+        editor._open_field_asset_editor = Mock()
+        editor._add_object_from_menu = Mock()
+        editor._add_highway = Mock()
+        editor._add_gate = Mock()
+        editor._show_help = Mock()
+        editor._show_log_location = Mock()
+
+        with patch("editor.tk.Frame", FakeWidget), \
+                patch("editor.ttk.Button", FakeWidget), \
+                patch("editor.ttk.Checkbutton", FakeWidget), \
+                patch("editor.ttk.Radiobutton", FakeWidget), \
+                patch("editor.ttk.Label", FakeWidget), \
+                patch("editor.ttk.Separator", FakeWidget), \
+                patch("editor.tk.Menu", side_effect=AssertionError("native menu created")):
+            editor._build_menus()
+
+        save = editor._menu_controls["file"]["save"]
+        save.options["command"]()
+        editor._new_map.assert_not_called()
+        editor._save_all.assert_called_once_with()
+        editor._menu_controls["view"]["snap"].options["command"]()
+        editor._toggle_snap.assert_called_once_with()
+        editor._menu_controls["view"]["spacing_1"].options["command"]()
+        editor._grid_spacing_changed.assert_called_once_with()
+        self.assertEqual(editor._menu_controls["view"]["show_grid"].options["variable"],
+                         editor.show_grid)
+        self.assertIn("field_preview", editor._menu_controls["view"])
+        self.assertIn("spacing_50", editor._menu_controls["view"])
+        self.assertEqual(editor._menu_buttons["objects"].master, editor.menu_bar)
+
+    def test_alt_menu_mnemonics_open_the_matching_control_menu(self):
+        editor = self._new_editor()
+        editor._held_modifier_keys = set()
+        editor._last_mouse_modifiers = (False, False)
+        opened = []
+        editor._open_menu = opened.append
+
+        result = editor._dispatch_shortcut(SimpleNamespace(state=0x8, keysym="v"))
+
+        self.assertEqual(result, "break")
+        self.assertEqual(opened, ["view"])
+
+    def test_menu_command_availability_tracks_galaxy_and_map_modes(self):
+        class FakeControl:
+            def __init__(self):
+                self.state = None
+                self.packed = False
+
+            def configure(self, **options):
+                self.state = options["state"]
+
+            def pack(self, **_options):
+                self.packed = True
+
+            def pack_forget(self):
+                self.packed = False
+
+        editor = self._new_editor()
+        editor.mode = "galaxy"
+        editor.state = SimpleNamespace(selected_map_ids=(), selected_object_ids=())
+        editor._selected_kind = "gate"
+        view_keys = (
+            "top", "front", "side", "free", "focus", "show_grid", "snap",
+            "grid_spacing_label", "spacing_0.1", "spacing_1", "spacing_10",
+            "spacing_50", "selected_visible", "field_preview", "field_collisions",
+        )
+        editor._menu_controls = {
+            "view": {key: FakeControl() for key in view_keys},
+            "objects": {key: FakeControl() for key in ("new_object", "new_highway", "new_gate")},
+            "edit": {"delete": FakeControl()},
+        }
+        editor._menu_buttons = {
+            "objects": FakeControl(), "help": FakeControl(),
+        }
+        editor._objects_menu_attached = False
+        editor._active_menu = None
+        editor._menu_refs = {}
+        editor.open_map_button = FakeControl()
+
+        editor._refresh_menu_context()
+
+        self.assertEqual(editor._menu_controls["view"]["show_grid"].state, "disabled")
+        self.assertEqual(editor._menu_controls["objects"]["new_gate"].state, "disabled")
+        self.assertEqual(editor._menu_controls["edit"]["delete"].state, "disabled")
+        self.assertFalse(editor._menu_buttons["objects"].packed)
+
+        editor.mode = "map"
+        editor.state.selected_object_ids = ("gate-1",)
+        editor._refresh_menu_context()
+
+        self.assertEqual(editor._menu_controls["view"]["show_grid"].state, "normal")
+        self.assertEqual(editor._menu_controls["objects"]["new_gate"].state, "normal")
+        self.assertEqual(editor._menu_controls["edit"]["delete"].state, "normal")
+        self.assertTrue(editor._menu_buttons["objects"].packed)
 
     def test_shortcuts_dispatch_when_the_panda_viewport_has_pointer_focus(self):
         editor = self._new_editor()

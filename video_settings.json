@@ -1,5 +1,5 @@
 {
   "vsync": false,
   "field_visibility_distance": 5000,
-  "field_lod_enabled": true
+  "field_lod_enabled": false
 }

@@ -131,7 +131,10 @@ class MapEditor(ShowBase):
         self._rotation_mode = False
         self._alt_down_sources: set[str] = set()
         self._rotation_drag: dict | None = None
-        self._menu_refs: dict[str, tk.Menu] = {}
+        self._menu_refs: dict[str, tk.Frame] = {}
+        self._menu_buttons: dict[str, ttk.Button] = {}
+        self._menu_controls: dict[str, dict[str, tk.Widget]] = {}
+        self._active_menu: str | None = None
         self._objects_menu_attached = False
         self._resize_job: str | None = None
         self._selected_kind = "map"
@@ -367,80 +370,232 @@ class MapEditor(ShowBase):
         traceback.print_exception(exception_type, error, tb)
 
     def _build_menus(self) -> None:
-        menubar = tk.Menu(self.root)
-        file_menu = tk.Menu(menubar, tearoff=False)
-        file_menu.add_command(label="New Map", command=self._new_map, accelerator="Ctrl+N")
-        file_menu.add_command(label="Reload", command=self._reload_all, accelerator="Ctrl+R")
-        file_menu.add_command(label="Save", command=self._save_all, accelerator="Ctrl+S")
-        menubar.add_cascade(label="File", menu=file_menu)
-        edit_menu = tk.Menu(menubar, tearoff=False)
-        edit_menu.add_command(label="Undo", command=self._undo, accelerator="Ctrl+Z")
-        edit_menu.add_command(label="Redo", command=self._redo, accelerator="Ctrl+Y")
-        edit_menu.add_command(label="Delete", command=self._delete_selection, accelerator="Delete")
-        menubar.add_cascade(label="Edit", menu=edit_menu)
-        view_menu = tk.Menu(menubar, tearoff=False)
-        view_menu.add_command(label="Galaxy", command=self._show_galaxy, accelerator="F1")
-        view_menu.add_command(label="Map", command=self._open_last_map, accelerator="F2")
-        view_menu.add_separator()
-        for label, mode, shortcut in (
-            ("Top", "top", "KP_5/5"), ("Front", "front", "KP_Up/8"),
-            ("Side", "side", "KP_Right/6"), ("Free", "free", "KP_Subtract/-"),
-        ):
-            view_menu.add_command(
-                label=f"{label} ({shortcut})",
-                command=lambda selected_mode=mode: self._set_camera_mode(selected_mode),
-            )
-        view_menu.add_command(label="Focus (KP_Add/+)", command=self._focus_selection)
-        view_menu.add_separator()
-        view_menu.add_checkbutton(label="Show Grid", variable=self.show_grid, command=self._toggle_grid)
-        view_menu.add_checkbutton(
-            label="Snap", variable=self.snap_enabled, command=self._toggle_snap
-        )
-        spacing_menu = tk.Menu(view_menu, tearoff=False)
-        for value in ("0.1", "1", "10", "50"):
-            spacing_menu.add_radiobutton(
-                label=value, value=value, variable=self.snap_step,
-                command=self._grid_spacing_changed,
-            )
-        view_menu.add_cascade(label="Grid spacing", menu=spacing_menu)
-        view_menu.add_checkbutton(
-            label="Show selected", variable=self.selected_visible,
-            command=self._toggle_selected_visibility,
-        )
-        view_menu.add_checkbutton(
-            label="Generated field preview", variable=self.show_field_preview,
-            command=self._toggle_field_preview,
-        )
-        view_menu.add_checkbutton(
-            label="Field collision radii", variable=self.show_field_collisions,
-            command=self._toggle_field_collisions,
-        )
-        menubar.add_cascade(label="View", menu=view_menu)
-        tools_menu = tk.Menu(menubar, tearoff=False)
-        tools_menu.add_command(
-            label="Field Asset Editor…", command=self._open_field_asset_editor
-        )
-        menubar.add_cascade(label="Tools", menu=tools_menu)
-        objects_menu = tk.Menu(menubar, tearoff=False)
-        objects_menu.add_command(
-            label="New Object", command=self._add_object_from_menu, accelerator="Ctrl+A"
-        )
-        objects_menu.add_command(label="New Highway", command=self._add_highway, accelerator="Ctrl+H")
-        objects_menu.add_command(label="New Gate", command=self._add_gate, accelerator="Ctrl+G")
-        help_menu = tk.Menu(menubar, tearoff=False)
-        help_menu.add_command(label="Keyboard and mouse controls", command=self._show_help)
-        help_menu.add_command(label="Show session log location", command=self._show_log_location)
-        menubar.add_cascade(label="Help", menu=help_menu)
-        self.root.configure(menu=menubar)
-        self._menu_refs = {
-            "file": file_menu, "edit": edit_menu, "view": view_menu,
-            "objects": objects_menu, "help": help_menu, "menubar": menubar,
-            "tools": tools_menu,
+        self.menu_bar = tk.Frame(self.root, background="#252d2b", padx=4, pady=3)
+        self.menu_bar.pack(fill="x")
+        definitions = {
+            "file": (
+                ("command", "new_map", "New Map", "Ctrl+N", self._new_map),
+                ("command", "reload", "Reload", "Ctrl+R", self._reload_all),
+                ("command", "save", "Save", "Ctrl+S", self._save_all),
+            ),
+            "edit": (
+                ("command", "undo", "Undo", "Ctrl+Z", self._undo),
+                ("command", "redo", "Redo", "Ctrl+Y", self._redo),
+                ("command", "delete", "Delete", "Delete", self._delete_selection),
+            ),
+            "view": (
+                ("command", "galaxy", "Galaxy", "F1", self._show_galaxy),
+                ("command", "map", "Map", "F2", self._open_last_map),
+                ("separator",),
+                ("command", "top", "Top (KP_5/5)", "", lambda: self._set_camera_mode("top")),
+                ("command", "front", "Front (KP_Up/8)", "", lambda: self._set_camera_mode("front")),
+                ("command", "side", "Side (KP_Right/6)", "", lambda: self._set_camera_mode("side")),
+                ("command", "free", "Free (KP_Subtract/-)", "", lambda: self._set_camera_mode("free")),
+                ("command", "focus", "Focus (KP_Add/+)", "", self._focus_selection),
+                ("separator",),
+                ("check", "show_grid", "Show Grid", self.show_grid, self._toggle_grid),
+                ("check", "snap", "Snap", self.snap_enabled, self._toggle_snap),
+                ("label", "grid_spacing_label", "Grid spacing"),
+                ("radio", "spacing_0.1", "0.1", self.snap_step, "0.1", self._grid_spacing_changed),
+                ("radio", "spacing_1", "1", self.snap_step, "1", self._grid_spacing_changed),
+                ("radio", "spacing_10", "10", self.snap_step, "10", self._grid_spacing_changed),
+                ("radio", "spacing_50", "50", self.snap_step, "50", self._grid_spacing_changed),
+                ("check", "selected_visible", "Show selected", self.selected_visible,
+                 self._toggle_selected_visibility),
+                ("check", "field_preview", "Generated field preview", self.show_field_preview,
+                 self._toggle_field_preview),
+                ("check", "field_collisions", "Field collision radii", self.show_field_collisions,
+                 self._toggle_field_collisions),
+            ),
+            "tools": (
+                ("command", "field_asset_editor", "Field Asset Editor…", "",
+                 self._open_field_asset_editor),
+            ),
+            "objects": (
+                ("command", "new_object", "New Object", "Ctrl+A", self._add_object_from_menu),
+                ("command", "new_highway", "New Highway", "Ctrl+H", self._add_highway),
+                ("command", "new_gate", "New Gate", "Ctrl+G", self._add_gate),
+            ),
+            "help": (
+                ("command", "keyboard_help", "Keyboard and mouse controls", "", self._show_help),
+                ("command", "session_log", "Show session log location", "", self._show_log_location),
+            ),
         }
+        self._menu_refs = {}
+        self._menu_buttons = {}
+        self._menu_controls = {}
+        self._menu_order = ("file", "edit", "view", "tools", "objects", "help")
+        labels = {
+            "file": "File", "edit": "Edit", "view": "View", "tools": "Tools",
+            "objects": "Objects", "help": "Help",
+        }
+        for name in self._menu_order:
+            button = ttk.Button(
+                self.menu_bar, text=labels[name], style="Editor.Menu.TButton",
+                command=lambda menu_name=name: self._toggle_menu(menu_name),
+            )
+            button.pack(side="left", padx=1)
+            button.bind("<Enter>", lambda _event, menu_name=name: self._hover_menu(menu_name))
+            self._menu_buttons[name] = button
+            popup = tk.Frame(
+                self.root, background="#252d2b", borderwidth=1, relief="solid",
+                takefocus=True,
+            )
+            self._menu_refs[name] = popup
+            self._menu_controls[name] = {}
+            for definition in definitions[name]:
+                self._create_menu_control(name, popup, definition)
+            popup.bind("<Escape>", self._close_menu_event)
+            popup.bind("<Left>", lambda _event: self._switch_menu(-1))
+            popup.bind("<Right>", lambda _event: self._switch_menu(1))
+            popup.bind("<Up>", lambda _event: self._focus_menu_control(-1))
+            popup.bind("<Down>", lambda _event: self._focus_menu_control(1))
+        self._menu_buttons["objects"].pack_forget()
+        self.root.bind_all("<ButtonPress-1>", self._dismiss_menu, add="+")
         self._build_context_menus()
+
+    def _create_menu_control(self, menu_name: str, popup: tk.Frame, definition: tuple) -> None:
+        kind = definition[0]
+        if kind == "separator":
+            ttk.Separator(popup, orient="horizontal").pack(fill="x", pady=3)
+            return
+        if kind == "label":
+            _, key, label = definition
+            control = ttk.Label(popup, text=label, anchor="w")
+        elif kind == "command":
+            _, key, label, accelerator, callback = definition
+            text = f"{label}    {accelerator}" if accelerator else label
+            control = ttk.Button(
+                popup, text=text, style="Editor.MenuItem.TButton",
+                command=lambda action=callback: self._invoke_menu_command(action),
+            )
+        elif kind == "check":
+            _, key, label, variable, callback = definition
+            control = ttk.Checkbutton(
+                popup, text=label, variable=variable,
+                command=lambda action=callback: self._invoke_menu_command(action),
+            )
+        elif kind == "radio":
+            _, key, label, variable, value, callback = definition
+            control = ttk.Radiobutton(
+                popup, text=f"    {label}", variable=variable, value=value,
+                command=lambda action=callback: self._invoke_menu_command(action),
+            )
+        else:
+            raise ValueError(f"Unsupported menu control: {kind}")
+        control.pack(fill="x", padx=3, pady=1)
+        self._menu_controls[menu_name][key] = control
+
+    def _invoke_menu_command(self, callback) -> None:
+        self._close_menu()
+        callback()
+
+    def _toggle_menu(self, menu_name: str) -> None:
+        if self._active_menu == menu_name:
+            self._close_menu()
+        else:
+            self._open_menu(menu_name)
+
+    def _open_menu(self, menu_name: str) -> None:
+        if menu_name == "objects" and self.mode != "map":
+            return
+        self._close_menu()
+        button = self._menu_buttons[menu_name]
+        popup = self._menu_refs[menu_name]
+        x = button.winfo_rootx() - self.root.winfo_rootx()
+        y = button.winfo_rooty() - self.root.winfo_rooty() + button.winfo_height()
+        popup.update_idletasks()
+        x = min(x, max(0, self.root.winfo_width() - popup.winfo_reqwidth()))
+        popup.place(x=x, y=y)
+        popup.lift()
+        self._active_menu = menu_name
+        self._focus_menu_control(1, first=True)
+
+    def _hover_menu(self, menu_name: str) -> None:
+        if getattr(self, "_active_menu", None) is not None:
+            self._open_menu(menu_name)
+
+    def _close_menu(self) -> None:
+        if self._active_menu is None:
+            return
+        self._menu_refs[self._active_menu].place_forget()
+        self._active_menu = None
+
+    def _close_menu_event(self, _event=None):
+        self._close_menu()
+        return "break"
+
+    def _dismiss_menu(self, event):
+        if self._active_menu is None:
+            return
+        widget = event.widget
+        current = widget
+        while current is not None and current is not self._menu_refs[self._active_menu]:
+            current = getattr(current, "master", None)
+        if current is self._menu_refs[self._active_menu]:
+            return
+        if widget == self._menu_buttons[self._active_menu] or widget in self._menu_buttons.values():
+            return
+        self._close_menu()
+
+    def _focus_menu_control(self, direction: int, first: bool = False):
+        if self._active_menu is None:
+            return "break"
+        popup = self._menu_refs[self._active_menu]
+        controls = [
+            child for child in popup.winfo_children()
+            if child.winfo_class() in {"TButton", "TCheckbutton", "TRadiobutton"}
+            and str(child.cget("state")) != "disabled"
+        ]
+        if not controls:
+            return "break"
+        current = popup.focus_get()
+        if first or current not in controls:
+            index = 0 if direction > 0 else len(controls) - 1
+        else:
+            index = (controls.index(current) + direction) % len(controls)
+        controls[index].focus_set()
+        return "break"
+
+    def _switch_menu(self, direction: int):
+        if self._active_menu is None:
+            return "break"
+        available = [
+            name for name in self._menu_order
+            if name != "objects" or self.mode == "map"
+        ]
+        index = available.index(self._active_menu)
+        self._open_menu(available[(index + direction) % len(available)])
+        return "break"
 
     def _dispatch_shortcut(self, event):
         self._update_keyboard_modifiers(event.keysym, True, event.state)
+        if getattr(self, "_active_menu", None) is not None:
+            menu_keys = {
+                "Escape": self._close_menu_event,
+                "Up": lambda: self._focus_menu_control(-1),
+                "Down": lambda: self._focus_menu_control(1),
+                "Left": lambda: self._switch_menu(-1),
+                "Right": lambda: self._switch_menu(1),
+            }
+            if event.keysym in menu_keys:
+                result = menu_keys[event.keysym]()
+                return result if result is not None else "break"
+        if event.keysym == "F10":
+            if self._active_menu is None:
+                self._open_menu("file")
+            else:
+                self._close_menu()
+            return "break"
+        if event.state & 0x8 and not event.state & 0x4:
+            menu_mnemonics = {
+                "f": "file", "e": "edit", "v": "view",
+                "t": "tools", "o": "objects", "h": "help",
+            }
+            menu_name = menu_mnemonics.get(event.keysym.lower())
+            if menu_name is not None:
+                self._open_menu(menu_name)
+                return "break"
         focus = self.root.focus_get()
         if is_text_input_focus(focus):
             return None
@@ -618,29 +773,40 @@ class MapEditor(ShowBase):
 
     def _refresh_menu_context(self) -> None:
         map_state = "normal" if menu_command_enabled("objects_menu", self.mode) else "disabled"
-        view = self._menu_refs["view"]
-        for index in (3, 4, 5, 6, 7, 9, 10, 11, 12):
-            view.entryconfigure(index, state=map_state)
-        self._menu_refs["objects"].entryconfigure(0, state="normal" if menu_command_enabled("new_object", self.mode) else "disabled")
-        self._menu_refs["objects"].entryconfigure(1, state="normal" if menu_command_enabled("new_highway", self.mode) else "disabled")
-        self._menu_refs["objects"].entryconfigure(
-            2, state="normal" if menu_command_enabled("new_gate", self.mode, selected_kind=self._selected_kind) else "disabled"
+        view = self._menu_controls["view"]
+        for key in (
+            "top", "front", "side", "free", "focus", "show_grid", "snap",
+            "grid_spacing_label", "spacing_0.1", "spacing_1", "spacing_10",
+            "spacing_50", "selected_visible", "field_preview", "field_collisions",
+        ):
+            view[key].configure(state=map_state)
+        objects = self._menu_controls["objects"]
+        objects["new_object"].configure(
+            state="normal" if menu_command_enabled("new_object", self.mode) else "disabled"
         )
-        self._menu_refs["edit"].entryconfigure(
-            2,
+        objects["new_highway"].configure(
+            state="normal" if menu_command_enabled("new_highway", self.mode) else "disabled"
+        )
+        objects["new_gate"].configure(
+            state="normal" if menu_command_enabled(
+                "new_gate", self.mode, selected_kind=self._selected_kind
+            ) else "disabled"
+        )
+        self._menu_controls["edit"]["delete"].configure(
             state="normal" if menu_command_enabled(
                 "delete", self.mode,
                 selected_map_count=len(self.state.selected_map_ids),
                 selected_object_count=len(self.state.selected_object_ids),
             ) else "disabled",
         )
-        menubar = self._menu_refs["menubar"]
         if self.mode == "map" and not self._objects_menu_attached:
-            menubar.add_cascade(label="Objects", menu=self._menu_refs["objects"])
+            self._menu_buttons["objects"].pack(side="left", padx=1, before=self._menu_buttons["help"])
             self._objects_menu_attached = True
         elif self.mode != "map" and self._objects_menu_attached:
-            menubar.delete(4)
+            self._menu_buttons["objects"].pack_forget()
             self._objects_menu_attached = False
+            if self._active_menu == "objects":
+                self._close_menu()
         self.open_map_button.pack_forget()
         if self.mode == "galaxy":
             self.open_map_button.pack(side="right")
