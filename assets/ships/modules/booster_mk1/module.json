@@ -16,6 +16,10 @@
     "engine_loop": "content/sounds/thrusterFire_000.ogg"
   },
   "configs": {
-    "effect_id": "booster_exhaust"
+    "effect_id": "booster_exhaust",
+    "projectile_speed": 4.0,
+    "fire_rate": 3.0,
+    "volume_max": 1.0,
+    "volume_min": 0.2
   }
 }
