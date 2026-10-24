@@ -1,6 +1,7 @@
 import json
 import sys
 import tempfile
+import tkinter as tk
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -147,6 +148,10 @@ class WeaponEffectAuthoringTests(unittest.TestCase):
 
     def test_preview_shots_use_latest_visual_and_preview_speed_only(self):
         editor = object.__new__(VFXAssetEditor)
+        lens = SimpleNamespace(getFilmSize=lambda: SimpleNamespace(x=24.0))
+        editor.preview_camera = SimpleNamespace(
+            node=lambda: SimpleNamespace(getLens=lambda: lens)
+        )
         editor.shooting_renderer = Mock()
         editor.shooting_renderer.start.side_effect = [object(), object()]
         editor.flash_manager = Mock()
@@ -169,6 +174,8 @@ class WeaponEffectAuthoringTests(unittest.TestCase):
         first, second = editor.shooting_renderer.start.call_args_list
         self.assertEqual(first.args[0]["revision"], 1)
         self.assertEqual(first.args[4], 125.0)
+        self.assertLess(first.args[2].x, 0.0)
+        self.assertEqual(tuple(first.args[3]), (1.0, 0.0, 0.0))
         self.assertEqual(second.args[0]["revision"], 2)
         self.assertEqual(second.args[4], 300.0)
         self.assertIsNot(first.args[0], editor._preview_visual)
@@ -177,6 +184,61 @@ class WeaponEffectAuthoringTests(unittest.TestCase):
             [125.0, 300.0],
         )
         self.assertEqual(editor._preview_rate, 4.0)
+        self.assertAlmostEqual(
+            editor._preview_shots[0]["flight_seconds"], 24.0 * 0.92 / 125.0
+        )
+
+    def test_existing_shooting_effects_are_listed_when_editor_opens(self):
+        save_weapon_effect_asset_atomic(
+            self.project_root, "blaster_test", "Blaster Test", _visual()
+        )
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        root.withdraw()
+        try:
+            with patch.object(VFXAssetEditor, "_create_preview"), patch.object(
+                VFXAssetEditor, "_dispose_preview"
+            ):
+                editor = VFXAssetEditor(root, self.project_root, Mock())
+                self.assertEqual(editor.asset_ids, ("blaster_test",))
+                self.assertEqual(editor.asset_list.size(), 1)
+                self.assertEqual(editor.asset_list.get(0), "blaster_test")
+                editor.projectile_speed_var.set("bad")
+                editor.shot_rate_var.set("4")
+                self.assertIn("Projectile speed", editor._preview_error)
+                editor.projectile_speed_var.set("20")
+                self.assertEqual(editor._preview_error, "")
+                self.assertEqual(editor._preview_height, 6.0)
+                editor.preview_height_var.set("3")
+                self.assertEqual(editor._preview_height, 3.0)
+                self.assertFalse(editor._is_dirty())
+                editor._close(confirm=False)
+        finally:
+            root.destroy()
+
+    def test_invalid_visual_stops_new_preview_shots_without_stopping_rendering(self):
+        editor = object.__new__(VFXAssetEditor)
+        editor._closed = False
+        editor._preview_time = 0.0
+        editor._preview_rate = 3.0
+        editor._next_shot_time = 0.0
+        editor._preview_error = ""
+        editor._validation_error = "Invalid emitter size"
+        editor._input_errors = {}
+        editor._preview_shots = []
+        editor._spawn_preview_shot = Mock()
+        editor.flash_manager = Mock()
+        editor.shooting_renderer = Mock()
+        editor.preview_camera = None
+        task = SimpleNamespace(cont="continue")
+
+        self.assertEqual(editor._step_preview(task), "continue")
+
+        editor._spawn_preview_shot.assert_not_called()
+        editor.shooting_renderer.render.assert_called_once_with(None)
+        self.assertGreater(editor._next_shot_time, editor._preview_time)
 
     def test_preview_cleanup_releases_panda_resources_once(self):
         editor = object.__new__(VFXAssetEditor)

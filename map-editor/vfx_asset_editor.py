@@ -11,7 +11,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 from typing import Any
 
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import ClockObject, NodePath, Vec3, WindowProperties
+from panda3d.core import ClockObject, NodePath, OrthographicLens, Vec3, WindowProperties
 
 from game.asset_loader import (
     AssetLoadError,
@@ -449,7 +449,7 @@ _VISUAL_SPEC = _object(
     },
 )
 
-_PREVIEW_FLIGHT_SECONDS = 2.0
+_PREVIEW_CAMERA_DISTANCE = 16.0
 
 
 def default_weapon_visual() -> dict[str, Any]:
@@ -548,6 +548,8 @@ class VFXAssetEditor:
         self._preview_speed = 20.0
         self._preview_rate = 3.0
         self._preview_error = ""
+        self._preview_input_errors: dict[int, str] = {}
+        self._preview_height = 6.0
         self._preview_shots: list[dict[str, Any]] = []
         self._preview_task_name = f"vfx-asset-preview-{id(self)}"
         self.preview_window = None
@@ -556,6 +558,7 @@ class VFXAssetEditor:
         self.flash_manager: VisualEffectManager | None = None
         self.shooting_renderer: ShootingRenderer | None = None
         self._resize_job: str | None = None
+        self._layout_initialized = False
         self._closed = False
 
         self._build()
@@ -577,8 +580,9 @@ class VFXAssetEditor:
 
         self.vertical_panes = ttk.Panedwindow(self.window, orient=tk.VERTICAL)
         self.vertical_panes.grid(row=0, column=0, sticky="nsew")
+        self.vertical_panes.bind("<Configure>", self._initialize_panes)
         preview_panel = ttk.Frame(self.vertical_panes, padding=(8, 4))
-        self.preview_view = tk.Frame(preview_panel, background="#080e15", height=280)
+        self.preview_view = tk.Frame(preview_panel, background="#080e15", height=420)
         self.preview_view.pack(fill="both", expand=True)
         self.preview_view.pack_propagate(False)
         self.preview_view.bind("<Configure>", self._queue_preview_resize)
@@ -594,8 +598,13 @@ class VFXAssetEditor:
             preview_controls, "Shot rate (shots/s)", self.shot_rate_var,
             0.1, 20.0, 3.0, column=1,
         )
+        self.preview_height_var = tk.StringVar(value="6")
+        self._build_preview_scale(
+            preview_controls, "Visible height (m; smaller = zoom in)",
+            self.preview_height_var, 1.0, 100.0, 6.0, column=2,
+        )
         event_controls = ttk.Frame(preview_controls)
-        event_controls.grid(row=0, column=2, sticky="e", padx=(12, 0))
+        event_controls.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Label(event_controls, text="Preview event:").pack(side="left", padx=(0, 5))
         for label, event_name in (
             ("Muzzle", "muzzle"),
@@ -610,6 +619,7 @@ class VFXAssetEditor:
             ).pack(side="left", padx=2)
         preview_controls.columnconfigure(0, weight=1)
         preview_controls.columnconfigure(1, weight=1)
+        preview_controls.columnconfigure(2, weight=1)
 
         self.editor_panes = ttk.Panedwindow(self.vertical_panes, orient=tk.HORIZONTAL)
         sidebar = ttk.Frame(self.editor_panes, padding=8)
@@ -663,6 +673,13 @@ class VFXAssetEditor:
         self.form_scroll.pack(fill="both", expand=True)
         self._rebuild_form()
 
+    def _initialize_panes(self, event) -> None:
+        if self._layout_initialized or event.height < 2:
+            return
+        self._layout_initialized = True
+        self.vertical_panes.sashpos(0, round(event.height * 0.55))
+        self.editor_panes.sashpos(0, 230)
+
     def _create_preview(self) -> None:
         self.window.update_idletasks()
         width = max(1, self.preview_view.winfo_width())
@@ -679,15 +696,19 @@ class VFXAssetEditor:
         if self.preview_window is None:
             raise RuntimeError("Panda3D could not create the VFX preview viewport")
 
-        self.preview_scene = self.panda_base.render.attachNewNode("vfx-editor-scene")
+        self.preview_scene = NodePath("vfx-editor-scene")
+        lens = OrthographicLens()
+        lens.setNearFar(0.01, 10000.0)
         self.preview_camera = self.panda_base.makeCamera(
             self.preview_window,
             scene=self.preview_scene,
             clearColor=(0.008, 0.014, 0.024, 1.0),
             camName="vfx-editor-camera",
+            lens=lens,
         )
-        self.preview_camera.setPos(0, -12, 5)
-        self.preview_camera.lookAt(0, 7, 1)
+        self.preview_camera.reparentTo(self.preview_scene)
+        self.preview_camera.setPos(0, -_PREVIEW_CAMERA_DISTANCE, 1)
+        self.preview_camera.lookAt(0, 0, 1)
         srgb = bool(self.preview_window.getFbProperties().getSrgbColor())
         self.flash_manager = VisualEffectManager(self.preview_scene)
         self.shooting_renderer = ShootingRenderer(
@@ -700,6 +721,10 @@ class VFXAssetEditor:
         self._resize_preview()
 
     def _queue_preview_resize(self, _event=None) -> None:
+        if _event is not None and _event.widget not in (
+            self.window, self.preview_view
+        ):
+            return
         if self._closed or self.preview_window is None or self._resize_job is not None:
             return
         try:
@@ -716,14 +741,12 @@ class VFXAssetEditor:
         if width < 2 or height < 2:
             return
         properties = WindowProperties()
-        properties.setParentWindow(self.preview_view.winfo_id())
-        properties.setOrigin(0, 0)
         properties.setSize(width, height)
-        properties.setUndecorated(True)
-        properties.setForeground(False)
         self.preview_window.requestProperties(properties)
         if self.preview_camera is not None:
-            self.preview_camera.node().getLens().setAspectRatio(width / height)
+            self.preview_camera.node().getLens().setFilmSize(
+                self._preview_height * width / height, self._preview_height
+            )
 
     def _step_preview(self, task):
         if self._closed:
@@ -734,8 +757,11 @@ class VFXAssetEditor:
             self.flash_manager.update(dt)
         interval = 1.0 / self._preview_rate
         spawned = 0
+        can_spawn = not (
+            self._preview_error or self._validation_error or self._input_errors
+        )
         while (
-            not self._preview_error
+            can_spawn
             and self._preview_time >= self._next_shot_time
             and spawned < 8
         ):
@@ -744,17 +770,17 @@ class VFXAssetEditor:
             spawned += 1
         if spawned == 8 and self._preview_time >= self._next_shot_time:
             self._next_shot_time = self._preview_time + interval
-        elif self._preview_error:
+        elif not can_spawn:
             self._next_shot_time = self._preview_time + interval
 
         for record in tuple(self._preview_shots):
             shot = record["shot"]
             age = self._preview_time - record["start"]
-            flight_age = min(age, _PREVIEW_FLIGHT_SECONDS)
+            flight_age = min(age, record["flight_seconds"])
             position = record["origin"] + record["direction"] * (
                 record["speed"] * flight_age
             )
-            if age >= _PREVIEW_FLIGHT_SECONDS and not shot.ended:
+            if age >= record["flight_seconds"] and not shot.ended:
                 self.shooting_renderer.end(shot)
             self.shooting_renderer.advance(
                 shot, age, position, record["direction"], record["speed"]
@@ -776,8 +802,9 @@ class VFXAssetEditor:
             return
         visual = copy.deepcopy(self._preview_visual)
         speed = self._preview_speed
-        origin = Vec3(0, 0, 1)
-        direction = Vec3(0, 1, 0)
+        half_width = float(self.preview_camera.node().getLens().getFilmSize().x) / 2
+        origin = Vec3(-half_width * 0.92, 0, 1)
+        direction = Vec3(1, 0, 0)
         shot = self.shooting_renderer.start(
             visual,
             self._preview_sequence + 1,
@@ -797,6 +824,7 @@ class VFXAssetEditor:
                 "direction": direction,
                 "speed": speed,
                 "start": self._preview_time,
+                "flight_seconds": 2 * half_width * 0.92 / speed,
             }
         )
         self._spawn_muzzle_flash(visual, origin)
@@ -836,7 +864,7 @@ class VFXAssetEditor:
             return
         self._set_status_error("")
         self.flash_manager.spawn_flash(
-            Vec3(0, 6, 1),
+            Vec3(0, 0, 1),
             tuple(event["core_color"]),
             tuple(event["shell_color"]),
             visual["events"]["size"] * event["size_scale"],
@@ -920,14 +948,19 @@ class VFXAssetEditor:
                 if number < minimum or number > maximum:
                     raise ValueError(f"must be between {minimum} and {maximum}")
             except ValueError as error:
-                self._preview_error = f"{label}: {error}"
+                self._preview_input_errors[column] = f"{label}: {error}"
+                self._preview_error = "\n".join(self._preview_input_errors.values())
                 self._refresh_error()
                 return
-            self._preview_error = ""
+            self._preview_input_errors.pop(column, None)
+            self._preview_error = "\n".join(self._preview_input_errors.values())
             if column == 0:
                 self._preview_speed = number
-            else:
+            elif column == 1:
                 self._preview_rate = number
+            else:
+                self._preview_height = number
+                self._resize_preview()
             syncing["active"] = True
             scale_value.set(number)
             syncing["active"] = False
@@ -940,11 +973,15 @@ class VFXAssetEditor:
             syncing["active"] = True
             variable.set(f"{number:.3f}".rstrip("0").rstrip("."))
             syncing["active"] = False
-            self._preview_error = ""
+            self._preview_input_errors.pop(column, None)
+            self._preview_error = "\n".join(self._preview_input_errors.values())
             if column == 0:
                 self._preview_speed = number
-            else:
+            elif column == 1:
                 self._preview_rate = number
+            else:
+                self._preview_height = number
+                self._resize_preview()
             self._refresh_error()
 
         variable.trace_add("write", lambda *_args: update_entry(variable.get()))
@@ -1197,6 +1234,7 @@ class VFXAssetEditor:
                 value_var.set(self._format_number(number))
                 scale_var.set(number)
                 syncing["active"] = False
+                self._clear_input_error(error_path or path)
                 apply_value(number)
 
             scale = ttk.Scale(
@@ -1321,15 +1359,19 @@ class VFXAssetEditor:
         if label:
             ttk.Label(row, text=label, width=27, anchor="w").pack(side="left")
         variable = tk.StringVar(value=self._get_path(path))
-        ttk.Combobox(
+        choice = ttk.Combobox(
             row,
             textvariable=variable,
             values=spec["values"],
             state="readonly",
             width=22,
-        ).pack(side="left", fill="x", expand=True)
-        variable.trace_add(
-            "write", lambda *_args: self._choice_changed(path, variable.get())
+        )
+        choice.pack(side="left", fill="x", expand=True)
+        choice.bind(
+            "<<ComboboxSelected>>",
+            lambda _event: self.window.after_idle(
+                lambda value=variable.get(): self._choice_changed(path, value)
+            ),
         )
 
     def _choice_changed(self, path: tuple[Any, ...], value: str) -> None:
@@ -1490,16 +1532,19 @@ class VFXAssetEditor:
         if label:
             ttk.Label(row, text=label, width=27, anchor="w").pack(side="left")
         current = self._get_path(path)
-        values = list(current) if rgba else [
-            *current["rgb"], current["opacity"]
-        ]
+        channel_count = 4 if rgba else 3
+        if not isinstance(current, (list, tuple)) or len(current) != channel_count:
+            raise ValueError(
+                f"{label or spec['label']} must contain {channel_count} color channels"
+            )
+        values = list(current)
         variables = [
             tk.StringVar(value=self._format_number(value)) for value in values
         ]
         swatch = tk.Label(row, text="  ", relief="sunken", borderwidth=1)
         swatch.pack(side="left", padx=(5, 0))
         swatch.configure(background=self._color_hex(values[:3]))
-        channel_names = ("R", "G", "B", "A")
+        channel_names = ("R", "G", "B", "A")[:channel_count]
         for channel, variable in zip(channel_names, variables):
             ttk.Label(row, text=channel).pack(side="left", padx=(3, 1))
             ttk.Entry(row, textvariable=variable, width=7).pack(side="left")
@@ -1509,16 +1554,18 @@ class VFXAssetEditor:
             command=lambda vars_=variables: self._choose_color(vars_),
         ).pack(side="left", padx=5)
 
-        alpha_scale = tk.DoubleVar(value=float(values[3]))
-        alpha = ttk.Scale(
-            row,
-            from_=0.0,
-            to=1.0,
-            variable=alpha_scale,
-            orient=tk.HORIZONTAL,
-            command=lambda raw, v=variables[3]: v.set(f"{float(raw):.3f}"),
-        )
-        alpha.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        alpha_scale: tk.DoubleVar | None = None
+        if rgba:
+            alpha_scale = tk.DoubleVar(value=float(values[3]))
+            alpha = ttk.Scale(
+                row,
+                from_=0.0,
+                to=1.0,
+                variable=alpha_scale,
+                orient=tk.HORIZONTAL,
+                command=lambda raw, v=variables[3]: v.set(f"{float(raw):.3f}"),
+            )
+            alpha.pack(side="left", fill="x", expand=True, padx=(4, 0))
         syncing = {"active": False}
 
         def update(*_args) -> None:
@@ -1533,15 +1580,11 @@ class VFXAssetEditor:
                 return
             self._clear_input_error(path)
             syncing["active"] = True
-            alpha_scale.set(channels[3])
+            if alpha_scale is not None:
+                alpha_scale.set(channels[3])
             syncing["active"] = False
-            value = (
-                channels
-                if rgba
-                else {"rgb": channels[:3], "opacity": channels[3]}
-            )
             swatch.configure(background=self._color_hex(channels[:3]))
-            self._set_path(path, value)
+            self._set_path(path, channels)
 
         for variable in variables:
             variable.trace_add("write", update)

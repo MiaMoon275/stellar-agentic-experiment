@@ -42,6 +42,7 @@ from panda3d.core import (
     Vec3,
     Vec4,
     WindowProperties,
+    loadPrcFileData,
 )
 
 from editor_state import (
@@ -225,6 +226,9 @@ class MapEditor(ShowBase):
             parent_window_id=self.viewport.winfo_id(),
             viewport_size=[self.viewport.winfo_width(), self.viewport.winfo_height()],
         )
+        # Tk must dispatch Windows messages; Panda's competing pump can enter
+        # Tcl callbacks while renderFrame has released the Python GIL.
+        loadPrcFileData("map-editor", "disable-message-loop true")
         super().__init__(windowType="none")
         properties = WindowProperties()
         properties.setParentWindow(self.viewport.winfo_id())

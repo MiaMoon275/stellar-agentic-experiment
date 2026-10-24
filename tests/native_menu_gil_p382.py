@@ -210,6 +210,8 @@ def _compare(args) -> int:
         ]
         if not render:
             command.append("--no-render")
+        if args.tk_message_loop:
+            command.append("--tk-message-loop")
         print(f"\n--- {menu_kind}, render={render} ---", flush=True)
         try:
             result = subprocess.run(
@@ -240,7 +242,11 @@ def main() -> int:
     parser.add_argument("--interval", type=float, default=0.08)
     parser.add_argument("--timeout", type=float, default=15.0)
     parser.add_argument("--no-render", action="store_true")
+    parser.add_argument("--tk-message-loop", action="store_true")
     args = parser.parse_args()
+    if args.tk_message_loop:
+        from panda3d.core import loadPrcFileData
+        loadPrcFileData("tk-editor-test", "disable-message-loop true")
     if args.menu is None:
         return _compare(args)
     return _run_case(args.menu, not args.no_render, args.duration, args.interval)
