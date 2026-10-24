@@ -9,5 +9,6 @@
   "window_mode": "fullscreen",
   "ui_scale": 0.5,
   "text_scale": 1.0,
-  "nebula_enabled": true
+  "nebula_enabled": true,
+  "highway_path_lines_enabled": false
 }

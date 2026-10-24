@@ -66,6 +66,15 @@ from field_asset_editor import FieldAssetEditor
 from field_preview_cache import FieldPreviewCache
 from editor_picking import MapPickQueue
 from editor_logging import create_session_logger, log_event, log_exception
+from transform_gizmo import (
+    ProjectedSegment,
+    clip_segment_to_rect,
+    pick_gizmo_handle,
+    ray_axis_parameter,
+    ray_plane_intersection,
+    signed_angle_between,
+    visible_gizmo_axes,
+)
 from game.asset_loader import (
     AssetLoadError,
     load_object_definition,
@@ -129,6 +138,7 @@ class MapEditor(ShowBase):
         self._last_mouse_modifiers = (False, False)
         self._held_modifier_keys: set[str] = set()
         self._rotation_mode = False
+        self._pending_rotation_mode: bool | None = None
         self._alt_down_sources: set[str] = set()
         self._rotation_drag: dict | None = None
         self._menu_refs: dict[str, tk.Frame] = {}
@@ -146,11 +156,16 @@ class MapEditor(ShowBase):
         self._grid_signature: tuple | None = None
         self._skybox: NodePath | None = None
         self._visual_nodes: dict[str, NodePath] = {}
+        self._highway_route_nodes: dict[str, NodePath] = {}
         self._picker_nodes: list[NodePath] = []
         self._orbit_last: tuple[float, float] | None = None
         self._held_camera_keys: set[str] = set()
         self._gizmo_root: NodePath | None = None
         self._gizmo_drag: dict | None = None
+        self._gizmo_segments: tuple[ProjectedSegment, ...] = ()
+        self._gizmo_center: tuple[float, float] | None = None
+        self._gizmo_hover: str | None = None
+        self._gizmo_world_geometry: dict[str, dict] = {}
         self._context_menus: dict[str, tk.Menu] = {}
         self._camera_target = Vec3(0, 0, 0)
         self._camera_distance = 450.0
@@ -166,9 +181,12 @@ class MapEditor(ShowBase):
         self.selected_visible = tk.BooleanVar(value=True)
         self.show_field_preview = tk.BooleanVar(value=True)
         self.show_field_collisions = tk.BooleanVar(value=False)
+        self.show_field_area_boundaries = tk.BooleanVar(value=False)
+        self.show_highway_path_lines = tk.BooleanVar(value=True)
         self._field_preview_cache = FieldPreviewCache()
         self._field_scene_roots: dict[str, dict[str, NodePath]] = {}
         self._field_boundary_roots: dict[tuple[str, str], NodePath] = {}
+        self._field_area_boundary_roots: dict[tuple[str, str], NodePath] = {}
         self._field_content_roots: dict[tuple[str, str], NodePath] = {}
         self._field_boundary_signatures: dict[tuple[str, str], tuple] = {}
         self._field_root_picker_nodes: dict[tuple[str, str], NodePath] = {}
@@ -219,6 +237,7 @@ class MapEditor(ShowBase):
         self._setup_camera_lenses()
         self.accept("mouse1", self._pick_instance)
         self.accept("mouse1-up", self._end_mouse_drag)
+        self.accept("escape", self._cancel_transform_gesture)
         self.accept("mouse2", self._begin_viewport_pan)
         self.accept("mouse2-up", self._end_viewport_pan)
         self.accept("mouse3", self._begin_context_click)
@@ -406,6 +425,10 @@ class MapEditor(ShowBase):
                  self._toggle_field_preview),
                 ("check", "field_collisions", "Field collision radii", self.show_field_collisions,
                  self._toggle_field_collisions),
+                ("check", "field_area_boundaries", "Field area boundaries",
+                 self.show_field_area_boundaries, self._toggle_field_area_boundaries),
+                ("check", "highway_path_lines", "Highway path lines",
+                 self.show_highway_path_lines, self._toggle_highway_path_lines),
             ),
             "tools": (
                 ("command", "field_asset_editor", "Field Asset Editor…", "",
@@ -765,6 +788,8 @@ class MapEditor(ShowBase):
 
     def _on_toplevel_deactivate(self, _event) -> None:
         self._log("window_focus_lost")
+        self._cancel_transform_gesture()
+        self._map_pan_drag = None
         self._held_modifier_keys.clear()
         self._last_mouse_modifiers = (False, False)
         self._held_camera_keys.clear()
@@ -778,6 +803,7 @@ class MapEditor(ShowBase):
             "top", "front", "side", "free", "focus", "show_grid", "snap",
             "grid_spacing_label", "spacing_0.1", "spacing_1", "spacing_10",
             "spacing_50", "selected_visible", "field_preview", "field_collisions",
+            "field_area_boundaries", "highway_path_lines",
         ):
             view[key].configure(state=map_state)
         objects = self._menu_controls["objects"]
@@ -886,7 +912,8 @@ class MapEditor(ShowBase):
             "Mouse wheel: zoom\n"
             "Middle-drag: pan view    Right-drag: orbit Free camera\n"
             "Shift-click: extend selection    Shift-drag: duplicate and move\n"
-            "Alt: toggle Move/Rotate    Snap uses the displayed grid spacing",
+            "Alt: toggle Move/Rotate    Snap uses the displayed grid spacing\n"
+            "View: toggle field area boundaries and Highway path lines",
             parent=self.root,
         )
 
@@ -1084,6 +1111,9 @@ class MapEditor(ShowBase):
     def _set_camera_mode(self, mode: str) -> None:
         if mode not in {"top", "front", "side", "free"}:
             raise ValueError(mode)
+        if self._transform_gesture_active():
+            self._log("camera_mode_change_blocked", requested=mode)
+            return
         previous_mode = self._camera_mode
         if mode != previous_mode:
             self._log(
@@ -1125,6 +1155,8 @@ class MapEditor(ShowBase):
         self.camera.lookAt(self._camera_target)
 
     def _zoom_view(self, direction: int) -> None:
+        if self._transform_gesture_active():
+            return
         previous_distance = self._camera_distance
         self._log(
             "camera_zoom_started",
@@ -1158,6 +1190,8 @@ class MapEditor(ShowBase):
         width, height = self.viewport.winfo_width(), self.viewport.winfo_height()
         if self.win is None or width < 2 or height < 2:
             return
+        if self._transform_gesture_active():
+            self._cancel_transform_gesture()
         properties = WindowProperties()
         properties.setParentWindow(self.viewport.winfo_id())
         properties.setOrigin(0, 0)
@@ -1175,7 +1209,8 @@ class MapEditor(ShowBase):
             return
         if self.mode == "map" and self._skybox is not None:
             self._skybox.setPos(self.camera.getPos(self.render))
-        self._move_camera_from_keys()
+        if self._gizmo_drag is None and self._rotation_drag is None:
+            self._move_camera_from_keys()
         if self._gizmo_drag is not None:
             if self.mouseWatcherNode.hasMouse() and self.mouseWatcherNode.isButtonDown(MouseButton.one()):
                 self._update_gizmo_drag()
@@ -1196,7 +1231,14 @@ class MapEditor(ShowBase):
                 self._update_viewport_drag()
             else:
                 self._end_viewport_drag()
-        if self._camera_mode == "free" and self.mouseWatcherNode.hasMouse() and self._viewport_drag is None and self._gizmo_drag is None:
+        if (
+            self._camera_mode == "free"
+            and self.mouseWatcherNode.hasMouse()
+            and self._viewport_drag is None
+            and self._gizmo_drag is None
+            and self._rotation_drag is None
+            and self._map_pan_drag is None
+        ):
             mouse = self.mouseWatcherNode.getMouse()
             if self.mouseWatcherNode.isButtonDown(MouseButton.three()):
                 if self._orbit_last is not None:
@@ -1216,6 +1258,7 @@ class MapEditor(ShowBase):
                         camera_distance=self._camera_distance,
                     )
                 self._orbit_last = None
+        self._update_gizmo_hover()
         self.taskMgr.step()
         self.root.after(16, self._step_panda)
 
@@ -1306,7 +1349,11 @@ class MapEditor(ShowBase):
         )
 
     def _move_camera_from_keys(self) -> None:
-        if not self._held_camera_keys or self.mode != "map" or self._gizmo_drag is not None:
+        if (
+            not self._held_camera_keys
+            or self.mode != "map"
+            or self._transform_gesture_active()
+        ):
             return
         try:
             focus = self.root.focus_get()
@@ -1419,10 +1466,15 @@ class MapEditor(ShowBase):
                 curve_strength=highway.curve_strength,
                 additional_arcs=highway.additional_arcs,
             )
-            build_route_visualization(
+            route_node = build_route_visualization(
                 self._scene_root, samples,
                 name=f"route-{highway.instance_id}",
             )
+            self._highway_route_nodes[highway.instance_id] = route_node
+            if self.show_highway_path_lines.get():
+                route_node.show()
+            else:
+                route_node.hide()
         self._highlight_selected()
         self._rendered_document = document
 
@@ -1463,6 +1515,7 @@ class MapEditor(ShowBase):
                 root.removeNode()
             for mapping in (
                 self._field_content_roots, self._field_boundary_roots,
+                self._field_area_boundary_roots,
                 self._field_boundary_signatures, self._field_root_picker_nodes,
                 self._field_generated_nodes, self._field_preview_nodes,
                 self._field_collision_nodes,
@@ -1538,19 +1591,27 @@ class MapEditor(ShowBase):
             boundary, f"field-boundary-{instance.instance_id}",
             instance.size, 1.0, Vec4(0.30, 0.78, 0.96, 0.9), 2.0,
         )
+        area_boundaries = boundary.attachNewNode(
+            f"field-area-boundaries-{instance.instance_id}"
+        )
         if asset.object_choices and asset.nebula is not None:
             self._draw_field_ellipsoid(
-                boundary, f"object-area-{instance.instance_id}",
+                area_boundaries, f"object-area-{instance.instance_id}",
                 instance.size, instance.object_area,
                 Vec4(0.95, 0.67, 0.24, 0.85), 1.5,
             )
         if asset.nebula is not None:
             self._draw_field_ellipsoid(
-                boundary, f"nebula-fade-{instance.instance_id}",
+                area_boundaries, f"nebula-fade-{instance.instance_id}",
                 instance.size, instance.nebula_intensity_area,
                 Vec4(*map(float, asset.nebula.color), 0.75), 1.5,
             )
+        if self.show_field_area_boundaries.get():
+            area_boundaries.show()
+        else:
+            area_boundaries.hide()
         self._field_boundary_roots[key] = boundary
+        self._field_area_boundary_roots[key] = area_boundaries
 
         old_picker = self._field_root_picker_nodes.get(key)
         if old_picker is not None:
@@ -1633,6 +1694,7 @@ class MapEditor(ShowBase):
         self._field_preview_cache.clear()
         self._field_scene_roots.clear()
         self._field_boundary_roots.clear()
+        self._field_area_boundary_roots.clear()
         self._field_content_roots.clear()
         self._field_boundary_signatures.clear()
         self._field_root_picker_nodes.clear()
@@ -1642,6 +1704,8 @@ class MapEditor(ShowBase):
         self._visual_nodes.clear()
 
     def _clear_preview(self) -> None:
+        if self._transform_gesture_active():
+            self._cancel_transform_gesture()
         for picker in self._picker_nodes:
             self._pick_traverser.removeCollider(picker)
             picker.removeNode()
@@ -1655,6 +1719,10 @@ class MapEditor(ShowBase):
         self._gizmo_root = None
         self._gizmo_drag = None
         self._rotation_drag = None
+        self._gizmo_segments = ()
+        self._gizmo_center = None
+        self._gizmo_hover = None
+        self._gizmo_world_geometry.clear()
         self._viewport_drag = None
         self._preview_duplicate_nodes.clear()
         if self._viewport_selection_box is not None and not self._viewport_selection_box.isEmpty():
@@ -1663,6 +1731,7 @@ class MapEditor(ShowBase):
         if self._scene_root is not None and not self._scene_root.isEmpty():
             self._scene_root.removeNode()
         self._scene_root = None
+        self._highway_route_nodes.clear()
         self._grid_node = None
         self._grid_signature = None
         self._rendered_document = None
@@ -1775,6 +1844,9 @@ class MapEditor(ShowBase):
         if self._gizmo_root is not None and not self._gizmo_root.isEmpty():
             self._gizmo_root.removeNode()
         self._gizmo_root = None
+        self._gizmo_segments = ()
+        self._gizmo_center = None
+        self._gizmo_world_geometry.clear()
         if (
             self.mode != "map"
             or self._scene_root is None
@@ -1783,86 +1855,258 @@ class MapEditor(ShowBase):
         ):
             return
         pivot = self._selected_gizmo_pivot()
+        if self._rotation_drag is not None:
+            pivot = self._scene_root.getRelativePoint(
+                self.render, Point3(*self._rotation_drag["pivot"])
+            )
         if pivot is None:
             return
         length = self._gizmo_world_length(pivot)
         mode_name = "rotate" if self._rotation_mode else "translate"
         self._gizmo_root = self._scene_root.attachNewNode(f"editor-{mode_name}-gizmo")
         self._gizmo_root.setPos(self._scene_root, pivot)
-        axes = (
-            ("x", Vec3(1, 0, 0), Vec3(0, 1, 0), Vec4(0.96, 0.3, 0.25, 1)),
-            ("y", Vec3(0, 1, 0), Vec3(0, 0, 1), Vec4(0.35, 0.88, 0.48, 1)),
-            ("z", Vec3(0, 0, 1), Vec3(1, 0, 0), Vec4(0.34, 0.62, 1, 1)),
-        )
-        if self._rotation_mode:
-            self._draw_rotation_gizmo(axes, length)
-            return
-        for axis_name, direction, perpendicular, color in axes:
-            tip = direction * length
-            start_screen = self._project_to_viewport(pivot)
-            tip_screen = self._project_to_viewport(pivot + tip)
-            if start_screen is not None and tip_screen is not None:
-                screen_length = math.hypot(
-                    tip_screen[0] - start_screen[0], tip_screen[1] - start_screen[1]
-                )
-            else:
-                screen_length = 0.0
-            display_direction = direction
-            if screen_length < 5.0:
-                camera_quat = self.camera.getQuat(self._scene_root)
-                display_direction = camera_quat.getRight() + camera_quat.getUp()
-                if display_direction.lengthSquared() < 1e-8:
-                    display_direction = camera_quat.getRight()
-                display_direction.normalize()
-            display_tip = display_direction * (length * 0.65 if screen_length < 5.0 else length)
-            lines = LineSegs(f"editor-gizmo-{axis_name}")
-            lines.setThickness(4.0)
-            lines.setColor(color)
-            head = display_tip * 0.78
-            side_direction = perpendicular
-            if screen_length < 5.0:
-                side_direction = self.camera.getQuat(self._scene_root).getRight()
-            side = side_direction * (length * 0.08)
-            lines.moveTo(0, 0, 0)
-            lines.drawTo(display_tip)
-            lines.moveTo(display_tip)
-            lines.drawTo(head + side)
-            lines.moveTo(display_tip)
-            lines.drawTo(head - side)
-            self._gizmo_root.attachNewNode(lines.create()).setLightOff(1)
+        colors = {
+            "x": Vec4(0.96, 0.3, 0.25, 1),
+            "y": Vec4(0.35, 0.88, 0.48, 1),
+            "z": Vec4(0.34, 0.62, 1, 1),
+        }
+        axes = {
+            "x": Vec3(1, 0, 0),
+            "y": Vec3(0, 1, 0),
+            "z": Vec3(0, 0, 1),
+        }
+        camera_quat = self.camera.getQuat(self._scene_root)
+        camera_forward = camera_quat.getForward()
+        camera_right = camera_quat.getRight()
+        camera_up = camera_quat.getUp()
+        visible_axes = visible_gizmo_axes(self._camera_mode, self._rotation_mode)
+        world_segments: list[tuple[str, Vec3, Vec3, int, float | None, float | None]] = []
 
-            handle = CollisionNode(f"editor-gizmo-handle-{axis_name}")
-            handle.setFromCollideMask(0)
-            handle.setIntoCollideMask(0x4)
-            handle.addSolid(CollisionSphere(*display_tip, length * 0.12))
-            handle_path = self._gizmo_root.attachNewNode(handle)
-            handle_path.setPythonTag("editor-gizmo-axis", axis_name)
-            label = TextNode(f"editor-gizmo-label-{axis_name}")
-            label.setText(axis_name.upper())
-            label.setTextColor(color)
-            label_path = self._gizmo_root.attachNewNode(label)
-            label_path.setPos(display_tip * 1.12)
-            label_path.setScale(max(0.03, length * 0.09))
-            label_path.setBillboardPointEye()
-            label_path.setLightOff(1)
-        if self._camera_mode != "free":
-            camera_quat = self.camera.getQuat(self._scene_root)
-            right, up = camera_quat.getRight(), camera_quat.getUp()
-            center_lines = LineSegs("editor-gizmo-center")
-            center_lines.setThickness(5.0)
-            center_lines.setColor(Vec4(0.98, 0.92, 0.68, 1))
-            extent = length * 0.12
-            center_lines.moveTo(-right * extent)
-            center_lines.drawTo(right * extent)
-            center_lines.moveTo(-up * extent)
-            center_lines.drawTo(up * extent)
-            self._gizmo_root.attachNewNode(center_lines.create()).setLightOff(1)
-            handle = CollisionNode("editor-gizmo-handle-view-plane")
-            handle.setFromCollideMask(0)
-            handle.setIntoCollideMask(0x4)
-            handle.addSolid(CollisionSphere(0, 0, 0, length * 0.065))
-            handle_path = self._gizmo_root.attachNewNode(handle)
-            handle_path.setPythonTag("editor-gizmo-axis", "view-plane")
+        if self._rotation_mode:
+            for axis_name in visible_axes:
+                normal = axes[axis_name]
+                first = Vec3(0, 1, 0) if axis_name == "x" else Vec3(1, 0, 0)
+                if abs(first.dot(normal)) > 0.9:
+                    first = Vec3(0, 0, 1)
+                second = normal.cross(first)
+                ring_points = tuple(
+                    (first * math.cos(math.tau * index / 64)
+                     + second * math.sin(math.tau * index / 64)) * length
+                    for index in range(65)
+                )
+                handle_id = f"rotate:{axis_name}"
+                lines = LineSegs(f"editor-rotation-ring-{axis_name}")
+                lines.setThickness(6.0 if self._gizmo_hover == handle_id else 5.0)
+                color = colors[axis_name]
+                if self._gizmo_hover == handle_id:
+                    color = Vec4(min(color.x * 1.25, 1), min(color.y * 1.25, 1),
+                                 min(color.z * 1.25, 1), 1)
+                lines.setColor(color)
+                for index in range(64):
+                    start_angle = math.tau * index / 64
+                    end_angle = math.tau * (index + 1) / 64
+                    start, end = ring_points[index], ring_points[index + 1]
+                    lines.moveTo(start)
+                    lines.drawTo(end)
+                    world_segments.append(
+                        (handle_id, start, end, 1, start_angle, end_angle)
+                    )
+                marker_base = first * length
+                marker_tip = marker_base + second * (length * 0.2)
+                marker_side = first * (length * 0.08)
+                marker_segments = (
+                    (marker_base, marker_tip),
+                    (marker_tip, marker_tip - second * (length * 0.1) + marker_side),
+                    (marker_tip, marker_tip - second * (length * 0.1) - marker_side),
+                )
+                for start, end in marker_segments:
+                    lines.moveTo(start)
+                    lines.drawTo(end)
+                    world_segments.append(
+                        (handle_id, start, end, 0, 0.0, 0.0)
+                    )
+                self._gizmo_root.attachNewNode(lines.create()).setLightOff(1)
+                self._gizmo_world_geometry[handle_id] = {
+                    "axis": Vec3(normal),
+                    "first": Vec3(first),
+                    "second": Vec3(second),
+                    "length": length,
+                }
+                self._add_gizmo_label(
+                    f"editor-rotation-label-{axis_name}",
+                    {"x": "P", "y": "R", "z": "H"}[axis_name],
+                    colors[axis_name],
+                    marker_tip * 1.08,
+                    length,
+                )
+        else:
+            for axis_name in visible_axes:
+                direction = axes[axis_name]
+                tip = direction * length
+                side = direction.cross(camera_forward)
+                if side.lengthSquared() < 1e-8:
+                    side = camera_right
+                side.normalize()
+                head = tip - direction * (length * 0.22)
+                head_side = side * (length * 0.09)
+                handle_id = f"translate:{axis_name}"
+                line_color = colors[axis_name]
+                if self._gizmo_hover == handle_id:
+                    line_color = Vec4(
+                        min(line_color.x * 1.25, 1),
+                        min(line_color.y * 1.25, 1),
+                        min(line_color.z * 1.25, 1),
+                        1,
+                    )
+                lines = LineSegs(f"editor-gizmo-{axis_name}")
+                lines.setThickness(6.0 if self._gizmo_hover == handle_id else 4.0)
+                lines.setColor(line_color)
+                arrow_segments = (
+                    (Vec3(0), tip, 2),
+                    (tip, head + head_side, 0),
+                    (tip, head - head_side, 0),
+                )
+                for start, end, priority in arrow_segments:
+                    lines.moveTo(start)
+                    lines.drawTo(end)
+                    world_segments.append(
+                        (handle_id, start, end, priority, None, None)
+                    )
+                self._gizmo_root.attachNewNode(lines.create()).setLightOff(1)
+                self._gizmo_world_geometry[handle_id] = {
+                    "axis": Vec3(direction),
+                    "length": length,
+                }
+                self._add_gizmo_label(
+                    f"editor-gizmo-label-{axis_name}",
+                    axis_name.upper(),
+                    colors[axis_name],
+                    tip + camera_up * (length * 0.04),
+                    length,
+                )
+
+            if self._camera_mode != "free":
+                right, up = camera_right, camera_up
+                extent = length * 0.12
+                center_lines = LineSegs("editor-gizmo-center")
+                center_lines.setThickness(6.0 if self._gizmo_hover == "translate:view-plane" else 5.0)
+                center_lines.setColor(Vec4(0.98, 0.92, 0.68, 1))
+                center_segments = (
+                    (-right * extent, right * extent),
+                    (-up * extent, up * extent),
+                )
+                for start, end in center_segments:
+                    center_lines.moveTo(start)
+                    center_lines.drawTo(end)
+                    world_segments.append(
+                        ("translate:view-plane", start, end, 1, None, None)
+                    )
+                self._gizmo_root.attachNewNode(center_lines.create()).setLightOff(1)
+
+        projected: list[ProjectedSegment] = []
+        for handle_id, start, end, priority, angle_start, angle_end in world_segments:
+            segment = self._project_gizmo_segment(
+                pivot + start,
+                pivot + end,
+                handle_id,
+                priority,
+                angle_start,
+                angle_end,
+            )
+            if segment is not None:
+                projected.append(segment)
+        self._gizmo_segments = tuple(projected)
+        if not self._rotation_mode and self._camera_mode != "free":
+            self._gizmo_center = self._project_to_viewport(pivot)
+
+    def _add_gizmo_label(
+        self, name: str, text: str, color: Vec4, position: Vec3, length: float
+    ) -> None:
+        label = TextNode(name)
+        label.setText(text)
+        label.setTextColor(color)
+        label_path = self._gizmo_root.attachNewNode(label)
+        label_path.setPos(position)
+        label_path.setScale(max(0.03, length * 0.09))
+        label_path.setBillboardPointEye()
+        label_path.setLightOff(1)
+
+    def _project_gizmo_segment(
+        self,
+        start: Vec3,
+        end: Vec3,
+        handle_id: str,
+        priority: int,
+        angle_start: float | None,
+        angle_end: float | None,
+    ) -> ProjectedSegment | None:
+        start_camera = self.cam.getRelativePoint(self.render, start)
+        end_camera = self.cam.getRelativePoint(self.render, end)
+        near = max(float(self.camNode.getLens().getNear()), 1e-4)
+        if start_camera.y < near and end_camera.y < near:
+            return None
+        if start_camera.y < near:
+            fraction = (near - start_camera.y) / (end_camera.y - start_camera.y)
+            start = start + (end - start) * fraction
+            start_camera = self.cam.getRelativePoint(self.render, start)
+            if angle_start is not None and angle_end is not None:
+                angle_start += (angle_end - angle_start) * fraction
+        elif end_camera.y < near:
+            fraction = (near - end_camera.y) / (start_camera.y - end_camera.y)
+            end = end + (start - end) * fraction
+            end_camera = self.cam.getRelativePoint(self.render, end)
+            if angle_start is not None and angle_end is not None:
+                angle_end = angle_start + (angle_end - angle_start) * (1.0 - fraction)
+        start_screen = self._project_camera_point(start_camera)
+        end_screen = self._project_camera_point(end_camera)
+        if start_screen is None or end_screen is None:
+            return None
+        unclipped_start, unclipped_end = start_screen, end_screen
+        clipped = clip_segment_to_rect(
+            start_screen,
+            end_screen,
+            max(self.win.getXSize(), 1),
+            max(self.win.getYSize(), 1),
+        )
+        if clipped is None:
+            return None
+        screen_dx = unclipped_end[0] - unclipped_start[0]
+        screen_dy = unclipped_end[1] - unclipped_start[1]
+        screen_length_squared = screen_dx * screen_dx + screen_dy * screen_dy
+        if screen_length_squared > 1e-12:
+            clip_start_fraction = (
+                (clipped[0][0] - unclipped_start[0]) * screen_dx
+                + (clipped[0][1] - unclipped_start[1]) * screen_dy
+            ) / screen_length_squared
+            clip_end_fraction = (
+                (clipped[1][0] - unclipped_start[0]) * screen_dx
+                + (clipped[1][1] - unclipped_start[1]) * screen_dy
+            ) / screen_length_squared
+            if angle_start is not None and angle_end is not None:
+                unclipped_angle_start, unclipped_angle_end = angle_start, angle_end
+                angle_start = unclipped_angle_start + (
+                    unclipped_angle_end - unclipped_angle_start
+                ) * clip_start_fraction
+                angle_end = unclipped_angle_start + (
+                    unclipped_angle_end - unclipped_angle_start
+                ) * clip_end_fraction
+        return ProjectedSegment(
+            handle_id,
+            clipped[0],
+            clipped[1],
+            (start_camera.y + end_camera.y) * 0.5,
+            priority,
+            angle_start,
+            angle_end,
+        )
+
+    def _project_camera_point(self, camera_position: Vec3) -> tuple[float, float] | None:
+        projected = Point2()
+        if not self.camNode.getLens().project(camera_position, projected):
+            return None
+        width = max(self.win.getXSize(), 1)
+        height = max(self.win.getYSize(), 1)
+        return ((projected.x + 1.0) * width * 0.5, (1.0 - projected.y) * height * 0.5)
 
     def _selected_transform_ids(self) -> tuple[str, ...]:
         selected_ids = list(self.state.selected_object_ids)
@@ -1904,57 +2148,11 @@ class MapEditor(ShowBase):
             length = self._camera_distance * 1.15 * 0.075
         return max(0.1, length)
 
-    def _draw_rotation_gizmo(self, axes, length: float) -> None:
-        for axis_name, normal, _perpendicular, color in axes:
-            first = Vec3(0, 1, 0) if axis_name == "x" else Vec3(1, 0, 0)
-            if abs(first.dot(normal)) > 0.9:
-                first = Vec3(0, 0, 1)
-            second = normal.cross(first)
-            lines = LineSegs(f"editor-rotation-ring-{axis_name}")
-            lines.setThickness(5.0)
-            lines.setColor(color)
-            subdivisions = 64
-            handles = CollisionNode(f"editor-rotation-handle-{axis_name}")
-            handles.setFromCollideMask(0)
-            handles.setIntoCollideMask(0x4)
-            for index in range(subdivisions + 1):
-                angle = math.tau * index / subdivisions
-                point = (first * math.cos(angle) + second * math.sin(angle)) * length
-                if index == 0:
-                    lines.moveTo(point)
-                else:
-                    lines.drawTo(point)
-                if index % 8 == 0:
-                    handles.addSolid(CollisionSphere(*point, length * 0.13))
-            marker_base = first * length
-            marker_tip = marker_base + second * (length * 0.2)
-            marker_side = first * (length * 0.08)
-            lines.moveTo(marker_base)
-            lines.drawTo(marker_tip)
-            lines.moveTo(marker_tip)
-            lines.drawTo(marker_tip - second * (length * 0.1) + marker_side)
-            lines.moveTo(marker_tip)
-            lines.drawTo(marker_tip - second * (length * 0.1) - marker_side)
-            self._gizmo_root.attachNewNode(lines.create()).setLightOff(1)
-            handle_path = self._gizmo_root.attachNewNode(handles)
-            handle_path.setPythonTag("editor-gizmo-rotation-axis", axis_name)
-            label = TextNode(f"editor-rotation-label-{axis_name}")
-            label.setText({"x": "P", "y": "R", "z": "H"}[axis_name])
-            label.setTextColor(color)
-            label_path = self._gizmo_root.attachNewNode(label)
-            label_path.setPos(marker_tip * 1.08)
-            label_path.setScale(max(0.03, length * 0.1))
-            label_path.setBillboardPointEye()
-            label_path.setLightOff(1)
-
     def _project_to_viewport(self, world_position: Vec3) -> tuple[float, float] | None:
         camera_position = self.cam.getRelativePoint(self.render, world_position)
-        projected = Point2()
-        if not self.camNode.getLens().project(camera_position, projected):
+        if camera_position.y < max(float(self.camNode.getLens().getNear()), 1e-4):
             return None
-        width = max(self.win.getXSize(), 1)
-        height = max(self.win.getYSize(), 1)
-        return ((projected.x + 1.0) * width * 0.5, (1.0 - projected.y) * height * 0.5)
+        return self._project_camera_point(camera_position)
 
     def _mouse_pixel_position(self) -> tuple[float, float]:
         mouse = self.mouseWatcherNode.getMouse()
@@ -1963,65 +2161,116 @@ class MapEditor(ShowBase):
             (1.0 - mouse.y) * max(self.win.getYSize(), 1) * 0.5,
         )
 
+    def _transform_gesture_active(self) -> bool:
+        return self._gizmo_drag is not None or self._rotation_drag is not None
+
+    def _viewport_ray(
+        self, pointer: tuple[float, float]
+    ) -> tuple[Vec3, Vec3] | None:
+        width = max(self.win.getXSize(), 1)
+        height = max(self.win.getYSize(), 1)
+        normalized = Point2(
+            pointer[0] * 2.0 / width - 1.0,
+            1.0 - pointer[1] * 2.0 / height,
+        )
+        near_point, far_point = Point3(), Point3()
+        if not self.camNode.getLens().extrude(normalized, near_point, far_point):
+            return None
+        origin = self.render.getRelativePoint(self.cam, near_point)
+        far_world = self.render.getRelativePoint(self.cam, far_point)
+        direction = far_world - origin
+        if direction.lengthSquared() <= 1e-12:
+            return None
+        direction.normalize()
+        return Vec3(origin), Vec3(direction)
+
+    def _pick_gizmo_handle(self, pointer: tuple[float, float]):
+        if not self._gizmo_segments:
+            return None
+        return pick_gizmo_handle(
+            pointer,
+            self._gizmo_segments,
+            self._gizmo_center if not self._rotation_mode else None,
+        )
+
+    def _update_gizmo_hover(self) -> None:
+        if (
+            self.mode != "map"
+            or not hasattr(self, "win")
+            or not hasattr(self, "_gizmo_segments")
+            or not self.mouseWatcherNode.hasMouse()
+            or self._transform_gesture_active()
+            or self._map_pan_drag is not None
+        ):
+            return
+        hit = self._pick_gizmo_handle(self._mouse_pixel_position())
+        handle_id = hit.handle_id if hit is not None else None
+        if handle_id != self._gizmo_hover:
+            self._gizmo_hover = handle_id
+            self._update_gizmo()
+
     def _begin_gizmo_drag(self, axis_name: str) -> bool:
         instance_id = self.state.selected_object_id
         if instance_id is None or self._scene_root is None or not self.mouseWatcherNode.hasMouse():
             return False
-        if self._selected_kind not in {"object", "gate", "highway"}:
+        if self._selected_kind not in {"object", "field", "gate", "highway"}:
+            return False
+        if axis_name.startswith("translate:"):
+            axis_name = axis_name.split(":", 1)[1]
+        if (
+            self._rotation_mode
+            or (
+                axis_name != "view-plane"
+                and axis_name not in visible_gizmo_axes(self._camera_mode, False)
+            )
+        ):
             return False
         pivot = self._selected_gizmo_pivot()
         if pivot is None:
             return False
-        length = self._gizmo_world_length(pivot)
         start_positions = {
             selected_id: Vec3(self._visual_nodes[selected_id].getPos(self.render))
             for selected_id in self._selected_transform_ids()
             if selected_id in self._visual_nodes
+            and not self._visual_nodes[selected_id].isEmpty()
         }
         if not start_positions:
             return False
+        pointer = self._mouse_pixel_position()
+        pivot_world = self.render.getRelativePoint(self._scene_root, Point3(*pivot))
         if axis_name == "view-plane":
             camera_quat = self.camera.getQuat(self.render)
-            axes = (camera_quat.getRight(), camera_quat.getUp())
+            axis = None
+            initial_parameter = None
+            fallback = False
         else:
-            axes = ({"x": Vec3(1, 0, 0), "y": Vec3(0, 1, 0), "z": Vec3(0, 0, 1)}[axis_name],)
-        screen_start = self._project_to_viewport(pivot)
-        if screen_start is None:
+            axis = Vec3({"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[axis_name])
+            ray = self._viewport_ray(pointer)
+            if ray is None:
+                return False
+            initial_parameter = ray_axis_parameter(
+                tuple(ray[0]), tuple(ray[1]), tuple(pivot_world), tuple(axis)
+            )
+            fallback = initial_parameter is None
+        if axis_name == "view-plane" and self._camera_mode == "free":
             return False
-        screen_axes = []
-        for axis_index, axis in enumerate(axes):
-            if axis_name == "view-plane":
-                scale = 1.0 / self._world_units_per_pixel(pivot)
-                screen_axis = (scale, 0.0) if axis_index == 0 else (0.0, -scale)
-                screen_axes.append((axis, screen_axis))
-                continue
-            screen_end = self._project_to_viewport(pivot + axis * length)
-            if screen_end is None:
-                screen_end = screen_start
-            screen_delta = (
-                screen_end[0] - screen_start[0], screen_end[1] - screen_start[1]
-            )
-            screen_length = math.hypot(*screen_delta)
-            screen_axis = (
-                screen_delta[0] / length,
-                screen_delta[1] / length,
-            )
-            if screen_length < 5.0:
-                units_per_pixel = self._world_units_per_pixel(pivot)
-                component = 1.0 / (math.sqrt(2.0) * units_per_pixel)
-                screen_axis = (component, -component)
-            screen_axes.append((axis, screen_axis))
         self._gizmo_drag = {
             "instance_ids": tuple(start_positions),
-            "axes": tuple(screen_axes),
-            "start_mouse": self._mouse_pixel_position(),
+            "axis_name": axis_name,
+            "axis": axis,
+            "pivot": Vec3(pivot_world),
+            "fallback": fallback,
+            "initial_parameter": initial_parameter,
+            "start_mouse": pointer,
             "start_positions": start_positions,
+            "translation": Vec3(0),
         }
         self._held_camera_keys.clear()
         self._log(
             "gizmo_drag_start",
             axis=axis_name,
-            pivot=tuple(float(value) for value in pivot),
+            fallback=fallback,
+            pivot=tuple(float(value) for value in pivot_world),
             instance_ids=list(start_positions),
             start_positions={
                 key: tuple(float(value) for value in value)
@@ -2039,10 +2288,15 @@ class MapEditor(ShowBase):
         fov = math.radians(self.camNode.getLens().getFov().y)
         return max(2.0 * depth * math.tan(fov * 0.5) / height, 1e-6)
 
-    def _begin_rotation_drag(self, axis_name: str) -> bool:
+    def _begin_rotation_drag(self, axis_name: str, hit=None) -> bool:
         if self._scene_root is None or not self.mouseWatcherNode.hasMouse():
             return False
-        if self._selected_kind not in {"object", "gate", "highway"}:
+        if self._selected_kind not in {"object", "field", "gate", "highway"}:
+            return False
+        if (
+            not self._rotation_mode
+            or axis_name not in visible_gizmo_axes(self._camera_mode, True)
+        ):
             return False
         document = self.state.get_map(self.state.selected_map_id)
         instance_ids = self._selected_transform_ids()
@@ -2060,19 +2314,75 @@ class MapEditor(ShowBase):
             if item is not None:
                 start_transforms[instance_id] = (item.position, item.rotation_degrees)
                 continue
-            _highway, gate = self._find_gate(document, instance_id)
-            start_transforms[instance_id] = (gate.position, gate.rotation_degrees)
-        screen_pivot = self._project_to_viewport(pivot)
-        if screen_pivot is None:
+            field = next(
+                (item for item in document.fields if item.instance_id == instance_id),
+                None,
+            )
+            if field is not None:
+                start_transforms[instance_id] = (
+                    field.position,
+                    field.rotation_degrees,
+                )
+            else:
+                _highway, gate = self._find_gate(document, instance_id)
+                start_transforms[instance_id] = (
+                    gate.position,
+                    gate.rotation_degrees,
+                )
+        handle_id = f"rotate:{axis_name}"
+        geometry = self._gizmo_world_geometry.get(handle_id)
+        if geometry is None:
             return False
-        mouse_x, mouse_y = self._mouse_pixel_position()
-        if math.hypot(mouse_x - screen_pivot[0], mouse_y - screen_pivot[1]) < 3.0:
+        pivot_world = self.render.getRelativePoint(self._scene_root, Point3(*pivot))
+        pointer = self._mouse_pixel_position()
+        ray = self._viewport_ray(pointer)
+        if ray is None:
+            return False
+        normal = Vec3(geometry["axis"])
+        first = Vec3(geometry["first"])
+        second = Vec3(geometry["second"])
+        intersection = ray_plane_intersection(
+            tuple(ray[0]), tuple(ray[1]), tuple(pivot_world), tuple(normal)
+        )
+        fallback = intersection is None
+        if intersection is not None:
+            ring_vector = Vec3(*intersection) - pivot_world
+            if ring_vector.lengthSquared() <= 1e-10:
+                return False
+            ring_vector.normalize()
+            start_angle = math.atan2(ring_vector.dot(second), ring_vector.dot(first))
+        else:
+            if hit is None or hit.handle_id != handle_id or hit.segment is None:
+                return False
+            start_angle = 0.0
+            if hit.segment.angle_start is not None and hit.segment.angle_end is not None:
+                start_angle = (
+                    hit.segment.angle_start
+                    + (hit.segment.angle_end - hit.segment.angle_start)
+                    * hit.segment_fraction
+                )
+        tangent, pixels_per_radian = self._rotation_screen_tangent(
+            pivot_world, first, second, float(geometry["length"]), start_angle
+        )
+        if tangent is None or pixels_per_radian <= 1e-4:
             return False
         self._rotation_drag = {
             "axis": axis_name,
-            "pivot": tuple(float(value) for value in pivot),
-            "screen_pivot": screen_pivot,
-            "start_angle": math.atan2(mouse_y - screen_pivot[1], mouse_x - screen_pivot[0]),
+            "pivot": tuple(float(value) for value in pivot_world),
+            "normal": tuple(float(value) for value in normal),
+            "first": tuple(float(value) for value in first),
+            "second": tuple(float(value) for value in second),
+            "ring_length": float(geometry["length"]),
+            "fallback": fallback,
+            "last_pointer": pointer,
+            "last_ring_vector": (
+                tuple(float(value) for value in ring_vector)
+                if intersection is not None else None
+            ),
+            "current_angle": start_angle,
+            "total_angle": 0.0,
+            "fallback_tangent": tangent,
+            "fallback_pixels_per_radian": pixels_per_radian,
             "start_transforms": start_transforms,
             "rotate_positions": self._selected_kind == "highway" or len(instance_ids) > 1,
         }
@@ -2080,21 +2390,99 @@ class MapEditor(ShowBase):
         self._log(
             "rotation_drag_start",
             axis=axis_name,
-            pivot=tuple(float(value) for value in pivot),
+            fallback=fallback,
+            pivot=tuple(float(value) for value in pivot_world),
             instance_ids=list(start_transforms),
             rotate_positions=self._rotation_drag["rotate_positions"],
         )
         return True
 
+    def _rotation_screen_tangent(
+        self,
+        pivot: Vec3,
+        first: Vec3,
+        second: Vec3,
+        length: float,
+        angle: float,
+    ) -> tuple[tuple[float, float] | None, float]:
+        step = 0.01
+
+        def project(value: float) -> tuple[float, float] | None:
+            point = pivot + (
+                first * math.cos(value) + second * math.sin(value)
+            ) * length
+            return self._project_to_viewport(point)
+
+        before, after = project(angle - step), project(angle + step)
+        if before is None or after is None:
+            return None, 0.0
+        dx = after[0] - before[0]
+        dy = after[1] - before[1]
+        pixels_per_radian = math.hypot(dx, dy) / (2.0 * step)
+        if pixels_per_radian <= 1e-4:
+            origin = project(angle)
+            if origin is None:
+                return None, 0.0
+            for probe in (0.02, 0.05, 0.1, 0.2):
+                forward = project(angle + probe)
+                if forward is None:
+                    continue
+                dx, dy = forward[0] - origin[0], forward[1] - origin[1]
+                pixels_per_radian = math.hypot(dx, dy) / probe
+                if pixels_per_radian > 1e-4:
+                    break
+            else:
+                return None, 0.0
+        return (dx / math.hypot(dx, dy), dy / math.hypot(dx, dy)), pixels_per_radian
+
     def _update_rotation_drag(self) -> None:
         drag = self._rotation_drag
         if drag is None:
             return
-        mouse_x, mouse_y = self._mouse_pixel_position()
-        pivot_x, pivot_y = drag["screen_pivot"]
-        angle = math.atan2(mouse_y - pivot_y, mouse_x - pivot_x)
-        delta = (angle - drag["start_angle"] + math.pi) % math.tau - math.pi
-        degrees = -math.degrees(delta)
+        pointer = self._mouse_pixel_position()
+        ray = self._viewport_ray(pointer)
+        delta_angle = 0.0
+        if not drag["fallback"]:
+            if ray is None:
+                return
+            intersection = ray_plane_intersection(
+                tuple(ray[0]), tuple(ray[1]), drag["pivot"], drag["normal"]
+            )
+            if intersection is None:
+                return
+            vector = Vec3(*intersection) - Vec3(*drag["pivot"])
+            if vector.lengthSquared() <= 1e-10:
+                return
+            vector.normalize()
+            delta_angle = signed_angle_between(
+                drag["last_ring_vector"],
+                tuple(float(value) for value in vector),
+                drag["normal"],
+            )
+            drag["last_ring_vector"] = tuple(float(value) for value in vector)
+        else:
+            tangent, pixels_per_radian = self._rotation_screen_tangent(
+                Vec3(*drag["pivot"]),
+                Vec3(*drag["first"]),
+                Vec3(*drag["second"]),
+                drag["ring_length"],
+                drag["current_angle"],
+            )
+            if tangent is not None and pixels_per_radian > 1e-4:
+                drag["fallback_tangent"] = tangent
+                drag["fallback_pixels_per_radian"] = pixels_per_radian
+            motion = (
+                pointer[0] - drag["last_pointer"][0],
+                pointer[1] - drag["last_pointer"][1],
+            )
+            delta_angle = (
+                motion[0] * drag["fallback_tangent"][0]
+                + motion[1] * drag["fallback_tangent"][1]
+            ) / drag["fallback_pixels_per_radian"]
+        drag["last_pointer"] = pointer
+        drag["current_angle"] += delta_angle
+        drag["total_angle"] += delta_angle
+        degrees = math.degrees(drag["total_angle"])
         pivot = drag["pivot"]
         transforms = {}
         for instance_id, (position, rotation) in drag["start_transforms"].items():
@@ -2116,7 +2504,17 @@ class MapEditor(ShowBase):
         if drag is None:
             return
         transforms = drag.get("transforms")
-        if not transforms:
+        unchanged = not transforms or all(
+            all(
+                abs(current - initial) < 1e-5
+                for current, initial in zip(
+                    (*transforms[instance_id][0], *transforms[instance_id][1]),
+                    (*start[0], *start[1]),
+                )
+            )
+            for instance_id, start in drag["start_transforms"].items()
+        )
+        if unchanged:
             self._log(
                 "rotation_drag_end",
                 changed=False,
@@ -2124,6 +2522,7 @@ class MapEditor(ShowBase):
                 instance_ids=list(drag["start_transforms"]),
             )
             self._refresh_all()
+            self._apply_pending_rotation_mode()
             return
         try:
             document = self.state.get_map(self.state.selected_map_id)
@@ -2136,11 +2535,27 @@ class MapEditor(ShowBase):
                 transforms=transforms,
             )
             self._refresh_all()
+            self._apply_pending_rotation_mode()
         except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
             self._refresh_all()
+            self._apply_pending_rotation_mode()
 
     def _set_rotation_mode(self, enabled: bool) -> None:
+        if self._transform_gesture_active():
+            current = (
+                self._pending_rotation_mode
+                if self._pending_rotation_mode is not None
+                else self._rotation_mode
+            )
+            if current == enabled:
+                return
+            self._pending_rotation_mode = enabled
+            self._log(
+                "transform_mode_change_deferred",
+                requested="rotate" if enabled else "move",
+            )
+            return
         if self._rotation_mode == enabled:
             return
         self._rotation_mode = enabled
@@ -2152,6 +2567,12 @@ class MapEditor(ShowBase):
         self._update_status()
         self._log("transform_mode_changed", mode="rotate" if enabled else "move")
 
+    def _apply_pending_rotation_mode(self) -> None:
+        if self._transform_gesture_active() or self._pending_rotation_mode is None:
+            return
+        enabled, self._pending_rotation_mode = self._pending_rotation_mode, None
+        self._set_rotation_mode(enabled)
+
     def _set_alt_key_state(self, pressed: bool, source: str) -> None:
         was_down = bool(self._alt_down_sources)
         if pressed:
@@ -2161,7 +2582,12 @@ class MapEditor(ShowBase):
         is_down = bool(self._alt_down_sources)
         if pressed and not was_down and is_down:
             self._log("alt_pressed", source=source)
-            self._set_rotation_mode(not self._rotation_mode)
+            current = (
+                self._pending_rotation_mode
+                if self._pending_rotation_mode is not None
+                else self._rotation_mode
+            )
+            self._set_rotation_mode(not current)
         elif not pressed:
             self._log("alt_released", source=source, still_down=is_down)
 
@@ -2169,40 +2595,76 @@ class MapEditor(ShowBase):
         drag = self._gizmo_drag
         if drag is None or self._scene_root is None:
             return
-        mouse_x, mouse_y = self._mouse_pixel_position()
-        delta_x = mouse_x - drag["start_mouse"][0]
-        delta_y = mouse_y - drag["start_mouse"][1]
-        translation = Vec3(0, 0, 0)
-        for axis, (axis_x, axis_y) in drag["axes"]:
-            pixels_squared = axis_x * axis_x + axis_y * axis_y
-            distance = (delta_x * axis_x + delta_y * axis_y) / pixels_squared
-            translation += axis * distance
+        pointer = self._mouse_pixel_position()
+        pointer_delta = (
+            pointer[0] - drag["start_mouse"][0],
+            pointer[1] - drag["start_mouse"][1],
+        )
+        if drag["axis_name"] == "view-plane":
+            camera_quat = self.camera.getQuat(self.render)
+            units = self._world_units_per_pixel(drag["pivot"])
+            translation = (
+                camera_quat.getRight() * (pointer_delta[0] * units)
+                - camera_quat.getUp() * (pointer_delta[1] * units)
+            )
+        elif drag["fallback"]:
+            distance = -pointer_delta[1] * self._world_units_per_pixel(drag["pivot"])
+            translation = drag["axis"] * distance
+        else:
+            ray = self._viewport_ray(pointer)
+            if ray is None:
+                return
+            parameter = ray_axis_parameter(
+                tuple(ray[0]),
+                tuple(ray[1]),
+                tuple(drag["pivot"]),
+                tuple(drag["axis"]),
+            )
+            if parameter is None:
+                return
+            translation = drag["axis"] * (
+                parameter - drag["initial_parameter"]
+            )
+        drag["translation"] = translation
         for instance_id, start_position in drag["start_positions"].items():
             node = self._visual_nodes.get(instance_id)
             if node is not None:
                 node.setPos(self.render, start_position + translation)
-        if self._gizmo_root is not None and not self._gizmo_root.isEmpty():
-            self._gizmo_root.setPos(self._scene_root, self._visual_nodes[drag["instance_ids"][0]].getPos(self._scene_root))
 
     def _end_gizmo_drag(self) -> None:
         drag = self._gizmo_drag
         self._gizmo_drag = None
         if drag is None or self._scene_root is None:
+            self._apply_pending_rotation_mode()
             return
+        translation = Vec3(drag["translation"])
+        if self.snap_enabled.get() and translation.lengthSquared() > 1e-12:
+            spacing = float(self.snap_step.get())
+            if drag["axis_name"] == "view-plane":
+                camera_quat = self.camera.getQuat(self.render)
+                right, up = camera_quat.getRight(), camera_quat.getUp()
+                horizontal = round(translation.dot(right) / spacing) * spacing
+                vertical = round(translation.dot(up) / spacing) * spacing
+                translation = right * horizontal + up * vertical
+            else:
+                amount = round(translation.dot(drag["axis"]) / spacing) * spacing
+                translation = drag["axis"] * amount
         positions = {
-            instance_id: self._snap_position(tuple(float(value) for value in self._visual_nodes[instance_id].getPos(self._scene_root)))
-            for instance_id in drag["instance_ids"] if instance_id in self._visual_nodes
+            instance_id: tuple(float(value) for value in start_position + translation)
+            for instance_id, start_position in drag["start_positions"].items()
         }
-        if all(
-            all(abs(left - right) < 1e-5 for left, right in zip(positions.get(instance_id, ()), initial))
-            for instance_id, initial in drag["start_positions"].items()
-        ):
+        if translation.lengthSquared() <= 1e-10:
+            for instance_id, start_position in drag["start_positions"].items():
+                node = self._visual_nodes.get(instance_id)
+                if node is not None:
+                    node.setPos(self.render, start_position)
             self._log(
                 "gizmo_drag_end",
                 changed=False,
                 instance_ids=list(drag["instance_ids"]),
             )
             self._update_gizmo()
+            self._apply_pending_rotation_mode()
             return
         document = self.state.get_map(self.state.selected_map_id)
         try:
@@ -2218,6 +2680,28 @@ class MapEditor(ShowBase):
         except (ValueError, AssetLoadError, MapRepositoryError) as error:
             self._show_error(str(error))
             self._refresh_all()
+        self._apply_pending_rotation_mode()
+
+    def _cancel_transform_gesture(self) -> None:
+        translation, self._gizmo_drag = self._gizmo_drag, None
+        rotation, self._rotation_drag = self._rotation_drag, None
+        if translation is None and rotation is None:
+            self._pending_rotation_mode = None
+            return
+        if translation is not None:
+            for instance_id, position in translation["start_positions"].items():
+                node = self._visual_nodes.get(instance_id)
+                if node is not None and not node.isEmpty():
+                    node.setPos(self.render, position)
+        if rotation is not None:
+            for instance_id, (position, hpr) in rotation["start_transforms"].items():
+                node = self._visual_nodes.get(instance_id)
+                if node is not None and not node.isEmpty():
+                    node.setPos(*position)
+                    node.setHpr(*hpr)
+        self._log("transform_drag_cancelled")
+        self._update_gizmo()
+        self._apply_pending_rotation_mode()
 
     def _end_mouse_drag(self) -> None:
         if self._gizmo_drag is not None:
@@ -2243,55 +2727,48 @@ class MapEditor(ShowBase):
             control=control,
             shift=shift,
         )
-        self._ray_path.node().modifySolid(0).setFromLens(self.camNode, *self.mouseWatcherNode.getMouse())
-        self._pick_queue.clearEntries()
         if self._scene_root is None:
             return
+        pointer = self._mouse_pixel_position()
+        gizmo_hit = self._pick_gizmo_handle(pointer)
+        if gizmo_hit is not None:
+            self._log(
+                "gizmo_handle_pick",
+                handle=gizmo_hit.handle_id,
+                distance=gizmo_hit.distance,
+            )
+            if (
+                shift
+                and self._selected_kind != "field"
+                and self.state.selected_object_ids
+            ):
+                if not self._commit_inspector_before_selection():
+                    return
+                self._start_selected_group_drag(source="gizmo")
+                return
+            if not self._commit_inspector_before_selection():
+                return
+            if gizmo_hit.handle_id.startswith("rotate:"):
+                started = self._begin_rotation_drag(
+                    gizmo_hit.handle_id.split(":", 1)[1],
+                    gizmo_hit,
+                )
+            else:
+                started = self._begin_gizmo_drag(
+                    gizmo_hit.handle_id.split(":", 1)[1]
+                )
+            if not started:
+                self.status_var.set(
+                    "The selected handle could not start a stable transform; "
+                    "the object was not moved."
+                )
+            return
+        self._ray_path.node().modifySolid(0).setFromLens(
+            self.camNode, *self.mouseWatcherNode.getMouse()
+        )
+        self._pick_queue.clearEntries()
         self._traverse_map_pickers()
         self._pick_queue.sortEntries()
-        rotation_entry = next((
-            self._pick_queue.getEntry(index)
-            for index in range(self._pick_queue.getNumEntries())
-            if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag(
-                "editor-gizmo-rotation-axis"
-            ).isEmpty()
-        ), None)
-        if rotation_entry is not None and self._rotation_mode:
-            handle = rotation_entry.getIntoNodePath().findNetPythonTag(
-                "editor-gizmo-rotation-axis"
-            )
-            self._log(
-                "gizmo_handle_pick",
-                kind="rotation",
-                axis=handle.getPythonTag("editor-gizmo-rotation-axis"),
-            )
-            if not self._commit_inspector_before_selection():
-                return
-            if self._begin_rotation_drag(handle.getPythonTag("editor-gizmo-rotation-axis")):
-                return
-        gizmo_entry = next((
-            self._pick_queue.getEntry(index)
-            for index in range(self._pick_queue.getNumEntries())
-            if not self._pick_queue.getEntry(index).getIntoNodePath().findNetPythonTag("editor-gizmo-axis").isEmpty()
-        ), None)
-        if shift and self.state.selected_object_ids and (
-            rotation_entry is not None or gizmo_entry is not None
-        ):
-            if not self._commit_inspector_before_selection():
-                return
-            self._start_selected_group_drag(source="gizmo")
-            return
-        if gizmo_entry is not None and not self._rotation_mode:
-            handle = gizmo_entry.getIntoNodePath().findNetPythonTag("editor-gizmo-axis")
-            self._log(
-                "gizmo_handle_pick",
-                kind="translation",
-                axis=handle.getPythonTag("editor-gizmo-axis"),
-            )
-            if not self._commit_inspector_before_selection():
-                return
-            if self._begin_gizmo_drag(handle.getPythonTag("editor-gizmo-axis")):
-                return
         tagged_entries = tuple(
             self._pick_queue.getEntry(index)
             for index in range(self._pick_queue.getNumEntries())
@@ -3019,6 +3496,28 @@ class MapEditor(ShowBase):
             self._grid_signature = None
             self._refresh_grid_for_view()
 
+    def _toggle_field_area_boundaries(self) -> None:
+        visible = self.show_field_area_boundaries.get()
+        self._log("field_area_boundaries_visibility_changed", visible=visible)
+        for root in self._field_area_boundary_roots.values():
+            if root.isEmpty():
+                continue
+            if visible:
+                root.show()
+            else:
+                root.hide()
+
+    def _toggle_highway_path_lines(self) -> None:
+        visible = self.show_highway_path_lines.get()
+        self._log("highway_path_lines_visibility_changed", visible=visible)
+        for node in self._highway_route_nodes.values():
+            if node.isEmpty():
+                continue
+            if visible:
+                node.show()
+            else:
+                node.hide()
+
     def _toggle_snap(self) -> None:
         self._log(
             "snap_toggled",
@@ -3056,7 +3555,11 @@ class MapEditor(ShowBase):
         self._pan_start = None
 
     def _begin_viewport_pan(self) -> None:
-        if self.mode != "map" or not self.mouseWatcherNode.hasMouse():
+        if (
+            self.mode != "map"
+            or not self.mouseWatcherNode.hasMouse()
+            or self._transform_gesture_active()
+        ):
             return
         pointer = self._mouse_pixel_position()
         self._map_pan_drag = {"start": pointer, "last": pointer}
@@ -3081,7 +3584,7 @@ class MapEditor(ShowBase):
         units_per_pixel = self._world_units_per_pixel(pivot)
         camera_quat = self.camera.getQuat(self.render)
         translation = Vec3(*pixels_to_world_translation(
-            -dx, dy,
+            -dx, -dy,
             tuple(camera_quat.getRight()),
             tuple(camera_quat.getUp()),
             units_per_pixel,

@@ -626,9 +626,14 @@ class GameRuntime(ShowBase):
                     self.project_root, definition.access, self.ship_assembly.ship_id
                 ),
             ))
-            self.highway_route_nodes[highway.instance_id] = build_route_visualization(
+            route_node = build_route_visualization(
                 self.scene_root, samples
             )
+            self.highway_route_nodes[highway.instance_id] = route_node
+            if self.user_config.highway_path_lines_enabled:
+                route_node.show()
+            else:
+                route_node.hide()
         self.highway_routes = tuple(routes)
 
     def activate_highway_gate(self, gate_instance_id: str) -> bool:

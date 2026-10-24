@@ -15,7 +15,7 @@ from editor_picking import MapPickQueue
 from editor_state import EditorState, delete_map_objects, move_map_objects
 from field_asset_editor import FieldAssetEditor
 from field_preview_cache import FieldPreviewCache, CachedFieldPreview
-from game.asset_loader import generate_map_field_preview
+from game.asset_loader import generate_map_field_preview, load_field_definition
 from game.map_repository import load_map_catalog
 
 
@@ -105,6 +105,33 @@ class CacheTests(unittest.TestCase):
     def document(self):
         document = next(d for d in load_map_catalog(ROOT) if d.fields)
         return replace(document, fields=(replace(document.fields[0], object_max_count=2),))
+
+    def test_field_area_toggle_hides_only_internal_boundaries(self):
+        document = self.document()
+        field = document.fields[0]
+        asset = load_field_definition(ROOT, field.asset_id)
+        root = NodePath("field")
+        editor = SimpleNamespace(
+            show_field_area_boundaries=SimpleNamespace(get=lambda: False),
+            _log=lambda *_args, **_kwargs: None,
+            _field_boundary_signatures={},
+            _field_boundary_roots={},
+            _field_area_boundary_roots={},
+            _field_root_picker_nodes={},
+            _draw_field_ellipsoid=MapEditor._draw_field_ellipsoid,
+        )
+
+        MapEditor._update_field_boundary(editor, root, field, asset, (document.id, field.instance_id))
+
+        outer = editor._field_boundary_roots[(document.id, field.instance_id)]
+        internal = editor._field_area_boundary_roots[(document.id, field.instance_id)]
+        self.assertFalse(outer.isHidden())
+        self.assertTrue(internal.isHidden())
+        editor.show_field_area_boundaries = SimpleNamespace(get=lambda: True)
+        MapEditor._toggle_field_area_boundaries(editor)
+        self.assertFalse(internal.isHidden())
+        self.assertFalse(outer.isHidden())
+        root.removeNode()
 
     def test_delete_recreate_and_undo_redo_restore_distinct_lifetimes(self):
         document = self.document()

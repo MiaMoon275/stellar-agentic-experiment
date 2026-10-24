@@ -22,10 +22,27 @@ from game.field_generation import (
 )
 from game.map_schema import MapFieldInstance
 from game.runtime import GameRuntime
+from game.user_config import UserConfig
 from game.weapons import ProjectileHit, ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
 
 
 class RuntimeVfxIntegrationTests(unittest.TestCase):
+    def test_highway_debug_paths_follow_runtime_user_preference(self) -> None:
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                config = replace(
+                    UserConfig(), highway_path_lines_enabled=enabled
+                )
+                with patch("game.runtime.load_user_config", return_value=config):
+                    runtime = GameRuntime(headless=True)
+                try:
+                    route_node = runtime.highway_route_nodes["highway_001"]
+                    self.assertEqual(route_node.isHidden(), not enabled)
+                    self.assertTrue(runtime.highway_routes)
+                    self.assertTrue(runtime.highway_gate_nodes)
+                finally:
+                    runtime.close_runtime()
+
     def test_field_objects_share_runtime_target_lifecycle_and_nebula_presentation(self) -> None:
         root = Path(__file__).resolve().parents[1]
         map_definition = load_map_definition(root, "sol")

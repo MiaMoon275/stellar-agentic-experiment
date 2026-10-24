@@ -1,3 +1,4 @@
+import math
 import tempfile
 import sys
 import tkinter as tk
@@ -23,6 +24,7 @@ from editor_state import (
     is_text_input_focus,
     menu_command_enabled,
     move_map_objects,
+    rotate_hpr,
 )
 from editor import MapEditor
 
@@ -34,6 +36,14 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._log = lambda *_args, **_kwargs: None
         editor._log_error = lambda *_args, **_kwargs: None
         editor._viewport_drag = None
+        editor._gizmo_drag = None
+        editor._rotation_drag = None
+        editor._pending_rotation_mode = None
+        editor._gizmo_segments = ()
+        editor._gizmo_center = None
+        editor._gizmo_hover = None
+        editor._gizmo_world_geometry = {}
+        editor._map_pan_drag = None
         return editor
 
     @staticmethod
@@ -356,6 +366,8 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor.selected_visible = object()
         editor.show_field_preview = object()
         editor.show_field_collisions = object()
+        editor.show_field_area_boundaries = object()
+        editor.show_highway_path_lines = object()
         editor._build_context_menus = lambda: None
         editor._new_map = Mock()
         editor._reload_all = Mock()
@@ -373,6 +385,8 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._toggle_selected_visibility = Mock()
         editor._toggle_field_preview = Mock()
         editor._toggle_field_collisions = Mock()
+        editor._toggle_field_area_boundaries = Mock()
+        editor._toggle_highway_path_lines = Mock()
         editor._open_field_asset_editor = Mock()
         editor._add_object_from_menu = Mock()
         editor._add_highway = Mock()
@@ -400,6 +414,8 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertEqual(editor._menu_controls["view"]["show_grid"].options["variable"],
                          editor.show_grid)
         self.assertIn("field_preview", editor._menu_controls["view"])
+        self.assertIn("field_area_boundaries", editor._menu_controls["view"])
+        self.assertIn("highway_path_lines", editor._menu_controls["view"])
         self.assertIn("spacing_50", editor._menu_controls["view"])
         self.assertEqual(editor._menu_buttons["objects"].master, editor.menu_bar)
 
@@ -438,6 +454,7 @@ class MapEditorWorkflowTests(unittest.TestCase):
             "top", "front", "side", "free", "focus", "show_grid", "snap",
             "grid_spacing_label", "spacing_0.1", "spacing_1", "spacing_10",
             "spacing_50", "selected_visible", "field_preview", "field_collisions",
+            "field_area_boundaries", "highway_path_lines",
         )
         editor._menu_controls = {
             "view": {key: FakeControl() for key in view_keys},
@@ -555,10 +572,19 @@ class MapEditorWorkflowTests(unittest.TestCase):
         self.assertEqual(called, ["object", "save"])
         self.assertEqual(editor._held_camera_keys, set())
 
-    def test_red_axis_gizmo_drag_uses_horizontal_pointer_motion(self):
+    def test_red_axis_gizmo_drag_captures_and_changes_only_the_x_axis(self):
         class SceneNode:
+            def __init__(self):
+                self.position = Vec3(0, 0, 0)
+
             def getPos(self, _relative_to):
-                return Vec3(0, 0, 0)
+                return Vec3(self.position)
+
+            def isEmpty(self):
+                return False
+
+            def setPos(self, *_args):
+                self.position = Vec3(_args[-1])
 
         editor = self._new_editor()
         editor.state = SimpleNamespace(
@@ -568,29 +594,184 @@ class MapEditorWorkflowTests(unittest.TestCase):
         editor._scene_root = object()
         editor.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: True)
         editor._selected_kind = "object"
-        editor._selected_gizmo_pivot = lambda: Vec3(0, 0, 0)
-        editor._gizmo_world_length = lambda _pivot: 40.0
-        editor._selected_transform_ids = lambda: ("object_a",)
-        editor._visual_nodes = {"object_a": SceneNode()}
-        editor.render = object()
         editor._camera_mode = "top"
-        editor._world_units_per_pixel = lambda _pivot: 0.5
-        editor._project_to_viewport = lambda point: (point.x * 1.2, point.y * 1.2)
-        editor._mouse_pixel_position = lambda: (100.0, 100.0)
+        editor._rotation_mode = False
+        editor._selected_gizmo_pivot = lambda: Vec3(0, 0, 0)
+        editor._selected_transform_ids = lambda: ("object_a",)
+        node = SceneNode()
+        editor._visual_nodes = {"object_a": node}
+        editor.render = SimpleNamespace(
+            getRelativePoint=lambda _other, point: Vec3(point)
+        )
+        pointer = [100.0, 100.0]
+        editor._mouse_pixel_position = lambda: tuple(pointer)
+        editor._viewport_ray = lambda _pointer: (
+            Vec3(pointer[0], 0, 10),
+            Vec3(0, 0, -1),
+        )
         editor._held_camera_keys = set()
 
         self.assertTrue(editor._begin_gizmo_drag("x"))
-        axis, screen_axis = editor._gizmo_drag["axes"][0]
-        self.assertEqual(tuple(axis), (1.0, 0.0, 0.0))
-        self.assertAlmostEqual(screen_axis[0], 1.2, places=5)
-        self.assertEqual(screen_axis[1], 0.0)
+        self.assertEqual(tuple(editor._gizmo_drag["axis"]), (1.0, 0.0, 0.0))
+        pointer[0] += 7.0
+        editor._update_gizmo_drag()
+        self.assertAlmostEqual(node.position.x, 7.0)
+        self.assertAlmostEqual(node.position.y, 0.0)
+        self.assertAlmostEqual(node.position.z, 0.0)
 
-        editor._gizmo_drag = None
+    def test_near_end_on_axis_uses_frozen_upward_screen_fallback(self):
+        class SceneNode:
+            def __init__(self):
+                self.position = Vec3(0, 0, 0)
+
+            def getPos(self, _relative_to):
+                return Vec3(self.position)
+
+            def isEmpty(self):
+                return False
+
+            def setPos(self, *_args):
+                self.position = Vec3(_args[-1])
+
+        editor = self._new_editor()
+        editor.state = SimpleNamespace(
+            selected_object_id="object_a",
+            selected_object_ids=("object_a",),
+        )
+        editor._scene_root = object()
+        editor._selected_kind = "object"
+        editor._camera_mode = "free"
+        editor._rotation_mode = False
+        editor._selected_gizmo_pivot = lambda: Vec3(0, 0, 0)
+        editor._selected_transform_ids = lambda: ("object_a",)
+        node = SceneNode()
+        editor._visual_nodes = {"object_a": node}
+        editor.render = SimpleNamespace(
+            getRelativePoint=lambda _other, point: Vec3(point)
+        )
+        editor.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: True)
+        editor._held_camera_keys = set()
+        pointer = [100.0, 100.0]
+        editor._mouse_pixel_position = lambda: tuple(pointer)
+        editor._viewport_ray = lambda _pointer: (
+            Vec3(0, 0, 10),
+            Vec3(0, 0, -1),
+        )
+        editor._world_units_per_pixel = lambda _pivot: 0.5
+
         self.assertTrue(editor._begin_gizmo_drag("z"))
-        _axis, z_screen_axis = editor._gizmo_drag["axes"][0]
-        self.assertGreater(z_screen_axis[0], 0.0)
-        self.assertLess(z_screen_axis[1], 0.0)
-        self.assertNotEqual(z_screen_axis[1], screen_axis[1])
+        self.assertTrue(editor._gizmo_drag["fallback"])
+        pointer[1] -= 4.0
+        editor._update_gizmo_drag()
+        self.assertAlmostEqual(node.position.z, 2.0)
+        self.assertAlmostEqual(node.position.x, 0.0)
+        self.assertAlmostEqual(node.position.y, 0.0)
+
+    def test_rotation_drag_accumulates_through_angle_wrap_about_captured_world_axis(self):
+        class SceneNode:
+            def __init__(self):
+                self.position = Vec3(0, 0, 0)
+                self.hpr = (35.0, 10.0, -5.0)
+
+            def isEmpty(self):
+                return False
+
+            def setPos(self, *values):
+                self.position = Vec3(*values)
+
+            def setHpr(self, *values):
+                self.hpr = tuple(values)
+
+        editor = self._new_editor()
+        editor.state = SimpleNamespace(
+            selected_object_id="object_a",
+            selected_object_ids=("object_a",),
+            get_map=lambda _map_id: SimpleNamespace(
+                objects=(SimpleNamespace(
+                    instance_id="object_a",
+                    position=(0.0, 0.0, 0.0),
+                    rotation_degrees=(35.0, 10.0, -5.0),
+                ),),
+                fields=(),
+                highways=(),
+            ),
+            selected_map_id="map_a",
+        )
+        editor._scene_root = object()
+        editor._selected_kind = "object"
+        editor._camera_mode = "top"
+        editor._rotation_mode = True
+        editor._selected_gizmo_pivot = lambda: Vec3(0, 0, 0)
+        editor._selected_transform_ids = lambda: ("object_a",)
+        editor._visual_nodes = {"object_a": SceneNode()}
+        editor.render = SimpleNamespace(
+            getRelativePoint=lambda _other, point: Vec3(point)
+        )
+        editor.mouseWatcherNode = SimpleNamespace(hasMouse=lambda: True)
+        editor._held_camera_keys = set()
+        editor._update_gizmo = lambda: None
+        editor._project_to_viewport = lambda point: (
+            100.0 + point.x * 5.0,
+            100.0 - point.y * 5.0,
+        )
+        angle = [math.radians(170.0)]
+        editor._mouse_pixel_position = lambda: (100.0, 100.0)
+        editor._viewport_ray = lambda _pointer: (
+            Vec3(10 * math.cos(angle[0]), 10 * math.sin(angle[0]), 10),
+            Vec3(0, 0, -1),
+        )
+        editor._gizmo_world_geometry = {
+            "rotate:z": {
+                "axis": Vec3(0, 0, 1),
+                "first": Vec3(1, 0, 0),
+                "second": Vec3(0, 1, 0),
+                "length": 10.0,
+            }
+        }
+
+        self.assertTrue(editor._begin_rotation_drag("z"))
+        for degrees in (175.0, 179.0, -179.0, -175.0):
+            angle[0] = math.radians(degrees)
+            editor._update_rotation_drag()
+
+        self.assertAlmostEqual(
+            math.degrees(editor._rotation_drag["total_angle"]), 15.0, places=5
+        )
+        expected = rotate_hpr((35.0, 10.0, -5.0), "z", 15.0)
+        for actual, expected_value in zip(
+            editor._visual_nodes["object_a"].hpr, expected
+        ):
+            self.assertAlmostEqual(actual, expected_value, places=4)
+
+    def test_cancel_restores_preview_and_defers_alt_mode_until_gesture_end(self):
+        class SceneNode:
+            def __init__(self):
+                self.position = Vec3(9, 8, 7)
+
+            def isEmpty(self):
+                return False
+
+            def setPos(self, *_args):
+                self.position = Vec3(_args[-1])
+
+        editor = self._new_editor()
+        editor.render = object()
+        node = SceneNode()
+        editor._visual_nodes = {"object_a": node}
+        editor._rotation_mode = False
+        editor._gizmo_drag = {
+            "start_positions": {"object_a": Vec3(1, 2, 3)},
+        }
+        editor._pending_rotation_mode = True
+        editor._update_gizmo = lambda: None
+        editor._update_status = lambda: None
+
+        editor._cancel_transform_gesture()
+
+        self.assertEqual(node.position, Vec3(1, 2, 3))
+        self.assertIsNone(editor._gizmo_drag)
+        self.assertTrue(editor._rotation_mode)
+        self.assertIsNone(editor._pending_rotation_mode)
 
     def test_galaxy_middle_pan_moves_view_opposite_to_pointer(self):
         editor = self._new_editor()
@@ -602,6 +783,80 @@ class MapEditorWorkflowTests(unittest.TestCase):
 
         self.assertEqual(editor.galaxy_pan, [-7.0, 6.0])
         self.assertEqual(editor._pan_start, (27, 24))
+
+    def test_map_middle_pan_uses_camera_up_for_mouse_down_and_minus_right_for_right(self):
+        editor = self._new_editor()
+        right = Vec3(0.6, 0.8, 0.0)
+        up = Vec3(-0.8, 0.6, 0.0)
+        editor.camera = SimpleNamespace(
+            getQuat=lambda _relative_to: SimpleNamespace(
+                getRight=lambda: right,
+                getUp=lambda: up,
+            )
+        )
+        editor.render = object()
+        editor._camera_target = Vec3(0, 0, 0)
+        editor._camera_distance = 20.0
+        editor._camera_mode = "free"
+        editor._world_units_per_pixel = lambda _pivot: 2.0
+        editor._position_free_camera = lambda: None
+        editor._refresh_grid_for_view = lambda: None
+        editor._map_pan_drag = {"start": (10.0, 10.0), "last": (10.0, 10.0)}
+
+        editor._mouse_pixel_position = lambda: (10.0, 20.0)
+        editor._update_map_pan()
+        self.assertEqual(editor._camera_target, up * 20.0)
+
+        editor._map_pan_drag["last"] = (10.0, 20.0)
+        editor._mouse_pixel_position = lambda: (20.0, 20.0)
+        editor._update_map_pan()
+        self.assertEqual(editor._camera_target, up * 20.0 - right * 20.0)
+
+        editor._camera_target = Vec3(0, 0, 0)
+        editor._map_pan_drag["last"] = (10.0, 10.0)
+        editor._mouse_pixel_position = lambda: (10.0, 0.0)
+        editor._update_map_pan()
+        self.assertEqual(editor._camera_target, -up * 20.0)
+
+        editor._camera_target = Vec3(0, 0, 0)
+        editor._map_pan_drag["last"] = (10.0, 10.0)
+        editor._mouse_pixel_position = lambda: (0.0, 10.0)
+        editor._update_map_pan()
+        self.assertEqual(editor._camera_target, right * 20.0)
+
+    def test_debug_visibility_toggles_only_their_editor_nodes(self):
+        class VisibilityNode:
+            def __init__(self):
+                self.visible = True
+                self.empty = False
+
+            def isEmpty(self):
+                return self.empty
+
+            def show(self):
+                self.visible = True
+
+            def hide(self):
+                self.visible = False
+
+        editor = self._new_editor()
+        area, route = VisibilityNode(), VisibilityNode()
+        editor._field_area_boundary_roots = {("map", "field"): area}
+        editor._highway_route_nodes = {"highway": route}
+        editor.show_field_area_boundaries = SimpleNamespace(get=lambda: False)
+        editor.show_highway_path_lines = SimpleNamespace(get=lambda: False)
+
+        editor._toggle_field_area_boundaries()
+        editor._toggle_highway_path_lines()
+
+        self.assertFalse(area.visible)
+        self.assertFalse(route.visible)
+        editor.show_field_area_boundaries = SimpleNamespace(get=lambda: True)
+        editor.show_highway_path_lines = SimpleNamespace(get=lambda: True)
+        editor._toggle_field_area_boundaries()
+        editor._toggle_highway_path_lines()
+        self.assertTrue(area.visible)
+        self.assertTrue(route.visible)
 
     def test_free_camera_orbit_follows_vertical_mouse_drag_direction(self):
         editor = self._new_editor()

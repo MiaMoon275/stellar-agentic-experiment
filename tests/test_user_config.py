@@ -102,6 +102,28 @@ class UserConfigTests(unittest.TestCase):
                 load_user_config(config_path).nebula_enabled, True
             )
 
+    def test_highway_path_lines_default_off_and_require_a_boolean(self) -> None:
+        self.assertFalse(UserConfig().highway_path_lines_enabled)
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "userconfig.json"
+            for enabled in (False, True):
+                with self.subTest(enabled=enabled):
+                    config_path.write_text(
+                        json.dumps({"highway_path_lines_enabled": enabled}),
+                        encoding="utf-8",
+                    )
+                    self.assertEqual(
+                        load_user_config(config_path).highway_path_lines_enabled,
+                        enabled,
+                    )
+            config_path.write_text(
+                json.dumps({"highway_path_lines_enabled": "yes"}),
+                encoding="utf-8",
+            )
+            self.assertFalse(
+                load_user_config(config_path).highway_path_lines_enabled
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

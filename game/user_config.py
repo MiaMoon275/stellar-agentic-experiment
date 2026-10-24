@@ -22,6 +22,7 @@ class UserConfig:
     ui_scale: float = 1.0
     text_scale: float = 1.0
     nebula_enabled: bool = True
+    highway_path_lines_enabled: bool = False
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -55,6 +56,11 @@ def load_user_config(path: Path) -> UserConfig:
     nebula_enabled = raw.get("nebula_enabled", defaults.nebula_enabled)
     if not isinstance(nebula_enabled, bool):
         nebula_enabled = defaults.nebula_enabled
+    highway_path_lines_enabled = raw.get(
+        "highway_path_lines_enabled", defaults.highway_path_lines_enabled
+    )
+    if not isinstance(highway_path_lines_enabled, bool):
+        highway_path_lines_enabled = defaults.highway_path_lines_enabled
 
     return UserConfig(
         auto_level_enabled=auto_level_enabled,
@@ -74,6 +80,7 @@ def load_user_config(path: Path) -> UserConfig:
         ui_scale=_bounded_number(raw.get("ui_scale"), defaults.ui_scale, 0.5, 2.0),
         text_scale=_bounded_number(raw.get("text_scale"), defaults.text_scale, 0.5, 2.0),
         nebula_enabled=nebula_enabled,
+        highway_path_lines_enabled=highway_path_lines_enabled,
     )
 
 
