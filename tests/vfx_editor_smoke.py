@@ -54,6 +54,8 @@ def main() -> None:
 
     def edit_preview():
         # Exercise a real combobox event and the deferred form rebuild.
+        current.configuration_tabs.select(current.form_scroll)
+        editor.root.update()
         choices = [
             widget for widget in descendants(current.form_scroll)
             if isinstance(widget, ttk.Combobox)
@@ -64,6 +66,11 @@ def main() -> None:
         current.projectile_speed_var.set("15")
         current.shot_rate_var.set("5")
         current.preview_height_var.set("4")
+        current.preview_angle_var.set("90")
+        assert current.preview_camera.getPos().x < -14.0
+        current.preview_angle_var.set("270")
+        assert current.preview_camera.getPos().x > 14.0
+        current.preview_angle_var.set("0")
         current.window.geometry("1180x860")
         editor.root.after(1800, capture_preview)
 

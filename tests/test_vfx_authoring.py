@@ -388,6 +388,34 @@ class VFXConfigurationLayoutTests(unittest.TestCase):
         self.assertEqual(len(self.editor.visual["emitters"]), 2)
         self.assertTrue(self.editor._expanded_sections[("emitters", 1)])
 
+    def test_basic_tab_is_small_and_advanced_form_is_lazy(self):
+        self.editor.basic_scroll = SimpleNamespace(content=ttk.Frame(self.root))
+        self.editor._advanced_built = False
+        for child in self.editor.form_scroll.content.winfo_children():
+            child.destroy()
+        self.editor._rebuild_form()
+        basic_widgets = list(self.widgets(self.editor.basic_scroll.content))
+        advanced_widgets = list(self.widgets(self.editor.form_scroll.content))
+        self.assertTrue(basic_widgets)
+        self.assertFalse(advanced_widgets)
+        labels = [
+            widget.cget("text") for widget in basic_widgets
+            if isinstance(widget, ttk.Label)
+        ]
+        self.assertIn(
+            "Start with the main projectile's shape, size, lifetime and color. "
+            "Additional emitters and detailed controls are in Advanced.",
+            labels,
+        )
+        self.assertTrue(any(
+            isinstance(widget, ttk.Combobox)
+            and tuple(widget.cget("values")) == tuple(_EMITTER["fields"]["shape"]["values"])
+            for widget in basic_widgets
+        ))
+        self.editor._advanced_built = True
+        self.editor._rebuild_form()
+        self.assertTrue(list(self.widgets(self.editor.form_scroll.content)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@
     "fire": "content/sounds/laserSmall_000.ogg"
   },
   "configs": {
-    "effect_id": "blaster_pulse",
+    "effect_id": "pink_arcade",
     "fire_rate": 3.0,
     "level": 1,
     "shield_damage": 12.0,

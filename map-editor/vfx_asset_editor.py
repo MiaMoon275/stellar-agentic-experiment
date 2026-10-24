@@ -450,6 +450,7 @@ _VISUAL_SPEC = _object(
 )
 
 _PREVIEW_CAMERA_DISTANCE = 16.0
+_PREVIEW_CAMERA_ELEVATION_DEGREES = 25.0
 
 
 def default_weapon_visual() -> dict[str, Any]:
@@ -547,6 +548,7 @@ class VFXAssetEditor:
         self._preview_sequence = 0
         self._preview_speed = 20.0
         self._preview_rate = 3.0
+        self._preview_angle = 0.0
         self._preview_error = ""
         self._preview_input_errors: dict[int, str] = {}
         self._preview_height = 6.0
@@ -561,6 +563,7 @@ class VFXAssetEditor:
         self._layout_initialized = False
         self._closed = False
         self._expanded_sections: dict[tuple[Any, ...], bool] = {}
+        self._advanced_built = False
 
         self._build()
         self.window.protocol("WM_DELETE_WINDOW", self._close)
@@ -604,8 +607,21 @@ class VFXAssetEditor:
             preview_controls, "Visible height (m; smaller = zoom in)",
             self.preview_height_var, 1.0, 100.0, 6.0, column=2,
         )
+        self.preview_angle_var = tk.StringVar(value="0")
+        self._build_preview_scale(
+            preview_controls,
+            "View angle (°: 0 side, 90 approaching, 270 receding)",
+            self.preview_angle_var,
+            0.0,
+            360.0,
+            0.0,
+            column=0,
+            row=1,
+            columnspan=3,
+            control=3,
+        )
         event_controls = ttk.Frame(preview_controls)
-        event_controls.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        event_controls.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Label(event_controls, text="Preview event:").pack(side="left", padx=(0, 5))
         for label, event_name in (
             ("Muzzle", "muzzle"),
@@ -670,9 +686,24 @@ class VFXAssetEditor:
             wraplength=720,
             justify="left",
         ).pack(fill="x", pady=(6, 2))
-        self.form_scroll = _ScrollableFrame(editor_panel)
-        self.form_scroll.pack(fill="both", expand=True)
+        self.configuration_tabs = ttk.Notebook(editor_panel)
+        self.configuration_tabs.pack(fill="both", expand=True)
+        self.basic_scroll = _ScrollableFrame(self.configuration_tabs)
+        self.form_scroll = _ScrollableFrame(self.configuration_tabs)
+        self.configuration_tabs.add(self.basic_scroll, text="Basic")
+        self.configuration_tabs.add(self.form_scroll, text="Advanced")
+        self.configuration_tabs.bind(
+            "<<NotebookTabChanged>>", self._configuration_tab_changed
+        )
         self._rebuild_form()
+
+    def _configuration_tab_changed(self, _event=None) -> None:
+        if (
+            self.configuration_tabs.select() == str(self.form_scroll)
+            and not self._advanced_built
+        ):
+            self._advanced_built = True
+            self._rebuild_advanced_form()
 
     def _initialize_panes(self, event) -> None:
         if self._layout_initialized or event.height < 2:
@@ -708,8 +739,7 @@ class VFXAssetEditor:
             lens=lens,
         )
         self.preview_camera.reparentTo(self.preview_scene)
-        self.preview_camera.setPos(0, -_PREVIEW_CAMERA_DISTANCE, 1)
-        self.preview_camera.lookAt(0, 0, 1)
+        self._set_preview_angle(self._preview_angle)
         srgb = bool(self.preview_window.getFbProperties().getSrgbColor())
         self.flash_manager = VisualEffectManager(self.preview_scene)
         self.shooting_renderer = ShootingRenderer(
@@ -748,6 +778,20 @@ class VFXAssetEditor:
             self.preview_camera.node().getLens().setFilmSize(
                 self._preview_height * width / height, self._preview_height
             )
+
+    def _set_preview_angle(self, angle: float) -> None:
+        self._preview_angle = angle % 360.0
+        if self.preview_camera is None:
+            return
+        radians = math.radians(self._preview_angle)
+        elevation = math.radians(_PREVIEW_CAMERA_ELEVATION_DEGREES)
+        orbit_radius = _PREVIEW_CAMERA_DISTANCE * math.cos(elevation)
+        self.preview_camera.setPos(
+            -math.sin(radians) * orbit_radius,
+            -math.cos(radians) * orbit_radius,
+            1 + _PREVIEW_CAMERA_DISTANCE * math.sin(elevation),
+        )
+        self.preview_camera.lookAt(0, 0, 1)
 
     def _step_preview(self, task):
         if self._closed:
@@ -918,9 +962,16 @@ class VFXAssetEditor:
         default: float,
         *,
         column: int,
+        row: int = 0,
+        columnspan: int = 1,
+        control: int | None = None,
     ) -> None:
+        control = column if control is None else control
         frame = ttk.Frame(parent)
-        frame.grid(row=0, column=column, sticky="ew", padx=(0, 12))
+        frame.grid(
+            row=row, column=column, columnspan=columnspan,
+            sticky="ew", padx=(0, 12),
+        )
         ttk.Label(frame, text=label).pack(anchor="w")
         controls = ttk.Frame(frame)
         controls.pack(fill="x")
@@ -949,19 +1000,21 @@ class VFXAssetEditor:
                 if number < minimum or number > maximum:
                     raise ValueError(f"must be between {minimum} and {maximum}")
             except ValueError as error:
-                self._preview_input_errors[column] = f"{label}: {error}"
+                self._preview_input_errors[control] = f"{label}: {error}"
                 self._preview_error = "\n".join(self._preview_input_errors.values())
                 self._refresh_error()
                 return
-            self._preview_input_errors.pop(column, None)
+            self._preview_input_errors.pop(control, None)
             self._preview_error = "\n".join(self._preview_input_errors.values())
-            if column == 0:
+            if control == 0:
                 self._preview_speed = number
-            elif column == 1:
+            elif control == 1:
                 self._preview_rate = number
-            else:
+            elif control == 2:
                 self._preview_height = number
                 self._resize_preview()
+            else:
+                self._set_preview_angle(number)
             syncing["active"] = True
             scale_value.set(number)
             syncing["active"] = False
@@ -974,26 +1027,105 @@ class VFXAssetEditor:
             syncing["active"] = True
             variable.set(f"{number:.3f}".rstrip("0").rstrip("."))
             syncing["active"] = False
-            self._preview_input_errors.pop(column, None)
+            self._preview_input_errors.pop(control, None)
             self._preview_error = "\n".join(self._preview_input_errors.values())
-            if column == 0:
+            if control == 0:
                 self._preview_speed = number
-            elif column == 1:
+            elif control == 1:
                 self._preview_rate = number
-            else:
+            elif control == 2:
                 self._preview_height = number
                 self._resize_preview()
+            else:
+                self._set_preview_angle(number)
             self._refresh_error()
 
         variable.trace_add("write", lambda *_args: update_entry(variable.get()))
         scale.configure(command=update_scale)
 
     def _rebuild_form(self) -> None:
+        if hasattr(self, "basic_scroll"):
+            for child in self.basic_scroll.content.winfo_children():
+                child.destroy()
+            self._build_basic_form()
+        if getattr(self, "_advanced_built", True):
+            self._rebuild_advanced_form()
+
+    def _rebuild_advanced_form(self) -> None:
         for child in self.form_scroll.content.winfo_children():
             child.destroy()
         self._build_object_fields(
             self.form_scroll.content, self.visual, _VISUAL_SPEC, ()
         )
+
+    def _build_basic_form(self) -> None:
+        content = self.basic_scroll.content
+        ttk.Label(
+            content,
+            text=(
+                "Start with the main projectile's shape, size, lifetime and color. "
+                "Additional emitters and detailed controls are in Advanced."
+            ),
+            wraplength=520,
+            justify="left",
+        ).pack(fill="x", padx=6, pady=(4, 10))
+        emitter = self.visual["emitters"][0]
+        emitter_spec = _VISUAL_SPEC["fields"]["emitters"]["item"]
+        emission_spec = emitter_spec["fields"]["emission"]
+        color_spec = emitter_spec["fields"]["color"]
+        events_spec = _VISUAL_SPEC["fields"]["events"]
+
+        projectile_fields = [
+            (emitter_spec, ("emitters", 0), "shape"),
+            (emitter_spec, ("emitters", 0), "size"),
+            (emitter_spec, ("emitters", 0), "lifetime"),
+            (emitter_spec, ("emitters", 0), "orientation"),
+        ]
+        if "width" in emitter:
+            projectile_fields.append((emitter_spec, ("emitters", 0), "width"))
+        self._build_basic_group(
+            content, "Main projectile", projectile_fields,
+        )
+        color_group = ttk.LabelFrame(content, text="Color", padding=6)
+        color_group.pack(fill="x", padx=4, pady=4)
+        self._build_fields(
+            color_group, emitter["color"], color_spec,
+            ("emitters", 0, "color"),
+        )
+        if "spatial_gradient" in emitter:
+            ttk.Label(
+                color_group,
+                text="This emitter also uses a color gradient; edit it in Advanced.",
+                wraplength=480,
+                justify="left",
+            ).pack(anchor="w", pady=(4, 0))
+        self._build_basic_group(
+            content,
+            "Emission",
+            [
+                (emission_spec, ("emitters", 0, "emission"), "mode"),
+                (emission_spec, ("emitters", 0, "emission"), "count"),
+            ],
+        )
+        self._build_basic_group(
+            content,
+            "Effect",
+            [
+                (events_spec, ("events",), "size"),
+                (events_spec, ("events",), "brightness"),
+            ],
+        )
+
+    def _build_basic_group(
+        self,
+        parent: tk.Misc,
+        title: str,
+        fields: list[tuple[dict[str, Any], tuple[Any, ...], str]],
+    ) -> None:
+        group = ttk.LabelFrame(parent, text=title, padding=6)
+        group.pack(fill="x", padx=4, pady=4)
+        for spec, path, key in fields:
+            self._build_value(group, spec["fields"][key], (*path, key), "")
 
     def _build_object_fields(
         self,
