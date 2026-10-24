@@ -45,7 +45,7 @@ def main():
     from direct.showbase.ShowBase import ShowBase
     from game.vfx import VisualEffectManager
     from game.shooting_vfx import ShootingRenderer
-    from game.asset_loader import load_weapon_effect_definition
+    from game.asset_loader import load_emitter_effect_definition
     base=ShowBase(windowType="offscreen")
     vfx=renderer=None
     try:
@@ -53,7 +53,7 @@ def main():
         base.camera.lookAt(6,10,1)
         vfx=VisualEffectManager(base.render)
         renderer=ShootingRenderer(base.render,vfx.texture,ROOT,base.win.getFbProperties().getSrgbColor())
-        definitions=[load_weapon_effect_definition(ROOT,p).visual for p in (
+        definitions=[load_emitter_effect_definition(ROOT,p).visual for p in (
             "blaster_pulse","sentinel_burst","rainbow_prism","form_study")]
         sim_times,draw_times=[],[]
         initial_memory=working_set()

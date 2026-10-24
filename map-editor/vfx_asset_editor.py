@@ -1,4 +1,4 @@
-"""Tkinter authoring window and live Panda3D preview for weapon VFX assets."""
+"""Tkinter authoring window and live Panda3D preview for shared emitter effects."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ from panda3d.core import ClockObject, NodePath, OrthographicLens, Vec3, WindowPr
 
 from game.asset_loader import (
     AssetLoadError,
-    validate_weapon_effect_data,
+    validate_emitter_effect_data,
 )
 from game.shooting_vfx import ShootingRenderer
 from game.vfx import VisualEffectManager
 from vfx_asset_state import (
-    delete_weapon_effect_asset,
-    discover_weapon_effect_assets,
-    save_weapon_effect_asset_atomic,
+    delete_emitter_effect_asset,
+    discover_emitter_effect_assets,
+    save_emitter_effect_asset_atomic,
 )
 
 
@@ -447,14 +447,15 @@ _VISUAL_SPEC = _object(
         ),
         "events": _EVENTS,
     },
+    optional=("header", "events"),
 )
 
 _PREVIEW_CAMERA_DISTANCE = 16.0
 _PREVIEW_CAMERA_ELEVATION_DEGREES = 25.0
 
 
-def default_weapon_visual() -> dict[str, Any]:
-    """Return a minimal valid visual definition for a new projectile asset."""
+def default_emitter_visual() -> dict[str, Any]:
+    """Return a minimal valid shared emitter-effect visual definition."""
     impact = copy.deepcopy(_EVENT_IMPACT["default"])
     return {
         "header": {},
@@ -536,7 +537,7 @@ class VFXAssetEditor:
         self.window.minsize(1020, 700)
         self.window.transient(parent)
         self.asset_ids: tuple[str, ...] = ()
-        self.visual = default_weapon_visual()
+        self.visual = default_emitter_visual()
         self._loaded_id: str | None = None
         self._baseline: dict[str, Any] | None = None
         self._input_errors: dict[str, str] = {}
@@ -646,7 +647,7 @@ class VFXAssetEditor:
         self.editor_panes.add(sidebar, weight=1)
         self.editor_panes.add(editor_panel, weight=4)
 
-        ttk.Label(sidebar, text="Shooting effects").pack(anchor="w")
+        ttk.Label(sidebar, text="Emitter effects").pack(anchor="w")
         list_frame = ttk.Frame(sidebar)
         list_frame.pack(fill="both", expand=True, pady=6)
         self.asset_list = tk.Listbox(
@@ -879,7 +880,9 @@ class VFXAssetEditor:
     ) -> None:
         if self.flash_manager is None:
             return
-        events = visual["events"]
+        events = visual.get("events")
+        if events is None:
+            return
         event = events["muzzle_flash"]
         if not event["enabled"]:
             return
@@ -899,9 +902,16 @@ class VFXAssetEditor:
         if visual is None or self.flash_manager is None:
             return
         if event_name == "muzzle":
+            if visual.get("events", {}).get("muzzle_flash") is None:
+                self._set_status_error("This effect has no muzzle-flash profile.")
+                return
             self._spawn_muzzle_flash(visual, Vec3(0, 0, 1))
             return
-        event = visual["events"]["impacts"].get(event_name)
+        events = visual.get("events")
+        if events is None:
+            self._set_status_error("This effect has no weapon event profiles.")
+            return
+        event = events["impacts"].get(event_name)
         if event is None:
             self._set_status_error(
                 f"No '{event_name}' impact profile is configured for this effect."
@@ -912,7 +922,7 @@ class VFXAssetEditor:
             Vec3(0, 0, 1),
             tuple(event["core_color"]),
             tuple(event["shell_color"]),
-            visual["events"]["size"] * event["size_scale"],
+            events["size"] * event["size_scale"],
             event["shell_scale"],
             event["core_scale"],
             event["lifetime_seconds"],
@@ -1063,7 +1073,7 @@ class VFXAssetEditor:
         ttk.Label(
             content,
             text=(
-                "Start with the main projectile's shape, size, lifetime and color. "
+                "Start with the main emitter's shape, size, lifetime and color. "
                 "Additional emitters and detailed controls are in Advanced."
             ),
             wraplength=520,
@@ -1075,16 +1085,16 @@ class VFXAssetEditor:
         color_spec = emitter_spec["fields"]["color"]
         events_spec = _VISUAL_SPEC["fields"]["events"]
 
-        projectile_fields = [
+        primary_emitter_fields = [
             (emitter_spec, ("emitters", 0), "shape"),
             (emitter_spec, ("emitters", 0), "size"),
             (emitter_spec, ("emitters", 0), "lifetime"),
             (emitter_spec, ("emitters", 0), "orientation"),
         ]
         if "width" in emitter:
-            projectile_fields.append((emitter_spec, ("emitters", 0), "width"))
+            primary_emitter_fields.append((emitter_spec, ("emitters", 0), "width"))
         self._build_basic_group(
-            content, "Main projectile", projectile_fields,
+            content, "Main emitter", primary_emitter_fields,
         )
         color_group = ttk.LabelFrame(content, text="Color", padding=6)
         color_group.pack(fill="x", padx=4, pady=4)
@@ -1107,14 +1117,15 @@ class VFXAssetEditor:
                 (emission_spec, ("emitters", 0, "emission"), "count"),
             ],
         )
-        self._build_basic_group(
-            content,
-            "Effect",
-            [
-                (events_spec, ("events",), "size"),
-                (events_spec, ("events",), "brightness"),
-            ],
-        )
+        if "events" in self.visual:
+            self._build_basic_group(
+                content,
+                "Effect",
+                [
+                    (events_spec, ("events",), "size"),
+                    (events_spec, ("events",), "brightness"),
+                ],
+            )
 
     def _build_basic_group(
         self,
@@ -1921,12 +1932,11 @@ class VFXAssetEditor:
             preview_data = {
                 "id": "vfx_editor_preview",
                 "name": "VFX Editor Preview",
-                "asset_type": "weapon_effect",
+                "asset_type": "emitter_effect",
                 "schema_version": 1,
-                "effect_type": "vfx-wpn-shooting",
                 "visual": self.visual,
             }
-            validate_weapon_effect_data(
+            validate_emitter_effect_data(
                 self.project_root,
                 preview_data,
                 expected_id="vfx_editor_preview",
@@ -1970,7 +1980,7 @@ class VFXAssetEditor:
         return True
 
     def refresh(self, selected_id: str | None = None) -> None:
-        self.asset_ids, errors = discover_weapon_effect_assets(self.project_root)
+        self.asset_ids, errors = discover_emitter_effect_assets(self.project_root)
         self.asset_list.delete(0, tk.END)
         for identifier in self.asset_ids:
             self.asset_list.insert(tk.END, identifier)
@@ -2003,11 +2013,11 @@ class VFXAssetEditor:
                 self.asset_list.selection_set(self.asset_ids.index(self._loaded_id))
 
     def _load_asset(self, asset_id: str) -> None:
-        path = self.project_root / "assets" / "weapon_effects" / asset_id / "effect.json"
+        path = self.project_root / "assets" / "emitter_effects" / asset_id / "effect.json"
         try:
             with path.open("r", encoding="utf-8") as source:
                 data = json.load(source)
-            validate_weapon_effect_data(
+            validate_emitter_effect_data(
                 self.project_root,
                 data,
                 expected_id=asset_id,
@@ -2042,14 +2052,14 @@ class VFXAssetEditor:
     def _reset_new(self) -> None:
         self.asset_list.selection_clear(0, tk.END)
         used = set(self.asset_ids)
-        identifier = "new_projectile"
+        identifier = "new_emitter_effect"
         suffix = 2
         while identifier in used:
-            identifier = f"new_projectile_{suffix}"
+            identifier = f"new_emitter_effect_{suffix}"
             suffix += 1
         self.id_var.set(identifier)
-        self.name_var.set("New Projectile Effect")
-        self.visual = default_weapon_visual()
+        self.name_var.set("New Emitter Effect")
+        self.visual = default_emitter_visual()
         self._loaded_id = None
         self._input_errors.clear()
         self._status_error = ""
@@ -2063,7 +2073,7 @@ class VFXAssetEditor:
             return False
         previous_id = self._loaded_id
         try:
-            path = save_weapon_effect_asset_atomic(
+            path = save_emitter_effect_asset_atomic(
                 self.project_root,
                 self.id_var.get(),
                 self.name_var.get(),
@@ -2087,13 +2097,13 @@ class VFXAssetEditor:
             return
         asset_id = self.asset_ids[selection[0]]
         if not messagebox.askyesno(
-            "Delete weapon effect",
-            f"Delete weapon effect '{asset_id}'?",
+            "Delete emitter effect",
+            f"Delete emitter effect '{asset_id}'?",
             parent=self.window,
         ):
             return
         try:
-            delete_weapon_effect_asset(self.project_root, asset_id)
+            delete_emitter_effect_asset(self.project_root, asset_id)
         except (OSError, ValueError) as error:
             self._set_status_error(str(error))
             return

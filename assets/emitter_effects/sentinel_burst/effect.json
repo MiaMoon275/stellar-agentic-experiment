@@ -1,9 +1,8 @@
 {
   "id": "sentinel_burst",
   "name": "Sentinel Burst",
-  "asset_type": "weapon_effect",
+  "asset_type": "emitter_effect",
   "schema_version": 1,
-  "effect_type": "vfx-wpn-shooting",
   "visual": {
     "header": {},
     "emitters": [

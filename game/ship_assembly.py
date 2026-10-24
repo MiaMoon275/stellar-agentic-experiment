@@ -9,11 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from game.asset_loader import load_asset_definition, load_weapon_effect_definition
 from game.asset_loader import (
     load_asset_definition,
-    load_engine_effect_definition,
-    load_weapon_effect_definition,
+    load_emitter_effect_definition,
 )
 Vector3 = tuple[float, float, float]
 Bounds3 = tuple[Vector3, Vector3]
@@ -56,6 +54,8 @@ class MountedModule:
     module_type: str
     weapon_config: Mapping[str, Any] | None
     engine_effect: Mapping[str, Any] | None
+    engine_config: Mapping[str, Any] | None
+    engine_nozzle_offset: Vector3 | None
     sounds: Mapping[str, Path]
 
 
@@ -170,18 +170,22 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
 
         weapon_config: Mapping[str, Any] | None = None
         engine_effect: Mapping[str, Any] | None = None
+        engine_config: Mapping[str, Any] | None = None
+        engine_nozzle_offset: Vector3 | None = None
         if module_asset.module_type in {"weapon_forward", "weapon_launcher", "weapon_turret"}:
-            effect = load_weapon_effect_definition(root, module_asset.configs["effect_id"])
+            effect = load_emitter_effect_definition(root, module_asset.configs["effect_id"])
             resolved_config = dict(module_asset.configs)
             resolved_config["effect"] = {
                 "id": effect.id,
-                "type": effect.effect_type,
+                "type": "vfx-wpn-shooting",
                 "visual": effect.visual,
             }
             weapon_config = resolved_config
         elif module_asset.module_type == "engine":
-            effect = load_engine_effect_definition(root, module_asset.configs["effect_id"])
+            effect = load_emitter_effect_definition(root, module_asset.configs["effect_id"])
             engine_effect = effect.visual
+            engine_config = module_asset.configs
+            engine_nozzle_offset = (0.0, module["envelope"][0][1], 0.0)
 
         mounted.append(
             MountedModule(
@@ -200,6 +204,8 @@ def resolve_ship_assembly(project_root: str | Path, ship_asset_id: str) -> ShipA
                 module_type=module_asset.module_type or "",
                 weapon_config=weapon_config,
                 engine_effect=engine_effect,
+                engine_config=engine_config,
+                engine_nozzle_offset=engine_nozzle_offset,
                 sounds=module_asset.sounds,
             )
         )

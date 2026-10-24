@@ -11,21 +11,21 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "map-editor"))
 
-from game.asset_loader import AssetLoadError, load_weapon_effect_definition
+from game.asset_loader import AssetLoadError, load_emitter_effect_definition
 from vfx_asset_editor import (
-    VFXAssetEditor, _EMITTER, default_weapon_visual, _VISUAL_SPEC,
+    VFXAssetEditor, _EMITTER, default_emitter_visual, _VISUAL_SPEC,
 )
 from vfx_asset_state import (
-    delete_weapon_effect_asset,
-    discover_weapon_effect_assets,
-    save_weapon_effect_asset_atomic,
-    validate_weapon_effect_asset_data,
-    weapon_effect_references,
+    delete_emitter_effect_asset,
+    discover_emitter_effect_assets,
+    save_emitter_effect_asset_atomic,
+    validate_emitter_effect_asset_data,
+    emitter_effect_references,
 )
 
 
 def _visual() -> dict:
-    path = ROOT / "assets" / "weapon_effects" / "blaster_pulse" / "effect.json"
+    path = ROOT / "assets" / "emitter_effects" / "blaster_pulse" / "effect.json"
     return json.loads(path.read_text(encoding="utf-8"))["visual"]
 
 
@@ -40,7 +40,7 @@ def _write_module(root: Path, module_id: str, module_type: str, effect_id: str) 
     }), encoding="utf-8")
 
 
-class WeaponEffectAuthoringTests(unittest.TestCase):
+class EmitterEffectAuthoringTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.project_root = Path(self.temporary.name)
@@ -49,103 +49,118 @@ class WeaponEffectAuthoringTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_new_default_visual_is_valid_and_discoverable_after_save(self):
-        visual = default_weapon_visual()
-        value = validate_weapon_effect_asset_data(
+        visual = default_emitter_visual()
+        value = validate_emitter_effect_asset_data(
             self.project_root, "new_projectile", "New Projectile", visual
         )
         self.assertEqual(value["schema_version"], 1)
-        path = save_weapon_effect_asset_atomic(
+        path = save_emitter_effect_asset_atomic(
             self.project_root, "new_projectile", "New Projectile", visual
         )
-        loaded = load_weapon_effect_definition(self.project_root, "new_projectile")
+        loaded = load_emitter_effect_definition(self.project_root, "new_projectile")
         self.assertEqual(loaded.id, "new_projectile")
         self.assertEqual(loaded.visual["emitters"][0]["id"], "core")
         self.assertEqual(
-            discover_weapon_effect_assets(self.project_root),
+            discover_emitter_effect_assets(self.project_root),
             (("new_projectile",), ()),
         )
         self.assertEqual(path.name, "effect.json")
 
+    def test_generic_visual_without_weapon_profiles_round_trips(self):
+        visual = default_emitter_visual()
+        visual.pop("header")
+        visual.pop("events")
+
+        save_emitter_effect_asset_atomic(
+            self.project_root, "thruster_only", "Thruster Only", visual
+        )
+        loaded = load_emitter_effect_definition(self.project_root, "thruster_only")
+
+        self.assertNotIn("header", loaded.visual)
+        self.assertNotIn("events", loaded.visual)
+        self.assertEqual(loaded.visual["emitters"][0]["id"], visual["emitters"][0]["id"])
+
     def test_validation_rejects_invalid_metadata_and_effect_fields(self):
         with self.assertRaisesRegex(ValueError, "Effect-ID"):
-            validate_weapon_effect_asset_data(
-                self.project_root, "../bad", "Bad", default_weapon_visual()
+            validate_emitter_effect_asset_data(
+                self.project_root, "../bad", "Bad", default_emitter_visual()
             )
-        visual = default_weapon_visual()
+        visual = default_emitter_visual()
         visual["events"]["muzzle_flash"]["fade_power"] = 10
         with self.assertRaises(AssetLoadError):
-            validate_weapon_effect_asset_data(
+            validate_emitter_effect_asset_data(
                 self.project_root, "bad_effect", "Bad", visual
             )
 
     def test_failed_atomic_save_preserves_previous_asset_and_cleans_temp(self):
-        path = save_weapon_effect_asset_atomic(
+        path = save_emitter_effect_asset_atomic(
             self.project_root, "pulse", "Pulse", _visual()
         )
         original = path.read_bytes()
         with patch("vfx_asset_state.os.replace", side_effect=OSError("disk error")):
             with self.assertRaisesRegex(OSError, "atomically"):
-                save_weapon_effect_asset_atomic(
+                save_emitter_effect_asset_atomic(
                     self.project_root, "pulse", "Changed", _visual(),
                     previous_id="pulse",
                 )
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(tuple(path.parent.glob(".effect-*.tmp")), ())
 
-    def test_referenced_weapon_effect_cannot_be_renamed_or_deleted(self):
-        save_weapon_effect_asset_atomic(
+    def test_referenced_emitter_effect_cannot_be_renamed_or_deleted(self):
+        save_emitter_effect_asset_atomic(
             self.project_root, "pulse", "Pulse", _visual()
         )
         _write_module(self.project_root, "blaster_test", "weapon_forward", "pulse")
         self.assertEqual(
-            weapon_effect_references(self.project_root, "pulse"), ("blaster_test",)
+            emitter_effect_references(self.project_root, "pulse"), ("blaster_test",)
         )
         with self.assertRaisesRegex(ValueError, "blaster_test"):
-            save_weapon_effect_asset_atomic(
+            save_emitter_effect_asset_atomic(
                 self.project_root, "renamed_pulse", "Pulse", _visual(),
                 previous_id="pulse",
             )
         with self.assertRaisesRegex(ValueError, "blaster_test"):
-            delete_weapon_effect_asset(self.project_root, "pulse")
+            delete_emitter_effect_asset(self.project_root, "pulse")
         self.assertTrue(
-            (self.project_root / "assets" / "weapon_effects" / "pulse" / "effect.json").is_file()
+            (self.project_root / "assets" / "emitter_effects" / "pulse" / "effect.json").is_file()
         )
 
     def test_unreferenced_effect_can_be_renamed_and_deleted(self):
-        save_weapon_effect_asset_atomic(
+        save_emitter_effect_asset_atomic(
             self.project_root, "pulse", "Pulse", _visual()
         )
-        renamed = save_weapon_effect_asset_atomic(
+        renamed = save_emitter_effect_asset_atomic(
             self.project_root, "renamed_pulse", "Pulse", _visual(),
             previous_id="pulse",
         )
         self.assertTrue(renamed.is_file())
         self.assertFalse(
-            (self.project_root / "assets" / "weapon_effects" / "pulse" / "effect.json").exists()
+            (self.project_root / "assets" / "emitter_effects" / "pulse" / "effect.json").exists()
         )
-        delete_weapon_effect_asset(self.project_root, "renamed_pulse")
+        delete_emitter_effect_asset(self.project_root, "renamed_pulse")
         self.assertFalse(renamed.exists())
 
-    def test_engine_module_does_not_count_as_weapon_effect_reference(self):
-        save_weapon_effect_asset_atomic(
+    def test_engine_module_reference_prevents_effect_deletion(self):
+        save_emitter_effect_asset_atomic(
             self.project_root, "shared_id", "Shared ID", _visual()
         )
         _write_module(self.project_root, "booster_test", "engine", "shared_id")
-        self.assertEqual(weapon_effect_references(self.project_root, "shared_id"), ())
-        delete_weapon_effect_asset(self.project_root, "shared_id")
+        self.assertEqual(emitter_effect_references(self.project_root, "shared_id"), ("booster_test",))
+        with self.assertRaisesRegex(ValueError, "booster_test"):
+            delete_emitter_effect_asset(self.project_root, "shared_id")
 
     def test_discovery_reports_invalid_effect_assets(self):
         asset_path = (
             self.project_root
             / "assets"
-            / "weapon_effects"
+            / "emitter_effects"
             / "broken"
             / "effect.json"
         )
         asset_path.parent.mkdir(parents=True)
         asset_path.write_text(json.dumps({"id": "broken"}), encoding="utf-8")
-        self.assertEqual(discover_weapon_effect_assets(self.project_root)[0], ())
-        self.assertIn("Ungültige Schusseffekt-Definition", discover_weapon_effect_assets(
+        self.assertEqual(discover_emitter_effect_assets(self.project_root)[0], ())
+        self.assertIn("Ungültige Emitter-Effekt-Definition", discover_emitter_effect_assets(
             self.project_root
         )[1][0])
 
@@ -191,8 +206,8 @@ class WeaponEffectAuthoringTests(unittest.TestCase):
             editor._preview_shots[0]["flight_seconds"], 24.0 * 0.92 / 125.0
         )
 
-    def test_existing_shooting_effects_are_listed_when_editor_opens(self):
-        save_weapon_effect_asset_atomic(
+    def test_existing_emitter_effects_are_listed_when_editor_opens(self):
+        save_emitter_effect_asset_atomic(
             self.project_root, "blaster_test", "Blaster Test", _visual()
         )
         try:
@@ -288,7 +303,7 @@ class VFXConfigurationLayoutTests(unittest.TestCase):
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
         self.editor = object.__new__(VFXAssetEditor)
-        self.editor.visual = default_weapon_visual()
+        self.editor.visual = default_emitter_visual()
         self.editor._expanded_sections = {}
         self.editor._visual_changed = Mock()
         self.editor.form_scroll = SimpleNamespace(content=ttk.Frame(self.root))
@@ -403,7 +418,7 @@ class VFXConfigurationLayoutTests(unittest.TestCase):
             if isinstance(widget, ttk.Label)
         ]
         self.assertIn(
-            "Start with the main projectile's shape, size, lifetime and color. "
+            "Start with the main emitter's shape, size, lifetime and color. "
             "Additional emitters and detailed controls are in Advanced.",
             labels,
         )

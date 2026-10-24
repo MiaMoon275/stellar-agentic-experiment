@@ -186,16 +186,17 @@ The reusable highway-gate asset authors `configs.damage.maximum_shield` and `con
 
 A gate below maximum hull is unavailable for route traversal. A ship following the route is ejected shortly after the last fully repaired gate before the unavailable gate, as if that preceding gate were the route endpoint; the disabled gate and curve sample remain in route data. Place the ejection point one ship-collision radius beyond that repaired gate along the route, capped at half the distance to the next gate. It may next enter at a downstream gate whose hull is fully restored, or at the repaired gate after its hull is full. Shields do not determine route availability. Persistent gates remain visible at zero hull and regenerate in place, but are unavailable for traversal until fully repaired. Non-persistent gates are removed at zero hull; only an explicit external activation recreates them from their map instance and asset maxima, with no automatic respawn. Direct weapon hits are the only gate damage source; collisions and environmental damage do not damage gates. Shield regeneration follows the normal damage-recovery rules.
 
-## Weapon shot effects
-A weapon shot effect is a standalone `weapon_effect` asset stored at `assets/weapon_effects/<effect_id>/effect.json`. Weapon module definitions reference it by stable ID in `configs.effect_id`; they do not embed effect presentation data. Damage, projectile speed, range, lifetime and fire rate remain module gameplay values, separate from the effect's visual description.
+## Shared emitter effects
+A reusable emitter effect is a standalone `emitter_effect` asset stored at `assets/emitter_effects/<effect_id>/effect.json`. Weapon and engine module definitions reference it by stable ID in `configs.effect_id`; they do not embed effect presentation data. Damage, projectile speed, range, lifetime and weapon fire rate remain module gameplay values, separate from the effect's visual description.
 
-VFX1 replaces the placeholder payload **in place**. Metadata and `schema_version: 1`
-remain unchanged; `effect_type` is now `vfx-wpn-shooting`. Old `energy_projectile`
+VFX1 replaced the placeholder emitter payload. The metadata discriminator is
+`asset_type: emitter_effect`, with `schema_version: 1`. Old `energy_projectile`
 payloads, `visual.layers`, fixed backward trail lines and obsolete fields are rejected,
-not adapted. `visual` has exactly `header`, `emitters`, and `events`.
+not adapted. `visual` requires `emitters`; the `header` and `events` objects are
+optional weapon-presentation data and are ignored by thruster adapters.
 
 ### Shooting contract
-- `header`: invisible presentation follower of the successful authoritative projectile
+- Optional `header`: invisible presentation follower of the successful authoritative projectile
   spawn. Optional positive `duration` limits emission only. It never changes projectile
   speed, collision, range, lifetime, energy, or cooldown.
 - `emitters`: 1–16 independent objects with unique nonempty `id`; required `shape`,
@@ -277,7 +278,7 @@ per-element logging. These are conservative safety limits, **not measured suppor
 capacity**; representative desktop CPU/GPU/memory acceptance remains required.
 
 ### Event profiles and shared preview
-`events` requires `size` (metres), `brightness`, `muzzle_flash`, and `impacts`.
+Optional weapon-only `events` requires `size` (metres), `brightness`, `muzzle_flash`, and `impacts`.
 The explicit event profiles retain their established RGBA colors and core/shell
 scales: muzzle adds `enabled`; muzzle and impacts have `lifetime_seconds` and
 `fade_power`; impact profiles add `shape` (`orb|diamond|ring`) and `growth_scale`.
@@ -302,52 +303,34 @@ are preview inputs, never saved into shooting assets. Controls: P pause, O 0.1×
 N one 1/60 s step, J single burst, R repeat toggle, H synthetic confirmed shield
 hit, U hull, D destruction (where authored), E expiry, B bright/dark background,
 V alternate camera. Synthetic shots expire after two seconds and drain; preview
-never enters `WeaponSystem` or applies real damage. Engine layers remain active.
+never enters `WeaponSystem` or applies real damage. Thrusters use the shared emitter
+renderer through a module-specific continuous-emission adapter.
 Offscreen shader execution is automated evidence, not visible desktop acceptance.
 
-Each weapon module has its own effect asset: `blaster_mk1` references `blaster_pulse`, and `sentinel_mk1` references `sentinel_burst`. The booster is an engine module and has no shot effect.
+The `blaster_mk1` weapon references `blaster_pulse`, the `sentinel_mk1` weapon
+references `sentinel_burst`, and `booster_mk1` references `thrust_test`. The same
+emitter-effect ID may be referenced by both weapon and engine modules.
 
 Module definitions may include a `sounds` object: weapon modules use `fire`, while engine modules use `engine_loop`. The block is optional for backward compatibility. Values are project-relative resource paths, currently pointing to OGG files under `content/sounds/`. The runtime selects Panda3D's `p3openal_audio` backend before `ShowBase` initialization; all module audio is loaded through `loader.loadSfx` and played through that backend. Fire sounds play only for projectiles successfully spawned by a weapon; engine loops start with the mounted module and their volume follows target throttle. Sounds and particle effects are stopped or cleaned up when the scene is rebuilt or the runtime closes.
 
-## Engine effects
-An engine effect is a standalone `engine_effect` asset stored at `assets/engine_effects/<effect_id>/effect.json`. An engine module references it in `configs.effect_id`. The configured emitter offset is in the module's local coordinates and places the effect at the exhaust nozzle.
+## Thruster effects
+Thruster modules reference the same `emitter_effect` assets as weapons. Their
+`configs` require `effect_id`, positive `projectile_speed` (m/s), positive
+`emission_rate` (elements/s), and finite nonnegative `force_min`, `force_max`, and
+`force_travel` values. Force multipliers have no 1.0 ceiling; for example, 2.0
+doubles authored emitter size and lifetime. `force_max` must be at least
+`force_min`.
 
-Schema v1 requires `id`, `name`, `asset_type` (`engine_effect`), `schema_version` and `visual`. The visual object defines 3D `emitter_offset`, `idle_intensity`, `maximum_intensity`, `glow_intensity`, a `particles` object and `layers`. `particles` requires `birth_rate_idle` and `birth_rate_maximum` (particles/second), `size_meters`, `lifetime_seconds`, `lifetime_spread_seconds`, `velocity_mps`, `velocity_spread_mps` and `emitter_radius_meters`. Each `core` and `shell` layer defines RGBA `color`, `size_scale`, `opacity`, `birth_rate_scale` and `velocity_scale`. Size, radius and emitter offset are in meters; velocity is meters/second; intensity is normalized from 0 to 1; glow intensity is a brightness multiplier from 0 to 8. Maximum intensity and birth rate must be at least their idle values.
-
-The optional `visual.plume` object enables a generated tapered mesh in addition to the particle streams. It defines `enabled`, `shape` (`plume` or `orb`), `length_meters` (0.1-20), `width_meters` (0.05-10), `core_width_scale` (0.1-0.8) and `fade_power` (0.2-4). The outer shell uses the configured shell color/opacity and the narrow core uses the core layer. Length, width, brightness and particle emission respond to the commanded throttle; the geometric transition is smoothed. At zero throttle, new regular particles stop immediately while existing particles expire and the mesh fades away. The entire field is optional, so earlier schema-v1 engine effects remain valid.
-
-The effect consists of separate core and shell Panda3D SpriteParticleRenderer streams emitted from a small sphere at the nozzle, travelling along local negative Y, plus the optional transparent core/shell plume mesh. Emission rate, particle speed and intensity follow commanded `speed_input_percent`, not actual velocity. Zero throttle stops new emission; existing particles fade out over their configured lifetime. Each particle layer's runtime pool is capped at 512 particles. Particle properties, plume parameters and numeric ranges are validated by the loader.
-
-The current `booster_mk1` module references `booster_exhaust`. The same engine asset is used for both installed Booster-Mk1 instances; changing the asset reference allows a different engine module to use another effect.
-
-### VFX3 target (planned; not implemented)
-VFX3 replaces the engine-specific core/shell particle and plume configuration with
-a small `engine_effect` schema-v2 description at the same asset path. Keep stable
-effect IDs and module `configs.effect_id` references; migrate `booster_exhaust`
-instead of adding a parallel engine-effect family or a schema-v1 compatibility
-renderer. A flame-only profile must not require particle-emitter settings.
-
-The runtime derives one normalized output factor from commanded target throttle:
-`clamp(target_throttle_percent / 100, 0, 1)`. It does not use actual ship velocity.
-There is no idle output: at zero throttle the flame and engine-emitted elements are
-not visible and no new elements are born. Between zero and full throttle, effect
-strength varies continuously and linearly. The optional flame's authored color,
-maximum strength (0-1), and full-throttle size define its appearance at full output;
-its dimensions, including exhaust depth, scale by the normalized factor, and its
-visible strength is that factor multiplied by `maximum_strength`.
-
-`visual` keeps the module-local nozzle offset and may define the flame and/or a flat
-list of continuous emitters. Emitters reuse the family-independent shape,
-appearance, color/palette, gradient, texture and blend behavior of the VFX1
-shooting emitters, including sphere, ring, smoke and line shapes; the engine
-adapter supplies the module/nozzle frame, continuous births and exhaust motion.
-Throttle scales emitter birth rate and visible strength. Only `flame` is a new
-visual primitive: it uses the shared appearance/gradient path and adds no separate
-engine shader. Projectile headers, projectile-speed binding, shot trails and
-muzzle/impact/destruction event profiles remain weapon-specific. Preserve the
-existing shape limitations, deterministic VFX randomness, bounded resource use
-and scene-owned cleanup. Do not add a VFX editor, custom shader authoring,
-dynamic lights, bloom or gameplay behavior in this package.
+Each module's configured emission rate replaces the effect emitter schedules with
+continuous births; configured projectile speed controls the exhaust elements'
+motion. The runtime adapts each module's emitter data independently and places it
+at that module's exhaust nozzle along local negative Y. Authored emitter size and
+lifetime are the 100% baseline. Normal thrust linearly interpolates from `force_min`
+at zero commanded thrust to `force_max` at full commanded thrust. Travel blend
+interpolates from the normal-thrust result toward `force_travel`. Ship velocity
+does not affect the selected multiplier. A zero force multiplier uses the 0.1%
+floor (0.001), and force values scale size and lifetime, not emission rate. The
+old engine-specific mesh and particle placeholder is removed.
 
 ## Supported weapon boundary
 The runtime implements projectile shooting visuals and prototype shield/hull damage. Schema-v2 weapon modules define level, projectile speed, fire rate, separate shield/hull damage, energy units per shot, range, lifetime and firing cone. At hit start, positive shield receives only shield damage; a hit that depletes it does not damage hull, and a later hit against zero shield applies hull damage. `vfx-wpn-shooting` is a presentation contract, not a damage category. Ship energy/cargo capacities are loaded base attributes; runtime maintains per-instance energy when a maximum is configured (`None` remains unavailable), charges only successfully spawned shots, and applies optional time-based energy/shield recovery. Cargo remains capacity data only; no cargo simulation exists. The runtime does not implement kinetic projectiles, beam simulation, guided or unguided rockets, explosions, material-dependent impacts, shield surfaces or collision normals. The effect schema keeps projectile, muzzle and impact profiles separate from gameplay values; additional families should be added only with their corresponding authoritative simulation events. A visual effect never changes targeting, collision or damage.

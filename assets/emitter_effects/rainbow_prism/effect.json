@@ -1,6 +1,6 @@
 {
   "id": "rainbow_prism", "name": "Rainbow projectile references",
-  "asset_type": "weapon_effect", "schema_version": 1, "effect_type": "vfx-wpn-shooting",
+  "asset_type": "emitter_effect", "schema_version": 1,
   "visual": {
     "header": {},
     "emitters": [

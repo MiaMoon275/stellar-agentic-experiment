@@ -615,16 +615,20 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
         try:
             preview_count = runtime.create_vfx_showcase()
 
-            self.assertEqual(preview_count, 4)
+            expected_preview_count = len(tuple(
+                (runtime.project_root / "assets" / "emitter_effects").glob("*/effect.json")
+            ))
+            self.assertEqual(preview_count, expected_preview_count)
             self.assertEqual(runtime.weapon_system.projectiles, [])
-            self.assertEqual(len(runtime._vfx_demo_projectiles), 4)
-            self.assertEqual(len(runtime.shooting_vfx.shots), 4)
+            self.assertEqual(len(runtime._vfx_demo_projectiles), expected_preview_count)
+            expected_shot_count = expected_preview_count + len(runtime.engine_effects)
+            self.assertEqual(len(runtime.shooting_vfx.shots), expected_shot_count)
             runtime.create_vfx_showcase()
-            self.assertEqual(len(runtime._vfx_demo_projectiles), 4)
-            self.assertEqual(len(runtime.shooting_vfx.shots), 4)
-            self.assertEqual(
+            self.assertEqual(len(runtime._vfx_demo_projectiles), expected_preview_count)
+            self.assertEqual(len(runtime.shooting_vfx.shots), expected_shot_count)
+            self.assertGreater(
                 len(runtime.scene_root.findAllMatches("**/shooting-sphere")),
-                2,
+                0,
             )
             self.assertEqual(
                 runtime._update_vfx_showcase(SimpleNamespace(cont="continue")),
@@ -633,56 +637,55 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
         finally:
             runtime.close_runtime()
 
-    def test_engine_layers_stop_births_at_idle_and_emit_at_full_throttle(self) -> None:
+    def test_engine_emitters_use_shared_renderer_and_force_scaling(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
             effect = next(iter(runtime.engine_effects.values()))
-            self.assertEqual(set(effect.layers), {"core", "shell"})
-            self.assertEqual(set(effect.plume_layers), {"core", "shell"})
-            for node in effect.plume_layers.values():
-                self.assertEqual(node.getPos(), Vec3(*effect.config["emitter_offset"]))
+            self.assertIs(effect.shot.definition, effect.definition)
+            self.assertEqual(len(effect.definition["emitters"]), 3)
+            self.assertTrue(all(
+                emitter["emission"]["rate"] == effect.config["emission_rate"]
+                and emitter["binding"] == "free"
+                for emitter in effect.definition["emitters"]
+            ))
+            self.assertEqual(effect.shot.speed, effect.config["projectile_speed"])
 
             runtime.flight_state.speed_input_percent = 0.0
-            runtime._update_engine_effects()
-            for layer in effect.layers.values():
-                self.assertEqual(layer.particles.getBirthRate(), 1e9)
+            runtime.flight_state.forward_speed = 80.0
+            runtime._update_engine_effects(0.0)
+            for emitter, baseline in zip(effect.definition["emitters"], effect.base_emitters):
+                self.assertAlmostEqual(
+                    emitter["size"], baseline["size"] * effect.config["force_min"]
+                )
+                self.assertAlmostEqual(
+                    emitter["lifetime"], baseline["lifetime"] * effect.config["force_min"]
+                )
+
+            initial_count = len(effect.shot.elements)
+            runtime._update_engine_effects(0.35)
+            self.assertGreater(len(effect.shot.elements), initial_count)
 
             runtime.flight_state.speed_input_percent = 50.0
-            for _ in range(8):
-                runtime._update_engine_effects(0.1)
-            half_scale = effect.plume_layers["shell"].getScale().x
-            self.assertGreater(half_scale, 0.0)
-
-            runtime.flight_state.speed_input_percent = 100.0
-            for _ in range(8):
-                runtime._update_engine_effects(0.1)
-            self.assertGreater(effect.plume_layers["shell"].getScale().x, half_scale)
-            for _ in range(8):
-                runtime.particleMgr.doParticles(0.1)
-                runtime.physicsMgr.doPhysics(0.1)
-
-            self.assertTrue(
-                all(layer.particles.getLivingParticles() > 0 for layer in effect.layers.values())
+            runtime._update_engine_effects(0.0)
+            half_thrust_force = (
+                effect.config["force_min"]
+                + (effect.config["force_max"] - effect.config["force_min"]) * 0.5
             )
-            for layer in effect.layers.values():
-                self.assertEqual(layer.emitter.getExplicitLaunchVector(), Vec3(0, -1, 0))
+            for emitter, baseline in zip(effect.definition["emitters"], effect.base_emitters):
+                self.assertAlmostEqual(emitter["size"], baseline["size"] * half_thrust_force)
+                self.assertAlmostEqual(
+                    emitter["lifetime"], baseline["lifetime"] * half_thrust_force
+                )
 
-            runtime.flight_state.speed_input_percent = 0.0
-            runtime._update_engine_effects()
-            for layer in effect.layers.values():
-                self.assertEqual(layer.particles.getBirthRate(), 1e9)
-            for _ in range(12):
-                runtime._update_engine_effects(0.1)
-            self.assertTrue(all(node.isHidden() for node in effect.plume_layers.values()))
-            self.assertTrue(
-                all(layer.particles.getLivingParticles() > 0 for layer in effect.layers.values())
-            )
-            for _ in range(8):
-                runtime.particleMgr.doParticles(0.1)
-                runtime.physicsMgr.doPhysics(0.1)
-            self.assertTrue(
-                all(layer.particles.getLivingParticles() == 0 for layer in effect.layers.values())
-            )
+            runtime.flight_state.travel_blend = 1.0
+            runtime._update_engine_effects(0.0)
+            for emitter, baseline in zip(effect.definition["emitters"], effect.base_emitters):
+                self.assertAlmostEqual(
+                    emitter["size"], baseline["size"] * effect.config["force_travel"]
+                )
+                self.assertAlmostEqual(
+                    emitter["lifetime"], baseline["lifetime"] * effect.config["force_travel"]
+                )
         finally:
             runtime.close_runtime()
 

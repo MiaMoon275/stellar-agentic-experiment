@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 import time
+import hashlib
 from datetime import datetime, timezone
 
 from collections.abc import Mapping
@@ -12,8 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from direct.particles.ParticleEffect import ParticleEffect
-from direct.particles.Particles import Particles
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
     AmbientLight,
@@ -39,8 +38,6 @@ from panda3d.core import (
     WindowProperties,
     loadPrcFileData,
 )
-from panda3d.physics import BaseParticleEmitter, SphereVolumeEmitter
-
 from game.flight import (
     FlightConfig,
     FlightInput,
@@ -56,7 +53,11 @@ from game.hud import StatusHud
 from game.targeting_ui import TargetingDisplay
 from game.follow_camera import FollowCamera
 from game.damage import DamageResult, DamageSystem
-from game.engine_effects import engine_effect_output, engine_plume_mesh
+from game.engine_effects import (
+    engine_effect_output,
+    engine_emitter_definition,
+    scale_engine_emitters,
+)
 from game.asset_loader import (
     MapDefinition,
     highway_ship_access_allowed,
@@ -129,24 +130,19 @@ START_MAP_ID = "sol"
 PLAYER_SHIP_POSITION = Vec3(0, 0, 8)
 INITIAL_CAMERA_POSITION = Vec3(26, -44, 32)
 INITIAL_CAMERA_TARGET = Vec3(0, 14, 1)
-ENGINE_PARTICLE_POOL_CAPACITY = 512
-
-
-@dataclass(frozen=True)
-class EngineParticleLayer:
-    particles: Particles
-    renderer: Any
-    emitter: Any
 
 
 @dataclass
 class EngineEffectNodes:
     anchor_id: str
+    module_node: NodePath
+    nozzle_offset: Vec3
     config: Mapping[str, Any]
-    effect: ParticleEffect
-    layers: Mapping[str, EngineParticleLayer]
-    plume_layers: Mapping[str, NodePath]
-    throttle_fraction: float = 0.0
+    definition: dict[str, Any]
+    base_emitters: tuple[Mapping[str, Any], ...]
+    shot: Shot
+    age: float = 0.0
+    ended: bool = False
 
 
 @dataclass
@@ -1353,7 +1349,7 @@ class GameRuntime(ShowBase):
     def create_vfx_showcase(self, speed: float = 20.0, seed: int = 1, stress: int = 1,
                             isolate: str | None = None) -> int:
         """Synthetic projectiles use the exact gameplay validator/simulation/renderer."""
-        from game.asset_loader import load_weapon_effect_definition
+        from game.asset_loader import load_emitter_effect_definition
         if self.vfx is None or self.shooting_vfx is None or self.scene_root is None:
             raise RuntimeError("VFX-Verwaltung fehlt für Profilvorschau")
         self._clear_vfx_showcase()
@@ -1374,8 +1370,8 @@ class GameRuntime(ShowBase):
             self.camera.lookAt(0,10,2)
         self.flight_state.speed_input_percent = 100.0
         self._update_engine_effects()
-        for path in sorted((self.project_root/"assets"/"weapon_effects").glob("*/effect.json")):
-            definition = load_weapon_effect_definition(self.project_root,path.parent.name)
+        for path in sorted((self.project_root/"assets"/"emitter_effects").glob("*/effect.json")):
+            definition = load_emitter_effect_definition(self.project_root,path.parent.name)
             visual = definition.visual
             if isolate:
                 visual = dict(visual, emitters=tuple(e for e in visual["emitters"] if e["id"] == isolate))
@@ -1405,10 +1401,11 @@ class GameRuntime(ShowBase):
                 shot=self.shooting_vfx.start(definition,seed,origin,direction,self._vfx_demo_speed)
                 if shot is not None:
                     self._vfx_demo_projectiles.append(VfxDemoProjectile(shot,origin,direction,self._vfx_demo_speed))
-                    event=definition["events"]["muzzle_flash"]
-                    if event["enabled"]:
+                    events = definition.get("events")
+                    event = events["muzzle_flash"] if events is not None else None
+                    if event is not None and event["enabled"]:
                         self.vfx.spawn_flash(origin,tuple(event["core_color"]),tuple(event["shell_color"]),
-                            definition["events"]["size"]*event["size_scale"],event["shell_scale"],
+                            events["size"]*event["size_scale"],event["shell_scale"],
                             event["core_scale"],event["lifetime_seconds"],event["fade_power"])
         self.shooting_vfx.render(self.camera)
 
@@ -1431,12 +1428,15 @@ class GameRuntime(ShowBase):
             # Synthetic confirmed hit is explicit, never inferred from header ending.
             if action != "expiry":
                 for definition in self._vfx_demo_templates:
-                    event=definition["events"]["impacts"].get(
+                    events = definition.get("events")
+                    if events is None:
+                        continue
+                    event=events["impacts"].get(
                         {"hit":"shield","hull":"hull","destruction":"destruction"}[action])
                     if event is None:
                         continue
                     self.vfx.spawn_flash(Vec3(0,5,2),tuple(event["core_color"]),tuple(event["shell_color"]),
-                        definition["events"]["size"]*event["size_scale"],event["shell_scale"],
+                        events["size"]*event["size_scale"],event["shell_scale"],
                         event["core_scale"],event["lifetime_seconds"],event["fade_power"],event["shape"],
                         event["growth_scale"])
         elif action == "background":
@@ -1499,171 +1499,97 @@ class GameRuntime(ShowBase):
         module_node: NodePath,
         anchor_id: str,
         config: Mapping[str, Any],
+        visual: Mapping[str, Any],
+        nozzle_offset: tuple[float, float, float],
     ) -> EngineEffectNodes:
-        particle_config = config["particles"]
-        if self.vfx is None:
-            raise RuntimeError("VFX-Verwaltung fehlt für Engine-Partikel")
-        effect = ParticleEffect()
-        layers: dict[str, EngineParticleLayer] = {}
-        plume_layers: dict[str, NodePath] = {}
-        for layer_name, layer_config in config["layers"].items():
-            particles = Particles(f"engine-{layer_name}-{module_node.getName()}")
-            particles.setFactory("PointParticleFactory")
-            factory = particles.getFactory()
-            factory.setLifespanBase(float(particle_config["lifetime_seconds"]))
-            factory.setLifespanSpread(float(particle_config["lifetime_spread_seconds"]))
-            particles.setEmitter("SphereVolumeEmitter")
-            emitter = particles.getEmitter()
-            emitter.setEmissionType(BaseParticleEmitter.ET_EXPLICIT)
-            emitter.setExplicitLaunchVector(Vec3(0, -1, 0))
-            emitter.setRadius(float(particle_config["emitter_radius_meters"]))
-            velocity_scale = float(layer_config["velocity_scale"])
-            emitter.setAmplitude(float(particle_config["velocity_mps"]) * 0.35 * velocity_scale)
-            emitter.setAmplitudeSpread(float(particle_config["velocity_spread_mps"]) * velocity_scale)
-            particles.setRenderer("SpriteParticleRenderer")
-            renderer = particles.getRenderer()
-            renderer.setTexture(self.vfx.texture(), 1.0)
-            size = float(particle_config["size_meters"]) * float(layer_config["size_scale"])
-            renderer.setSize(size, size)
-            renderer.setAlphaMode(renderer.PRALPHAOUT)
-            layer_color = layer_config["color"]
-            idle_intensity = float(config["idle_intensity"])
-            renderer.setColor(
-                Vec4(
-                    layer_color[0] * idle_intensity * float(config["glow_intensity"]),
-                    layer_color[1] * idle_intensity * float(config["glow_intensity"]),
-                    layer_color[2] * idle_intensity * float(config["glow_intensity"]),
-                    layer_color[3] * float(layer_config["opacity"]) * idle_intensity,
-                )
-            )
-            particles.setLocalVelocityFlag(True)
-            maximum_rate = (
-                float(particle_config["birth_rate_maximum"])
-                * float(layer_config["birth_rate_scale"])
-            )
-            particles.setPoolSize(
-                min(
-                    ENGINE_PARTICLE_POOL_CAPACITY,
-                    max(1, int(maximum_rate * float(particle_config["lifetime_seconds"]) * 2)),
-                )
-            )
-            idle_rate = float(particle_config["birth_rate_idle"]) * float(layer_config["birth_rate_scale"])
-            particles.setBirthRate(1.0 / idle_rate if idle_rate > 0.0 else 1e9)
-            effect.addParticles(particles)
-            layers[layer_name] = EngineParticleLayer(particles, renderer, emitter)
-
-        plume_config = config.get("plume")
-        if plume_config is not None and plume_config["enabled"]:
-            for layer_name, layer_config in config["layers"].items():
-                width_scale = (
-                    float(plume_config["core_width_scale"])
-                    if layer_name == "core"
-                    else 1.0
-                )
-                vertices, triangles = engine_plume_mesh(
-                    float(plume_config["width_meters"]) * width_scale,
-                    float(plume_config["length_meters"]),
-                    plume_config["shape"],
-                )
-                vertex_data = GeomVertexData(
-                    f"engine-plume-{layer_name}-{module_node.getName()}",
-                    GeomVertexFormat.getV3c4(),
-                    Geom.UHStatic,
-                )
-                vertex_data.setNumRows(len(vertices))
-                vertex_writer = GeomVertexWriter(vertex_data, "vertex")
-                color_writer = GeomVertexWriter(vertex_data, "color")
-                color = layer_config["color"]
-                opacity = float(layer_config["opacity"])
-                fade_power = float(plume_config["fade_power"])
-                radial_segments = 16
-                longitudinal_segments = 8
-                for vertex_index, vertex in enumerate(vertices):
-                    longitudinal_index = vertex_index // radial_segments
-                    fraction = longitudinal_index / longitudinal_segments
-                    alpha = (1.0 - fraction) ** fade_power * opacity
-                    vertex_writer.addData3f(*vertex)
-                    color_writer.addData4f(color[0], color[1], color[2], alpha)
-                primitive = GeomTriangles(Geom.UHStatic)
-                for triangle in triangles:
-                    primitive.addVertices(*triangle)
-                    primitive.closePrimitive()
-                geometry = Geom(vertex_data)
-                geometry.addPrimitive(primitive)
-                geometry_node = GeomNode(f"engine-plume-{layer_name}")
-                geometry_node.addGeom(geometry)
-                plume_node = module_node.attachNewNode(geometry_node)
-                plume_node.setPos(Vec3(*config["emitter_offset"]))
-                plume_node.setTransparency(TransparencyAttrib.M_alpha)
-                plume_node.setDepthWrite(False)
-                plume_node.setLightOff(1)
-                plume_node.setTwoSided(True)
-                plume_node.setColorScale(1, 1, 1, 0)
-                plume_node.hide()
-                plume_layers[layer_name] = plume_node
-
-        effect.start(module_node, renderParent=self.render)
-        effect.setName(f"engine-effect-{module_node.getName()}")
-        effect.setPos(module_node, Vec3(*config["emitter_offset"]))
-        effect.setLightOff(1)
-        return EngineEffectNodes(anchor_id, config, effect, layers, plume_layers)
+        renderer = self.shooting_vfx
+        if renderer is None:
+            raise RuntimeError("Shared emitter renderer is unavailable for thruster effects")
+        definition = engine_emitter_definition(visual, float(config["emission_rate"]))
+        base_emitters = tuple(dict(emitter) for emitter in definition["emitters"])
+        output = engine_effect_output(
+            config,
+            self.flight_state.speed_input_percent,
+            self.flight_state.travel_blend,
+        )
+        scale_engine_emitters(definition, base_emitters, output.force_multiplier)
+        nozzle_position, exhaust_direction = self._engine_nozzle_pose(
+            module_node, Vec3(*nozzle_offset)
+        )
+        seed_bytes = hashlib.sha256(
+            f"thruster:{anchor_id}:{config['effect_id']}".encode("utf-8")
+        ).digest()
+        shot = renderer.start(
+            definition,
+            int.from_bytes(seed_bytes[:8], "big"),
+            nozzle_position,
+            exhaust_direction,
+            float(config["projectile_speed"]),
+        )
+        if shot is None:
+            raise RuntimeError(f"Shared emitter capacity exhausted while mounting thruster {anchor_id}")
+        return EngineEffectNodes(
+            anchor_id=anchor_id,
+            module_node=module_node,
+            nozzle_offset=Vec3(*nozzle_offset),
+            config=config,
+            definition=definition,
+            base_emitters=base_emitters,
+            shot=shot,
+        )
 
     def _update_engine_effects(self, dt: float = 0.1) -> None:
+        renderer = self.shooting_vfx
+        if renderer is None:
+            if self.engine_effects:
+                raise RuntimeError("Shared emitter renderer was released while thruster effects remain")
+            return
         target_throttle = self.flight_state.speed_input_percent
         for effect in self.engine_effects.values():
             config = effect.config
-            output = engine_effect_output(config, target_throttle)
-            response = 1.0 - math.exp(-max(0.0, dt) / 0.16) if dt > 0.0 else 0.0
-            effect.throttle_fraction += (
-                output.throttle_fraction - effect.throttle_fraction
-            ) * response
-            throttle_fraction = effect.throttle_fraction
-            particle_config = config["particles"]
-            birth_rate = 0.0 if output.throttle_fraction == 0.0 else (
-                float(particle_config["birth_rate_idle"])
-                + (float(particle_config["birth_rate_maximum"])
-                   - float(particle_config["birth_rate_idle"]))
-                * throttle_fraction
+            if effect.shot not in renderer.shots:
+                continue
+            output = engine_effect_output(
+                config,
+                target_throttle,
+                self.flight_state.travel_blend,
             )
-            intensity_value = (
-                float(config["idle_intensity"])
-                + (float(config["maximum_intensity"]) - float(config["idle_intensity"]))
-                * throttle_fraction
+            scale_engine_emitters(
+                effect.definition,
+                effect.base_emitters,
+                output.force_multiplier,
             )
-            intensity = intensity_value * float(config["glow_intensity"])
-            for layer_name, layer in effect.layers.items():
-                layer_config = config["layers"][layer_name]
-                layer_rate = birth_rate * float(layer_config["birth_rate_scale"])
-                layer.particles.setBirthRate(1.0 / layer_rate if layer_rate > 0.0 else 1e9)
-                layer.emitter.setAmplitude(
-                    float(particle_config["velocity_mps"])
-                    * (0.35 + 0.65 * throttle_fraction)
-                    * float(layer_config["velocity_scale"])
-                )
-                color = layer_config["color"]
-                layer.renderer.setColor(
-                    Vec4(
-                        color[0] * intensity,
-                        color[1] * intensity,
-                        color[2] * intensity,
-                        color[3] * float(layer_config["opacity"]) * intensity_value,
-                    )
-                )
-            for plume in effect.plume_layers.values():
-                if throttle_fraction <= 0.005:
-                    plume.hide()
-                    continue
-                plume.setScale(throttle_fraction ** 0.65)
-                plume.setColorScale(
-                    1.0,
-                    1.0,
-                    1.0,
-                    min(1.0, throttle_fraction * intensity_value),
-                )
-                plume.show()
+            if self.player_destroyed and not effect.ended:
+                renderer.end(effect.shot)
+                effect.ended = True
+            nozzle_position, exhaust_direction = self._engine_nozzle_pose(
+                effect.module_node,
+                effect.nozzle_offset,
+            )
+            effect.age += max(0.0, dt)
+            renderer.advance(
+                effect.shot,
+                effect.age,
+                nozzle_position,
+                exhaust_direction,
+                float(config["projectile_speed"]),
+            )
             sound = self.module_sounds.get(effect.anchor_id)
             if sound is not None:
-                sound.setVolume(intensity_value)
+                sound.setVolume(output.throttle_fraction)
+
+    def _engine_nozzle_pose(
+        self,
+        module_node: NodePath,
+        nozzle_offset: Vec3,
+    ) -> tuple[Vec3, Vec3]:
+        module_quaternion = module_node.getQuat(self.render)
+        position = module_node.getPos(self.render) + module_quaternion.xform(nozzle_offset)
+        direction = module_quaternion.xform(Vec3(0, -1, 0))
+        if direction.lengthSquared() <= 1e-12:
+            raise RuntimeError(f"Thruster {module_node.getName()} has no exhaust direction")
+        direction.normalize()
+        return position, direction
 
     def _load_module_sound(self, module: MountedModule) -> None:
         for sound_name, sound_path in module.sounds.items():
@@ -1687,8 +1613,6 @@ class GameRuntime(ShowBase):
         for sound in self.module_sounds.values():
             sound.stop()
         self.module_sounds.clear()
-        for effect in self.engine_effects.values():
-            effect.effect.cleanup()
         self.engine_effects.clear()
 
     def _build_self_collision_mesh(self, assembly: ShipAssembly, hull_center: Vec3) -> None:
@@ -1752,10 +1676,14 @@ class GameRuntime(ShowBase):
         self.model_texture_paths[module.anchor_id] = texture_path
         self._load_module_sound(module)
         if module.engine_effect is not None:
+            if module.engine_config is None or module.engine_nozzle_offset is None:
+                raise RuntimeError(f"Thruster {module.module_id} is missing its validated effect settings")
             self.engine_effects[module.anchor_id] = self._create_engine_effect(
                 module_node,
                 module.anchor_id,
+                module.engine_config,
                 module.engine_effect,
+                module.engine_nozzle_offset,
             )
 
     def _install_lighting(self, root: NodePath) -> None:

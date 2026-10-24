@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from panda3d.core import Vec3, NodePath
 
-from game.asset_loader import AssetLoadError, load_weapon_effect_definition
+from game.asset_loader import AssetLoadError, load_emitter_effect_definition
 from game.shooting_vfx import (
     ShootingSimulation, ShootingRenderer, frame, gradient, linear, validate,
     MAX_CATCHUP, MAX_ELEMENTS, MAX_INSTANCE, MAX_SEGMENTS,
@@ -22,11 +22,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def authored(name="blaster_pulse"):
-    return json.loads((ROOT/f"assets/weapon_effects/{name}/effect.json").read_text())
+    return json.loads((ROOT/f"assets/emitter_effects/{name}/effect.json").read_text())
 
 
 def definition(name="blaster_pulse"):
-    return load_weapon_effect_definition(ROOT,name).visual
+    return load_emitter_effect_definition(ROOT,name).visual
 
 
 def one_emitter(**changes):
@@ -39,13 +39,14 @@ def one_emitter(**changes):
 
 class ValidationTests(unittest.TestCase):
     def test_all_bundled_references_frozen_same_metadata(self):
-        for path in (ROOT/"assets/weapon_effects").glob("*/effect.json"):
+        for path in (ROOT/"assets/emitter_effects").glob("*/effect.json"):
             data=json.loads(path.read_text())
-            result=load_weapon_effect_definition(ROOT,path.parent.name)
+            result=load_emitter_effect_definition(ROOT,path.parent.name)
             self.assertEqual(data["schema_version"],1)
-            self.assertEqual(result.effect_type,"vfx-wpn-shooting")
-            with self.assertRaises(TypeError):
-                result.visual["header"]["duration"]=2
+            self.assertEqual(data["asset_type"],"emitter_effect")
+            if "header" in result.visual:
+                with self.assertRaises(TypeError):
+                    result.visual["header"]["duration"]=2
             validate(data["visual"],ROOT,str(path))
 
     def test_invalid_paths_values_and_obsolete_payload(self):
@@ -91,17 +92,17 @@ class ValidationTests(unittest.TestCase):
     def test_loader_reports_asset_emitter_field_and_rejects_old_effect_type(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            path=root/"assets/weapon_effects/blaster_pulse/effect.json"
+            path=root/"assets/emitter_effects/blaster_pulse/effect.json"
             path.parent.mkdir(parents=True)
             data=authored()
             data["visual"]["emitters"][1]["size"]=-1
             path.write_text(json.dumps(data))
             with self.assertRaisesRegex(AssetLoadError,r"blaster_pulse.*emitters\[1\]\(rings\).size"):
-                load_weapon_effect_definition(root,"blaster_pulse")
-            data["effect_type"]="energy_projectile"
+                load_emitter_effect_definition(root,"blaster_pulse")
+            data["asset_type"]="weapon_effect"
             path.write_text(json.dumps(data))
-            with self.assertRaisesRegex(AssetLoadError,"effect_type"):
-                load_weapon_effect_definition(root,"blaster_pulse")
+            with self.assertRaisesRegex(AssetLoadError,"asset_type"):
+                load_emitter_effect_definition(root,"blaster_pulse")
 
     def test_checked_texture_decode_and_path(self):
         from panda3d.core import PNMImage, Filename
@@ -140,6 +141,15 @@ class SimulationTests(unittest.TestCase):
             age+=dt
             sim.advance(shot,age,Vec3(0,10*age,0),Vec3(0,1,0),10)
         return sim,shot
+
+    def test_generic_emitter_runs_without_weapon_header_or_event_profiles(self):
+        data=one_emitter()
+        data.pop("header")
+        data.pop("events")
+        sim=ShootingSimulation()
+        shot=sim.start(data,42,Vec3(0),Vec3(0,1,0),10)
+        sim.advance(shot,.2,Vec3(0,2,0),Vec3(0,1,0),10)
+        self.assertTrue(shot.elements)
 
     def test_partition_invariant_id_time_random_and_position(self):
         _,coarse=self.trajectory([.6])
@@ -350,9 +360,16 @@ class RuntimeBoundaryTests(unittest.TestCase):
         original_camera=runtime.camera
         try:
             runtime.camera=NodePath("preview-camera")
-            self.assertEqual(runtime.create_vfx_showcase(speed=20,seed=123,stress=2,isolate="rings"),1)
+            expected_ring_templates = sum(
+                any(emitter["id"] == "rings" for emitter in json.loads(path.read_text())["visual"]["emitters"])
+                for path in (ROOT / "assets" / "emitter_effects").glob("*/effect.json")
+            )
+            self.assertEqual(
+                runtime.create_vfx_showcase(speed=20,seed=123,stress=2,isolate="rings"),
+                expected_ring_templates,
+            )
             initial=runtime._vfx_demo_projectiles
-            self.assertEqual(len(initial),2)
+            self.assertEqual(len(initial),expected_ring_templates*2)
             self.assertTrue(all(e.emitter["id"]=="rings" for p in initial for e in p.shot.elements))
             identities=[(p.shot.seed,tuple(e.identity for e in p.shot.elements)) for p in initial]
             task=SimpleNamespace(cont="continue")
@@ -370,18 +387,29 @@ class RuntimeBoundaryTests(unittest.TestCase):
                 self.assertTrue(all(abs(p.shot.age-(1/60+.025))<1e-9 for p in initial))
                 runtime._vfx_demo_control("slow")
                 runtime._update_vfx_showcase(task)
-                self.assertEqual(len(runtime._vfx_demo_projectiles),4)
+                self.assertEqual(
+                    len(runtime._vfx_demo_projectiles), expected_ring_templates * 4
+                )
                 runtime._vfx_demo_control("repeat")
                 runtime._vfx_demo_control("expiry")
                 self.assertTrue(all(p.shot.ended for p in runtime._vfx_demo_projectiles))
-            drain_clock=SimpleNamespace(getGlobalClock=lambda:SimpleNamespace(getDt=lambda:4.))
+            drain_clock=SimpleNamespace(getGlobalClock=lambda:SimpleNamespace(getDt=lambda:61.))
             with patch("game.runtime.ClockObject",drain_clock):
                 runtime._update_vfx_showcase(task)
-            self.assertFalse(runtime.shooting_vfx.shots)
+            self.assertTrue(
+                all(
+                    effect.shot in runtime.shooting_vfx.shots
+                    for effect in runtime.engine_effects.values()
+                )
+            )
             self.assertFalse(runtime._vfx_demo_projectiles)
             self.assertEqual(runtime.vfx.active_count,0)
+            expected_hit_profiles = sum(
+                definition.get("events", {}).get("impacts", {}).get("shield") is not None
+                for definition in runtime._vfx_demo_templates
+            )
             runtime._vfx_demo_control("hit")
-            self.assertEqual(runtime.vfx.active_count,1)
+            self.assertEqual(runtime.vfx.active_count, expected_hit_profiles)
             self.assertFalse(runtime.weapon_system.projectiles)
             runtime._vfx_demo_control("camera")
             self.assertTrue(runtime._vfx_demo_side)
@@ -391,8 +419,22 @@ class RuntimeBoundaryTests(unittest.TestCase):
                 identities,
             )
             runtime._clear_vfx_showcase()
-            self.assertFalse(runtime.shooting_vfx.shots)
-            self.assertEqual((runtime.shooting_vfx.element_count,runtime.shooting_vfx.segment_count),(0,0))
+            self.assertEqual(
+                set(runtime.shooting_vfx.shots),
+                {effect.shot for effect in runtime.engine_effects.values()},
+            )
+            self.assertEqual(
+                runtime.shooting_vfx.element_count,
+                sum(len(effect.shot.elements) for effect in runtime.engine_effects.values()),
+            )
+            self.assertEqual(
+                runtime.shooting_vfx.segment_count,
+                sum(
+                    max(0, len(element.points) - 1)
+                    for effect in runtime.engine_effects.values()
+                    for element in effect.shot.elements
+                ),
+            )
             self.assertEqual(runtime.vfx.active_count,0)
         finally:
             runtime.camera=original_camera
@@ -420,17 +462,22 @@ class RuntimeBoundaryTests(unittest.TestCase):
             self.assertFalse(runtime.weapon_system.projectiles)
             self.assertFalse(runtime.projectile_visuals)
             renderer=runtime.shooting_vfx
-            self.assertEqual(len(renderer.shots),1)
-            self.assertTrue(renderer.shots[0].ended)
-            self.assertTrue(all(not e.visible for e in renderer.shots[0].elements if e.emitter["binding"]=="attached"))
-            self.assertTrue(any(e.visible for e in renderer.shots[0].elements if e.emitter["binding"]=="free"))
+            weapon_shots = [shot for shot in renderer.shots if shot.key is not None]
+            self.assertEqual(len(weapon_shots),1)
+            weapon_shot = weapon_shots[0]
+            self.assertTrue(weapon_shot.ended)
+            self.assertTrue(all(not e.visible for e in weapon_shot.elements if e.emitter["binding"]=="attached"))
+            self.assertTrue(any(e.visible for e in weapon_shot.elements if e.emitter["binding"]=="free"))
             runtime._update_projectile_visuals(4)
-            self.assertFalse(renderer.shots)
+            self.assertFalse(any(shot.key is not None for shot in renderer.shots))
+            self.assertEqual(len(renderer.shots), len(runtime.engine_effects))
             runtime.camera=camera
             runtime.rebuild_scene()
             self.assertFalse(renderer.shots)
             self.assertFalse(renderer.pool)
-            self.assertFalse(runtime.shooting_vfx.shots)
+            self.assertEqual(
+                len(runtime.shooting_vfx.shots), len(runtime.engine_effects)
+            )
         finally:
             runtime.camera=camera
             runtime.close_runtime()

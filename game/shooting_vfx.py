@@ -135,10 +135,11 @@ def validate(data, root: Path, context: str) -> None:
         if stops[0]["at"] != 0 or stops[-1]["at"] != 1:
             fail(path, "gradient endpoints must be 0 and 1")
 
-    obj(data, "visual", {"header", "emitters", "events"})
-    obj(data["header"], "header", set(), {"duration"})
-    if "duration" in data["header"]:
-        num(data["header"]["duration"], "header.duration", 0.000001, 3600)
+    obj(data, "visual", {"emitters"}, {"header", "events"})
+    if "header" in data:
+        obj(data["header"], "header", set(), {"duration"})
+        if "duration" in data["header"]:
+            num(data["header"]["duration"], "header.duration", 0.000001, 3600)
     emitters = data["emitters"]
     if not isinstance(emitters, list) or not 1 <= len(emitters) <= 16:
         fail("emitters", "expected 1..16 emitters")
@@ -243,10 +244,11 @@ def validate(data, root: Path, context: str) -> None:
             if "spatial_gradient" in t:
                 gradient(t["spatial_gradient"], p + ".trail.spatial_gradient", True)
                 choice(t["spatial_gradient"]["axis"], p + ".trail.spatial_gradient.axis", {"trail_length", "trail_width"})
-    # Event profiles are validated by the existing explicit event-profile validator.
-    obj(data["events"], "events", {"size", "brightness", "muzzle_flash", "impacts"})
-    num(data["events"]["size"], "events.size", 0.01, 5)
-    num(data["events"]["brightness"], "events.brightness", 0, 8)
+    if "events" in data:
+        # Event profiles are weapon-only and validated by the asset loader.
+        obj(data["events"], "events", {"size", "brightness", "muzzle_flash", "impacts"})
+        num(data["events"]["size"], "events.size", 0.01, 5)
+        num(data["events"]["brightness"], "events.brightness", 0, 8)
 
 
 def linear(c):
@@ -409,7 +411,7 @@ class ShootingSimulation:
                 period = (schedule.get("interval") if schedule["mode"] == "interval" else
                           1 / schedule["rate"] if schedule["mode"] == "rate" else None)
                 start = schedule.get("delay", 0) + (period if period and not schedule["immediate"] else 0)
-                limit = min(age, shot.definition["header"].get("duration", math.inf),
+                limit = min(age, shot.definition.get("header", {}).get("duration", math.inf),
                             schedule.get("delay", 0) + schedule.get("duration", math.inf))
                 n = shot.next_events[em["id"]]
                 last = (math.floor((limit - start + 1e-10) / period) if period else 0) if limit + 1e-10 >= start else -1

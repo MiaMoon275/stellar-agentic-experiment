@@ -15,7 +15,9 @@ from game.asset_loader import (
     highway_access_allowed,
     highway_ship_access_allowed,
     load_map_definition,
-    load_weapon_effect_definition,
+    load_emitter_effect_definition,
+    validate_emitter_effect_data,
+    _validate_engine_config,
     _read_json,
     _read_json_cached,
 )
@@ -80,18 +82,17 @@ class AssetLoaderTests(unittest.TestCase):
             resource_path = root / resource
             resource_path.parent.mkdir(parents=True, exist_ok=True)
             resource_path.write_text(contents, encoding="utf-8")
-        effect_path = root / "assets/weapon_effects/test_effect/effect.json"
+        effect_path = root / "assets/emitter_effects/test_effect/effect.json"
         effect_path.parent.mkdir(parents=True)
         effect_path.write_text(
             json.dumps(
                 {
                     "id": "test_effect",
                     "name": "Test Effect",
-                    "asset_type": "weapon_effect",
+                    "asset_type": "emitter_effect",
                     "schema_version": 1,
-                    "effect_type": "vfx-wpn-shooting",
                     "visual": json.loads(
-                        (Path(__file__).resolve().parents[1] / "assets/weapon_effects/blaster_pulse/effect.json").read_text()
+                        (Path(__file__).resolve().parents[1] / "assets/emitter_effects/blaster_pulse/effect.json").read_text()
                     )["visual"],
                 }
             ),
@@ -695,15 +696,20 @@ class AssetLoaderTests(unittest.TestCase):
         booster = load_asset_definition(project_root, "booster_mk1", "module")
         self.assertEqual(booster.schema_version, 1)
         self.assertEqual(booster.sounds["engine_loop"].name, "thrusterFire_000.ogg")
+        self.assertEqual(booster.configs["effect_id"], "thrust_test")
+        self.assertEqual(booster.configs["projectile_speed"], 0.1)
+        self.assertEqual(booster.configs["emission_rate"], 10.0)
+        self.assertEqual(booster.configs["force_min"], 0.2)
+        self.assertEqual(booster.configs["force_max"], 1.5)
+        self.assertEqual(booster.configs["force_travel"], 2.0)
         with self.assertRaises(TypeError):
             ship.configs["flight"] = {}
 
-    def test_weapon_effect_assets_have_distinct_valid_visual_definitions(self) -> None:
+    def test_emitter_effect_assets_have_distinct_valid_visual_definitions(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
-        blaster = load_weapon_effect_definition(project_root, "blaster_pulse")
-        sentinel = load_weapon_effect_definition(project_root, "sentinel_burst")
+        blaster = load_emitter_effect_definition(project_root, "blaster_pulse")
+        sentinel = load_emitter_effect_definition(project_root, "sentinel_burst")
 
-        self.assertEqual(blaster.effect_type, "vfx-wpn-shooting")
         self.assertEqual(blaster.visual["emitters"][0]["shape"], "sphere")
         self.assertEqual(blaster.visual["events"]["muzzle_flash"]["lifetime_seconds"], 0.055)
         self.assertEqual(blaster.visual["events"]["impacts"]["shield"]["shape"], "ring")
@@ -711,7 +717,63 @@ class AssetLoaderTests(unittest.TestCase):
         self.assertEqual(sentinel.visual["emitters"][0]["trail"]["lifetime"], 0.5)
         self.assertNotEqual(blaster.visual["emitters"][0]["color"], sentinel.visual["emitters"][0]["color"])
 
-    def test_missing_weapon_effect_reference_is_rejected(self) -> None:
+    def test_emitter_effect_does_not_require_weapon_header_or_events(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+        visual = {
+            "emitters": [{
+                "id": "thruster",
+                "shape": "sphere",
+                "emission": {"mode": "rate", "count": 1, "rate": 3.0, "immediate": True},
+                "size": 0.5,
+                "lifetime": 1.0,
+                "binding": "free",
+                "orientation": "velocity",
+                "color": {"rgb": [1.0, 0.5, 0.2], "opacity": 1.0},
+            }],
+        }
+        definition = validate_emitter_effect_data(
+            project_root,
+            {
+                "id": "generic_test",
+                "name": "Generic Test",
+                "asset_type": "emitter_effect",
+                "schema_version": 1,
+                "visual": visual,
+            },
+            context="generic_test",
+        )
+
+        self.assertEqual(definition.visual["emitters"][0]["id"], "thruster")
+        self.assertNotIn("header", definition.visual)
+        self.assertNotIn("events", definition.visual)
+
+    def test_thruster_force_scales_above_one_are_valid(self) -> None:
+        config = {
+            "effect_id": "thrust_test",
+            "projectile_speed": 4.0,
+            "emission_rate": 3.0,
+            "force_travel": 2.5,
+            "force_max": 2.0,
+            "force_min": 1.25,
+        }
+        _validate_engine_config(config, Path("booster/module.json"))
+
+        for field, value in (
+            ("force_min", -0.1),
+            ("force_max", float("inf")),
+            ("force_travel", True),
+        ):
+            invalid = dict(config, **{field: value})
+            with self.subTest(field=field), self.assertRaises(AssetLoadError):
+                _validate_engine_config(invalid, Path("booster/module.json"))
+
+        with self.assertRaisesRegex(AssetLoadError, "force_max"):
+            _validate_engine_config(
+                dict(config, force_min=2.5, force_max=2.0),
+                Path("booster/module.json"),
+            )
+
+    def test_missing_emitter_effect_reference_is_rejected(self) -> None:
         valid_configs = {
             "effect_id": "missing_effect",
             "fire_rate": 3.0,
@@ -728,7 +790,7 @@ class AssetLoaderTests(unittest.TestCase):
             root = Path(temporary_directory)
             self._write_weapon_asset(root, valid_configs)
 
-            with self.assertRaisesRegex(AssetLoadError, "Schusseffekt 'missing_effect' nicht gefunden"):
+            with self.assertRaisesRegex(AssetLoadError, "Emitter-Effekt 'missing_effect' nicht gefunden"):
                 load_asset_definition(root, "test_weapon", "module")
 
     def test_module_without_optional_sound_block_remains_compatible(self) -> None:

@@ -1,0 +1,152 @@
+{
+  "id": "thrust_test",
+  "name": "New Thrust",
+  "asset_type": "emitter_effect",
+  "schema_version": 1,
+  "visual": {
+    "header": {},
+    "emitters": [
+      {
+        "id": "core",
+        "shape": "smoke",
+        "size": 4.0,
+        "lifetime": 2.0,
+        "emission": {
+          "mode": "once",
+          "count": 1
+        },
+        "binding": "attached",
+        "orientation": "camera",
+        "color": {
+          "rgb": [
+            0.976471,
+            0.6,
+            0.862745
+          ],
+          "opacity": 1.0
+        },
+        "plane": "XZ",
+        "width": 0.035,
+        "growth": -2.0,
+        "fade_out": 2.959501557632399
+      },
+      {
+        "id": "rings",
+        "shape": "ring",
+        "size": 2.9213492853932586,
+        "lifetime": 3.033708814606742,
+        "emission": {
+          "mode": "once",
+          "count": 1
+        },
+        "binding": "attached",
+        "orientation": "projectile",
+        "color": {
+          "rgb": [
+            0.360784,
+            0.0470588,
+            0.619608
+          ],
+          "opacity": 1.0
+        },
+        "plane": "XZ",
+        "width": 0.03,
+        "growth": -1.0,
+        "fade_in": 0.778816199376947,
+        "fade_out": 2.64797507788162
+      },
+      {
+        "id": "rings_small",
+        "shape": "ring",
+        "size": 0.7865178460674158,
+        "lifetime": 5.4606750662921355,
+        "emission": {
+          "mode": "once",
+          "count": 1
+        },
+        "binding": "attached",
+        "orientation": "projectile",
+        "color": {
+          "rgb": [
+            0.411765,
+            0.0588235,
+            0.588235
+          ],
+          "opacity": 1.0
+        },
+        "plane": "XZ",
+        "width": 0.05,
+        "fade_in": 17.601246105919003,
+        "fade_out": 0.0
+      }
+    ],
+    "events": {
+      "size": 0.01,
+      "brightness": 0.0,
+      "muzzle_flash": {
+        "enabled": true,
+        "core_color": [
+          0.9,
+          0.98,
+          1.0,
+          1.0
+        ],
+        "shell_color": [
+          0.62,
+          0.88,
+          1.0,
+          0.45
+        ],
+        "size_scale": 1.3,
+        "core_scale": 0.42,
+        "shell_scale": 1.65,
+        "lifetime_seconds": 0.055,
+        "fade_power": 1.25
+      },
+      "impacts": {
+        "hull": {
+          "shape": "orb",
+          "core_color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "shell_color": [
+            0.4,
+            0.8,
+            1.0,
+            0.5
+          ],
+          "size_scale": 1.0,
+          "core_scale": 0.4,
+          "shell_scale": 1.8,
+          "lifetime_seconds": 0.2,
+          "fade_power": 1.0,
+          "growth_scale": 1.0
+        },
+        "shield": {
+          "shape": "orb",
+          "core_color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "shell_color": [
+            0.4,
+            0.8,
+            1.0,
+            0.5
+          ],
+          "size_scale": 1.0,
+          "core_scale": 0.4,
+          "shell_scale": 1.8,
+          "lifetime_seconds": 0.2,
+          "fade_power": 1.0,
+          "growth_scale": 1.0
+        }
+      }
+    }
+  }
+}

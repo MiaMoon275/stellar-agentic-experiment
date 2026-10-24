@@ -1,17 +1,18 @@
 {
-  "id": "new_projectile",
-  "name": "New Projectile Effect",
-  "asset_type": "weapon_effect",
+  "id": "pink_arcade",
+  "name": "Pink Arcade",
+  "asset_type": "emitter_effect",
   "schema_version": 1,
-  "effect_type": "vfx-wpn-shooting",
   "visual": {
-    "header": {},
+    "header": {
+      "duration": 5.389222555389222
+    },
     "emitters": [
       {
         "id": "core",
         "shape": "sphere",
-        "size": 0.8948555771812081,
-        "lifetime": 5.100672055928412,
+        "size": 0.8988773955056181,
+        "lifetime": 1.8913053163043478,
         "emission": {
           "mode": "once",
           "count": 1
@@ -20,65 +21,88 @@
         "orientation": "camera",
         "color": {
           "rgb": [
-            0.0,
             1.0,
-            0.0
-          ],
-          "opacity": 0.615819209039548
-        },
-        "trail": {
-          "lifetime": 0.3833875750798722,
-          "width": 0.09584764376996806,
-          "distance": 4.600639900958466,
-          "interval": 0.05,
-          "segments": 10,
-          "width_falloff": 0.4728434504792332,
-          "opacity_falloff": 3.0,
-          "color": {
-            "rgb": [
-              1.0,
-              1.0,
-              1.0
-            ],
-            "opacity": 1.0
-          }
-        }
-      },
-      {
-        "id": "emitter",
-        "shape": "smoke",
-        "size": 1.1185692214765102,
-        "lifetime": 7.449665305369128,
-        "emission": {
-          "mode": "once",
-          "count": 1
-        },
-        "binding": "attached",
-        "orientation": "projectile",
-        "color": {
-          "rgb": [
             0.0,
-            0.466667,
             0.0
           ],
           "opacity": 1.0
         },
-        "growth": 500.0,
-        "palette": [
-          {
+        "trail": {
+          "lifetime": 0.5,
+          "width": 0.1,
+          "distance": 0.7717051672025724,
+          "interval": 0.48231610450160767,
+          "segments": 14,
+          "width_falloff": 1.8906752411575563,
+          "opacity_falloff": 1.0,
+          "color": {
             "rgb": [
-              0.0,
-              0.0,
-              1.0
+              0.47451,
+              0.682353,
+              0.941176
             ],
-            "opacity": 1.0,
-            "weight": 1.0
+            "opacity": 1.0
+          },
+          "spatial_gradient": {
+            "axis": "trail_length",
+            "stops": [
+              {
+                "at": 0.0,
+                "rgb": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "opacity": 1.0
+              },
+              {
+                "at": 1.0,
+                "rgb": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "opacity": 1.0
+              }
+            ]
           }
-        ]
+        }
+      },
+      {
+        "id": "rings",
+        "shape": "sphere",
+        "size": 1.1235964943820225,
+        "lifetime": 4.112360482022472,
+        "emission": {
+          "mode": "interval",
+          "count": 1,
+          "interval": 0.2,
+          "immediate": true
+        },
+        "binding": "free",
+        "orientation": "projectile",
+        "color": {
+          "rgb": [
+            1.0,
+            0.501961,
+            0.752941
+          ],
+          "opacity": 1.0
+        },
+        "plane": "XZ",
+        "growth": 0.5,
+        "shimmer": {
+          "frequency": 27.331189710610932,
+          "amplitude": 0.2,
+          "random_phase": true
+        },
+        "width": 0.1,
+        "fade_out": 1.0903426791277258,
+        "texture": "content/textures/ui/png/Extra/Double/crosshair_d.png"
       }
     ],
     "events": {
-      "size": 0.4,
+      "size": 0.03711956521739131,
       "brightness": 1.0,
       "muzzle_flash": {
         "enabled": true,

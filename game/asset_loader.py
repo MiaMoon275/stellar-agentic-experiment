@@ -62,16 +62,7 @@ class AssetDefinition:
 
 
 @dataclass(frozen=True)
-class WeaponEffectDefinition:
-    id: str
-    name: str
-    effect_type: str
-    definition_path: Path
-    visual: Mapping[str, Any]
-
-
-@dataclass(frozen=True)
-class EngineEffectDefinition:
+class EmitterEffectDefinition:
     id: str
     name: str
     definition_path: Path
@@ -318,12 +309,12 @@ def load_asset_definition(
         if data["schema_version"] != 2:
             raise AssetLoadError(f"Waffenmodule benötigen schema_version 2 in {definition_path}")
         _validate_weapon_config(configs, definition_path)
-        load_weapon_effect_definition(root, configs["effect_id"])
+        load_emitter_effect_definition(root, configs["effect_id"])
     elif module_type == "engine":
         if data["schema_version"] != 1:
             raise AssetLoadError(f"Engine-Module benötigen schema_version 1 in {definition_path}")
         _validate_engine_config(configs, definition_path)
-        load_engine_effect_definition(root, configs["effect_id"])
+        load_emitter_effect_definition(root, configs["effect_id"])
     mount_metadata_path = _resource_path(
         root, data["mount_metadata"], "Montage-Metadaten", definition_path
     )
@@ -835,52 +826,48 @@ def _load_resource_map(
     return resources
 
 
-def load_weapon_effect_definition(
+def load_emitter_effect_definition(
     project_root: str | Path,
     effect_id: str,
-) -> WeaponEffectDefinition:
-    """Load and validate one immutable weapon-shot visual definition by ID."""
+) -> EmitterEffectDefinition:
+    """Load and validate one immutable reusable emitter effect by ID."""
     root = Path(project_root).expanduser().resolve()
     if not isinstance(effect_id, str) or not _ID_PATTERN.fullmatch(effect_id):
-        raise AssetLoadError(f"Ungültige Schusseffekt-ID: {effect_id!r}")
+        raise AssetLoadError(f"Ungültige emitter_effect-ID: {effect_id!r}")
 
-    definition_path = root / "assets" / "weapon_effects" / effect_id / "effect.json"
+    definition_path = root / "assets" / "emitter_effects" / effect_id / "effect.json"
     if not definition_path.is_file():
-        raise AssetLoadError(f"Schusseffekt '{effect_id}' nicht gefunden: {definition_path}")
+        raise AssetLoadError(f"Emitter-Effekt '{effect_id}' nicht gefunden: {definition_path}")
     data = _read_json(definition_path)
-    return validate_weapon_effect_data(
+    return validate_emitter_effect_data(
         root, data, expected_id=effect_id, context=str(definition_path)
     )
 
 
-def validate_weapon_effect_data(
+def validate_emitter_effect_data(
     project_root: str | Path,
     data: Any,
     *,
     expected_id: str | None = None,
-    context: str = "weapon effect",
-) -> WeaponEffectDefinition:
-    """Validate an in-memory weapon effect with the same rules as file loading."""
+    context: str = "emitter effect",
+) -> EmitterEffectDefinition:
+    """Validate an in-memory emitter effect with the same rules as file loading."""
     root = Path(project_root).expanduser().resolve()
     definition_path = Path(context)
-    expected_fields = {
-        "id", "name", "asset_type", "schema_version", "effect_type", "visual"
-    }
+    expected_fields = {"id", "name", "asset_type", "schema_version", "visual"}
     if not isinstance(data, dict) or set(data) != expected_fields:
-        raise AssetLoadError(f"Ungültige Schusseffekt-Definition in {definition_path}: unerwartete oder fehlende Felder")
+        raise AssetLoadError(f"Ungültige Emitter-Effekt-Definition in {definition_path}: unerwartete oder fehlende Felder")
     effect_id = data["id"]
     if not isinstance(effect_id, str) or not _ID_PATTERN.fullmatch(effect_id):
-        raise AssetLoadError(f"Ungültige Schusseffekt-ID in {definition_path}: {effect_id!r}")
+        raise AssetLoadError(f"Ungültige Emitter-Effekt-ID in {definition_path}: {effect_id!r}")
     if expected_id is not None and effect_id != expected_id:
-        raise AssetLoadError(f"Schusseffekt-ID in {definition_path} ist {effect_id!r}, erwartet {expected_id!r}")
-    if data["asset_type"] != "weapon_effect":
-        raise AssetLoadError(f"Ungültiger asset_type in {definition_path}: 'weapon_effect' erwartet")
+        raise AssetLoadError(f"Emitter-Effekt-ID in {definition_path} ist {effect_id!r}, erwartet {expected_id!r}")
+    if data["asset_type"] != "emitter_effect":
+        raise AssetLoadError(f"Ungültiger asset_type in {definition_path}: 'emitter_effect' erwartet")
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:
         raise AssetLoadError(f"Nicht unterstützte schema_version in {definition_path}: {data['schema_version']!r}")
     if not isinstance(data["name"], str) or not data["name"].strip():
         raise AssetLoadError(f"Ungültiger Anzeigename in {definition_path}")
-    if data["effect_type"] != "vfx-wpn-shooting":
-        raise AssetLoadError(f"Nicht unterstützter effect_type in {definition_path}: {data['effect_type']!r}")
 
     visual = data["visual"]
     from game.shooting_vfx import validate
@@ -888,14 +875,17 @@ def validate_weapon_effect_data(
         validate(visual, root, str(definition_path))
     except ValueError as exc:
         raise AssetLoadError(str(exc)) from exc
-    _validate_weapon_event_profiles(visual["events"], definition_path)
-    return WeaponEffectDefinition(
-        id=effect_id, name=data["name"], effect_type=data["effect_type"],
-        definition_path=definition_path, visual=_freeze(visual),
+    if "events" in visual:
+        _validate_emitter_event_profiles(visual["events"], definition_path)
+    return EmitterEffectDefinition(
+        id=effect_id,
+        name=data["name"],
+        definition_path=definition_path,
+        visual=_freeze(visual),
     )
 
 
-def _validate_weapon_event_profiles(visual: dict[str, Any], definition_path: Path) -> None:
+def _validate_emitter_event_profiles(visual: dict[str, Any], definition_path: Path) -> None:
     if not all(isinstance(visual[key], dict) for key in ("muzzle_flash", "impacts")):
         raise AssetLoadError(f"{definition_path}: visual.events.muzzle_flash/impacts: expected profile objects")
     muzzle = visual.get("muzzle_flash")
@@ -949,121 +939,6 @@ def _validate_weapon_event_profiles(visual: dict[str, Any], definition_path: Pat
                 if not _is_finite_number(impact[field]) or not minimum <= impact[field] <= maximum:
                     raise AssetLoadError(f"Ungültiger Wert in {context}.{field}")
 
-
-def load_engine_effect_definition(
-    project_root: str | Path,
-    effect_id: str,
-) -> EngineEffectDefinition:
-    """Load and validate one engine module's continuous exhaust effect."""
-    root = Path(project_root).expanduser().resolve()
-    if not isinstance(effect_id, str) or not _ID_PATTERN.fullmatch(effect_id):
-        raise AssetLoadError(f"Ungültige Antriebseffekt-ID: {effect_id!r}")
-
-    definition_path = root / "assets" / "engine_effects" / effect_id / "effect.json"
-    if not definition_path.is_file():
-        raise AssetLoadError(f"Antriebseffekt '{effect_id}' nicht gefunden: {definition_path}")
-    data = _read_json(definition_path)
-    expected_fields = {"id", "name", "asset_type", "schema_version", "visual"}
-    if not isinstance(data, dict) or set(data) != expected_fields:
-        raise AssetLoadError(f"Ungültige Antriebseffekt-Definition in {definition_path}")
-    if data["id"] != effect_id or data["asset_type"] != "engine_effect":
-        raise AssetLoadError(f"ID oder asset_type in {definition_path} ist ungültig")
-    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
-        raise AssetLoadError(f"Nicht unterstützte schema_version in {definition_path}: {data['schema_version']!r}")
-    if not isinstance(data["name"], str) or not data["name"].strip():
-        raise AssetLoadError(f"Ungültiger Anzeigename in {definition_path}")
-
-    visual = data["visual"]
-    visual_fields = {
-        "emitter_offset", "idle_intensity", "maximum_intensity",
-        "glow_intensity", "particles", "layers",
-    }
-    if (
-        not isinstance(visual, dict)
-        or not visual_fields <= set(visual)
-        or set(visual) - visual_fields - {"plume"}
-    ):
-        raise AssetLoadError(f"Ungültige visual-Definition in {definition_path}")
-    _validate_vector3(visual["emitter_offset"], f"{definition_path}: visual.emitter_offset")
-    for field, minimum, maximum in (
-        ("idle_intensity", 0.0, 1.0),
-        ("maximum_intensity", 0.0, 1.0),
-        ("glow_intensity", 0.0, 8.0),
-    ):
-        value = visual[field]
-        if not _is_finite_number(value) or not minimum <= value <= maximum:
-            raise AssetLoadError(f"Ungültiger visual.{field} in {definition_path}")
-    if visual["maximum_intensity"] < visual["idle_intensity"]:
-        raise AssetLoadError(f"visual.maximum_intensity ist kleiner als idle_intensity in {definition_path}")
-
-    particles = visual["particles"]
-    particle_fields = {
-        "birth_rate_idle", "birth_rate_maximum", "size_meters",
-        "lifetime_seconds", "lifetime_spread_seconds", "velocity_mps",
-        "velocity_spread_mps", "emitter_radius_meters",
-    }
-    if not isinstance(particles, dict) or set(particles) != particle_fields:
-        raise AssetLoadError(f"Ungültige visual.particles-Definition in {definition_path}")
-    for field, minimum, maximum in (
-        ("birth_rate_idle", 0.0, 200.0),
-        ("birth_rate_maximum", 0.1, 500.0),
-        ("size_meters", 0.01, 2.0),
-        ("lifetime_seconds", 0.05, 5.0),
-        ("lifetime_spread_seconds", 0.0, 2.0),
-        ("velocity_mps", 0.1, 50.0),
-        ("velocity_spread_mps", 0.0, 20.0),
-        ("emitter_radius_meters", 0.0, 1.0),
-    ):
-        value = particles[field]
-        if not _is_finite_number(value) or not minimum <= value <= maximum:
-            raise AssetLoadError(f"Ungültiger visual.particles.{field} in {definition_path}")
-    if particles["birth_rate_maximum"] <= 0.0 or particles["birth_rate_maximum"] < particles["birth_rate_idle"]:
-        raise AssetLoadError(f"visual.particles.birth_rate_maximum ist kleiner als birth_rate_idle in {definition_path}")
-
-    layers = visual["layers"]
-    if not isinstance(layers, dict) or set(layers) != {"core", "shell"}:
-        raise AssetLoadError(f"Ungültige visual.layers-Definition in {definition_path}")
-    for layer_name, layer in layers.items():
-        context = f"{definition_path}: visual.layers.{layer_name}"
-        if not isinstance(layer, dict) or set(layer) != {
-            "color", "size_scale", "opacity", "birth_rate_scale", "velocity_scale"
-        }:
-            raise AssetLoadError(f"Ungültige Engine-Partikelschicht in {context}")
-        _validate_color(layer["color"], f"{context}.color")
-        for field, minimum, maximum in (
-            ("size_scale", 0.1, 4.0),
-            ("opacity", 0.0, 1.0),
-            ("birth_rate_scale", 0.1, 2.0),
-            ("velocity_scale", 0.1, 2.0),
-        ):
-            if not _is_finite_number(layer[field]) or not minimum <= layer[field] <= maximum:
-                raise AssetLoadError(f"Ungültiger Wert in {context}.{field}")
-
-    plume = visual.get("plume")
-    if plume is not None:
-        if not isinstance(plume, dict) or set(plume) != {
-            "enabled", "shape", "length_meters", "width_meters", "core_width_scale", "fade_power"
-        }:
-            raise AssetLoadError(f"Ungültige visual.plume-Definition in {definition_path}")
-        if not isinstance(plume["enabled"], bool):
-            raise AssetLoadError(f"Ungültiger visual.plume.enabled in {definition_path}")
-        if not isinstance(plume["shape"], str) or plume["shape"] not in {"plume", "orb"}:
-            raise AssetLoadError(f"Ungültiges visual.plume.shape in {definition_path}")
-        for field, minimum, maximum in (
-            ("length_meters", 0.1, 20.0),
-            ("width_meters", 0.05, 10.0),
-            ("core_width_scale", 0.1, 0.8),
-            ("fade_power", 0.2, 4.0),
-        ):
-            if not _is_finite_number(plume[field]) or not minimum <= plume[field] <= maximum:
-                raise AssetLoadError(f"Ungültiger visual.plume.{field} in {definition_path}")
-
-    return EngineEffectDefinition(
-        id=effect_id,
-        name=data["name"],
-        definition_path=definition_path,
-        visual=_freeze(visual),
-    )
 
 def _validate_ship_capacities(configs: dict[str, Any], definition_path: Path) -> None:
     capacities = configs.get("capacities")
@@ -1152,11 +1027,32 @@ def _validate_weapon_config(configs: dict[str, Any], definition_path: Path) -> N
 
 def _validate_engine_config(configs: dict[str, Any], definition_path: Path) -> None:
     context = f"{definition_path}: configs"
-    if set(configs) != {"effect_id"}:
-        raise AssetLoadError(f"Engine configs in {context} müssen genau effect_id enthalten")
+    expected_fields = {
+        "effect_id", "projectile_speed", "emission_rate",
+        "force_travel", "force_max", "force_min",
+    }
+    missing = expected_fields - set(configs)
+    unknown = set(configs) - expected_fields
+    if missing or unknown:
+        details = []
+        if missing:
+            details.append(f"fehlend: {', '.join(sorted(missing))}")
+        if unknown:
+            details.append(f"unbekannt: {', '.join(sorted(unknown))}")
+        raise AssetLoadError(f"Ungültige Thruster-Konfiguration in {context} ({'; '.join(details)})")
     effect_id = configs["effect_id"]
     if not isinstance(effect_id, str) or not _ID_PATTERN.fullmatch(effect_id):
         raise AssetLoadError(f"Ungültige effect_id in {context}: {effect_id!r}")
+    for field in ("projectile_speed", "emission_rate"):
+        value = configs[field]
+        if not _is_finite_number(value) or value <= 0.0:
+            raise AssetLoadError(f"Ungültiger Wert in {context}.{field}: muss positiv und endlich sein")
+    for field in ("force_travel", "force_max", "force_min"):
+        value = configs[field]
+        if not _is_finite_number(value) or value < 0.0:
+            raise AssetLoadError(f"Ungültiger Wert in {context}.{field}: muss nichtnegativ und endlich sein")
+    if configs["force_max"] < configs["force_min"]:
+        raise AssetLoadError(f"{context}.force_max muss mindestens force_min entsprechen")
 
 def _validate_color(value: Any, context: str) -> None:
     if (

@@ -1,6 +1,6 @@
 {
   "id": "form_study", "name": "Smoke and vertical line study",
-  "asset_type": "weapon_effect", "schema_version": 1, "effect_type": "vfx-wpn-shooting",
+  "asset_type": "emitter_effect", "schema_version": 1,
   "visual": {
     "header": {"duration": 1.5},
     "emitters": [
