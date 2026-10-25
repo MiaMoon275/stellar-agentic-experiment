@@ -15,9 +15,9 @@
       "instance_id": "asteroid_main_belt_01",
       "asset_id": "asteroid_belt",
       "position": {
-        "x": 182.5032958984375,
-        "y": 938.359130859375,
-        "z": 0.0
+        "x": 181.3197479248047,
+        "y": 1252.75537109375,
+        "z": -24.483230590820312
       },
       "rotation_degrees": {
         "heading": 0.0,
@@ -32,64 +32,40 @@
       "seed": 20261021,
       "object_max_count": 50000,
       "object_spacing": 50.0,
-      "object_area": 0.95,
+      "object_area": 1.0,
       "nebula_intensity_area": 0.7
     },
     {
       "instance_id": "asteroid_belt_02",
       "asset_id": "asteroid_belt",
       "position": {
-        "x": -5059.01904296875,
-        "y": 7002.3896484375,
-        "z": 761.8118896484375
+        "x": -664.6485595703125,
+        "y": 811.22998046875,
+        "z": 164.76580810546875
       },
       "rotation_degrees": {
-        "heading": 0.0,
-        "pitch": -50.0,
-        "roll": 25.0
+        "heading": 124.79423522949219,
+        "pitch": 53.89385986328125,
+        "roll": 113.23771667480469
       },
       "size": {
-        "x": 5000.0,
-        "y": 5000.0,
+        "x": 500.0,
+        "y": 500.0,
         "z": 500.0
       },
-      "seed": 3424021,
+      "seed": 3424026,
       "object_max_count": 250,
       "object_spacing": 50.0,
-      "object_area": 0.75,
+      "object_area": 1.0,
       "nebula_intensity_area": 0.9
-    },
-    {
-      "instance_id": "asteroid_belt_03",
-      "asset_id": "second_field",
-      "position": {
-        "x": 221.37948608398438,
-        "y": 1584.2296142578125,
-        "z": 255.37347412109375
-      },
-      "rotation_degrees": {
-        "heading": 0.0,
-        "pitch": 0.0,
-        "roll": 0.0
-      },
-      "size": {
-        "x": 700.0,
-        "y": 600.0,
-        "z": 1500.0
-      },
-      "seed": 20261022,
-      "object_max_count": 50,
-      "object_spacing": 50.0,
-      "object_area": 0.75,
-      "nebula_intensity_area": 0.5
     },
     {
       "instance_id": "asteroid_belt_04",
       "asset_id": "second_field",
       "position": {
-        "x": 937.9680786132812,
-        "y": 1533.126953125,
-        "z": 255.37347412109375
+        "x": 938.5125122070312,
+        "y": 1530.9100341796875,
+        "z": 251.82859802246094
       },
       "rotation_degrees": {
         "heading": 0.0,
@@ -111,8 +87,8 @@
       "instance_id": "asteroid_belt_02_copy_001",
       "asset_id": "second_field",
       "position": {
-        "x": -499.19940185546875,
-        "y": 1644.071044921875,
+        "x": -255.4976348876953,
+        "y": 1469.4700927734375,
         "z": 255.37347412109375
       },
       "rotation_degrees": {
@@ -130,11 +106,88 @@
       "object_spacing": 50.0,
       "object_area": 0.75,
       "nebula_intensity_area": 0.5
+    },
+    {
+      "instance_id": "asteroid_belt_02_copy_002",
+      "asset_id": "asteroid_belt",
+      "position": {
+        "x": 13.4617919921875,
+        "y": 2257.2001953125,
+        "z": 164.76580810546875
+      },
+      "rotation_degrees": {
+        "heading": 3.0636281967163086,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "size": {
+        "x": 1000.0,
+        "y": 500.0,
+        "z": 500.0
+      },
+      "seed": 3424026,
+      "object_max_count": 250,
+      "object_spacing": 50.0,
+      "object_area": 1.0,
+      "nebula_intensity_area": 0.9
+    },
+    {
+      "instance_id": "asteroid_belt_02_copy_001_copy_001",
+      "asset_id": "second_field",
+      "position": {
+        "x": 307.14239501953125,
+        "y": 1649.44873046875,
+        "z": 255.37347412109375
+      },
+      "rotation_degrees": {
+        "heading": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "size": {
+        "x": 400.0,
+        "y": 400.0,
+        "z": 400.0
+      },
+      "seed": 20261021,
+      "object_max_count": 25,
+      "object_spacing": 50.0,
+      "object_area": 0.75,
+      "nebula_intensity_area": 0.5
     }
   ],
   "stargates": [],
   "stations": [],
-  "objects": [],
+  "objects": [
+    {
+      "instance_id": "object_001",
+      "asset_id": "stingray_mk1",
+      "position": {
+        "x": -512.3602294921875,
+        "y": 787.2194213867188,
+        "z": -45.65719223022461
+      },
+      "rotation_degrees": {
+        "heading": 20.322660446166992,
+        "pitch": 0.1872222125530243,
+        "roll": 14.000951766967773
+      }
+    },
+    {
+      "instance_id": "object_001_copy_001",
+      "asset_id": "stingray_mk1",
+      "position": {
+        "x": -401.73260498046875,
+        "y": 727.4011840820312,
+        "z": -44.66841125488281
+      },
+      "rotation_degrees": {
+        "heading": 20.322660446166992,
+        "pitch": 0.18722222745418549,
+        "roll": 0.0
+      }
+    }
+  ],
   "highways": [
     {
       "instance_id": "highway_001",
@@ -159,19 +212,6 @@
           }
         },
         {
-          "instance_id": "highway_001_gate_002",
-          "position": {
-            "x": -456.2554626464844,
-            "y": 355.81951904296875,
-            "z": 0.0
-          },
-          "rotation_degrees": {
-            "heading": 0.0,
-            "pitch": 0.0,
-            "roll": 0.0
-          }
-        },
-        {
           "instance_id": "highway_001_gate_003",
           "position": {
             "x": -456.2554626464844,
@@ -185,36 +225,10 @@
           }
         },
         {
-          "instance_id": "highway_001_gate_004",
-          "position": {
-            "x": -456.2554626464844,
-            "y": 555.8195190429688,
-            "z": 0.0
-          },
-          "rotation_degrees": {
-            "heading": 0.0,
-            "pitch": 0.0,
-            "roll": 0.0
-          }
-        },
-        {
           "instance_id": "highway_001_gate_005",
           "position": {
             "x": -456.2554626464844,
             "y": 655.8195190429688,
-            "z": 0.0
-          },
-          "rotation_degrees": {
-            "heading": 0.0,
-            "pitch": 0.0,
-            "roll": 0.0
-          }
-        },
-        {
-          "instance_id": "highway_001_gate_006",
-          "position": {
-            "x": -456.2554626464844,
-            "y": 755.8195190429688,
             "z": 0.0
           },
           "rotation_degrees": {
@@ -241,19 +255,6 @@
           "position": {
             "x": -383.0562744140625,
             "y": 973.1887817382812,
-            "z": 0.0
-          },
-          "rotation_degrees": {
-            "heading": -47.36714553833008,
-            "pitch": 0.0,
-            "roll": 0.0
-          }
-        },
-        {
-          "instance_id": "highway_001_gate_009",
-          "position": {
-            "x": -289.487060546875,
-            "y": 1058.43603515625,
             "z": 0.0
           },
           "rotation_degrees": {
@@ -304,7 +305,7 @@
         {
           "instance_id": "highway_001_gate_013",
           "position": {
-            "x": 370.4858798980713,
+            "x": 370.4858703613281,
             "y": 1202.5748291015625,
             "z": 0.0
           },
@@ -318,6 +319,19 @@
           "instance_id": "highway_001_gate_014",
           "position": {
             "x": 566.3153076171875,
+            "y": 1202.5748291015625,
+            "z": 0.0
+          },
+          "rotation_degrees": {
+            "heading": -88.23886108398438,
+            "pitch": 0.0,
+            "roll": 0.0
+          }
+        },
+        {
+          "instance_id": "highway_001_gate_015",
+          "position": {
+            "x": 762.1447143554688,
             "y": 1202.5748291015625,
             "z": 0.0
           },

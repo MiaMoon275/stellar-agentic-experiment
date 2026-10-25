@@ -9,24 +9,16 @@
         {
           "asset_id": "asteroid_mk1",
           "weight": 10,
-          "minimum_scale": 5,
-          "maximum_scale": 24
+          "minimum_scale": 5.0,
+          "maximum_scale": 24.0
         },
         {
           "asset_id": "stingray_mk1",
           "weight": 3,
-          "minimum_scale": 20,
-          "maximum_scale": 50
+          "minimum_scale": 20.0,
+          "maximum_scale": 50.0
         }
       ]
-    },
-    "nebula": {
-      "density": 0.5,
-      "color": {
-        "r": 0.55,
-        "g": 0.2,
-        "b": 0.85
-      }
     }
   }
 }

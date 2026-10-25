@@ -10,7 +10,7 @@
         "id": "core",
         "shape": "smoke",
         "size": 4.0,
-        "lifetime": 2.0,
+        "lifetime": 1.820225688764045,
         "emission": {
           "mode": "once",
           "count": 1
@@ -21,49 +21,54 @@
         "orientation": "camera",
         "color": {
           "rgb": [
-            0.976471,
-            0.6,
-            0.862745
+            0.639216,
+            0.772549,
+            0.972549
           ],
           "opacity": 1.0
         },
         "plane": "XZ",
         "width": 0.035,
-        "growth": -2.0,
-        "fade_out": 2.959501557632399
+        "growth": -1.5,
+        "fade_out": 2.959501557632399,
+        "brightness": 4.361370716510903,
+        "lifetime_gradient": {
+          "stops": [
+            {
+              "at": 0.0,
+              "rgb": [
+                0.0666667,
+                0.0862745,
+                0.85098
+              ],
+              "opacity": 1.0
+            },
+            {
+              "at": 0.15136054421768708,
+              "rgb": [
+                0.384314,
+                0.984314,
+                0.788235
+              ],
+              "opacity": 1.0
+            },
+            {
+              "at": 1.0,
+              "rgb": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "opacity": 1.0
+            }
+          ]
+        }
       },
       {
-        "id": "rings",
-        "shape": "ring",
-        "size": 2.9213492853932586,
-        "lifetime": 3.033708814606742,
-        "emission": {
-          "mode": "once",
-          "count": 1
-        },
-        "binding": "free",
-        "bind_to_source": true,
-        "speed_factor": 1.0,
-        "orientation": "projectile",
-        "color": {
-          "rgb": [
-            0.360784,
-            0.0470588,
-            0.619608
-          ],
-          "opacity": 1.0
-        },
-        "plane": "XZ",
-        "width": 0.03,
-        "growth": -1.0,
-        "fade_in": 0.778816199376947,
-        "fade_out": 2.64797507788162
-      },
-      {
-        "id": "rings_small",
-        "shape": "ring",
-        "size": 0.7865178460674158,
-        "lifetime": 5.4606750662921355,
+        "id": "smoke_end",
+        "shape": "smoke",
+        "size": 2.134832439325843,
+        "lifetime": 2.56179871011236,
         "emission": {
           "mode": "once",
           "count": 1
@@ -71,19 +76,25 @@
         "binding": "free",
         "bind_to_source": false,
         "speed_factor": 1.0,
-        "orientation": "projectile",
+        "orientation": "camera",
         "color": {
           "rgb": [
-            0.411765,
-            0.0588235,
-            0.588235
+            0.301961,
+            0.537255,
+            0.984314
           ],
           "opacity": 1.0
         },
         "plane": "XZ",
         "width": 0.05,
-        "fade_in": 17.601246105919003,
-        "fade_out": 0.0
+        "offset": [
+          0.0,
+          1.5,
+          0.0
+        ],
+        "fade_out": 3.2710280373831773,
+        "fade_in": 1.2461059190031152,
+        "growth": -0.2
       }
     ],
     "events": {
