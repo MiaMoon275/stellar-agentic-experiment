@@ -11,6 +11,10 @@ task planning, and agentic coding skills while developing a space game
 prototype. The game and the development process are both part of the learning
 experience.
 
+All models were generated entirely by GitHub Copilot LLMs in a separate,
+earlier AI learning project. They include ships with module slots, weapon and
+engine modules, and objects such as asteroids and Highway gates.
+
 ## Development restrictions and developer responsibilities
 
 The developer follows these self-imposed rules:
