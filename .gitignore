@@ -1,4 +1,7 @@
 *.pyc
-/game/__pycache__
+*.out
+/.venv/
+__pycache__/
+/.ruff_cache/
 /prompts/
 /state/
