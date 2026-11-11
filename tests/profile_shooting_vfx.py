@@ -40,12 +40,13 @@ def main():
     parser.add_argument("--frames",type=int,default=60,choices=range(1,601))
     parser.add_argument("--repeat",action="store_true")
     args=parser.parse_args()
-    from panda3d.core import loadPrcFileData, Vec3
+    from panda3d.core import Vec3, loadPrcFileData
     loadPrcFileData("vfx-profile","window-type offscreen\nwin-size 960 540\naudio-library-name null\nsync-video false")
     from direct.showbase.ShowBase import ShowBase
-    from game.vfx import VisualEffectManager
-    from game.shooting_vfx import ShootingRenderer
+
     from game.asset_loader import load_emitter_effect_definition
+    from game.shooting_vfx import ShootingRenderer
+    from game.vfx import VisualEffectManager
     base=ShowBase(windowType="offscreen")
     vfx=renderer=None
     try:

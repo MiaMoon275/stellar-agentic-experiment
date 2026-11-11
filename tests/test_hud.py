@@ -11,7 +11,6 @@ from game.hud import StatusHud
 from game.runtime import GameRuntime
 from game.target_system import TargetObject
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -437,9 +436,9 @@ class StatusHudTests(unittest.TestCase):
                     delta=0.001,
                 )
                 text_component = hud._player_speed.component("text0")
-                text_node = text_component.node()
-                text_scale = hud._player_speed["text_scale"]
-                text_pos = hud._player_speed["text_pos"]
+                text_component.node()
+                hud._player_speed["text_scale"]
+                hud._player_speed["text_pos"]
                 glyph_bounds = hud._speed_glyph_bounds()
                 glyph_min_z, glyph_max_z = glyph_bounds
                 speed_glyph_height_px = (glyph_max_z - glyph_min_z) * scale * pixels_per_unit
@@ -780,10 +779,15 @@ class StatusHudTests(unittest.TestCase):
     def test_hud_initialization_failure_closes_runtime(self) -> None:
         runtime = GameRuntime(headless=True)
         try:
-            with patch("game.runtime.StatusHud", side_effect=RuntimeError("missing HUD asset")):
-                with patch.object(runtime, "close_runtime") as close_runtime:
-                    with self.assertRaisesRegex(RuntimeError, "missing HUD asset"):
-                        runtime._initialize_hud()
+            with (
+                patch(
+                    "game.runtime.StatusHud",
+                    side_effect=RuntimeError("missing HUD asset"),
+                ),
+                patch.object(runtime, "close_runtime") as close_runtime,
+                self.assertRaisesRegex(RuntimeError, "missing HUD asset"),
+            ):
+                runtime._initialize_hud()
 
             close_runtime.assert_called_once_with()
         finally:

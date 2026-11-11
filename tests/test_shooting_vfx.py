@@ -9,12 +9,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from panda3d.core import Vec3, NodePath
+from panda3d.core import NodePath, Vec3
 
 from game.asset_loader import AssetLoadError, load_emitter_effect_definition
 from game.shooting_vfx import (
-    ShootingSimulation, ShootingRenderer, frame, gradient, linear, validate,
-    MAX_CATCHUP, MAX_ELEMENTS, MAX_INSTANCE, MAX_SEGMENTS,
+    MAX_CATCHUP,
+    MAX_ELEMENTS,
+    MAX_INSTANCE,
+    MAX_SEGMENTS,
+    ShootingRenderer,
+    ShootingSimulation,
+    frame,
+    gradient,
+    linear,
+    validate,
 )
 from game.vfx import VisualEffectManager
 
@@ -107,7 +115,7 @@ class ValidationTests(unittest.TestCase):
                 load_emitter_effect_definition(root,"blaster_pulse")
 
     def test_checked_texture_decode_and_path(self):
-        from panda3d.core import PNMImage, Filename
+        from panda3d.core import Filename, PNMImage
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             target=root/"content/textures/test.png"
@@ -177,12 +185,12 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(len(shot.elements),2)
 
     def test_growth_exact_and_negative_never_inverts(self):
-        sim,shot=self.trajectory([.01],one_emitter(emission={"mode":"once","count":1}))
+        _sim,shot=self.trajectory([.01],one_emitter(emission={"mode":"once","count":1}))
         e=shot.elements[0]
         e.age=3
         self.assertAlmostEqual(e.size,4.,places=7)
         data=one_emitter(size=.4,growth=-1,lifetime=3,emission={"mode":"once","count":1})
-        sim,shot=self.trajectory([1],data)
+        _sim,shot=self.trajectory([1],data)
         self.assertEqual(shot.elements,[])
 
     def test_attached_free_speed_multiplier_and_birth_speed(self):
@@ -464,7 +472,9 @@ class RuntimeBoundaryTests(unittest.TestCase):
 
     def test_short_lived_successful_shot_starts_ends_drains_and_rebuild_cleans(self):
         from dataclasses import replace
+
         from panda3d.core import Point2
+
         from game.runtime import GameRuntime
         from game.weapons import WeaponConfig, WeaponMount
         runtime=GameRuntime(headless=True)

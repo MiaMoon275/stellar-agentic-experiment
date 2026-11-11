@@ -3,7 +3,13 @@ import unittest
 from panda3d.core import NodePath, PandaNode, Vec3
 
 from game.highway_geometry import RouteGate, build_route
-from game.test_world import SCALE_CUBES, TEST_OBJECTS, WORLD_BOUNDS, build_highway_route_debug, build_test_world
+from game.test_world import (
+    SCALE_CUBES,
+    TEST_OBJECTS,
+    WORLD_BOUNDS,
+    build_highway_route_debug,
+    build_test_world,
+)
 
 
 class TestWorldTests(unittest.TestCase):

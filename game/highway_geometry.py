@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import itertools
 import math
-
+from dataclasses import dataclass
 
 Vector3 = tuple[float, float, float]
 
@@ -42,7 +42,7 @@ def build_route(
         raise ValueError("curve_strength must be finite and positive")
     if type(additional_arcs) is not int or additional_arcs < 0:
         raise ValueError("additional_arcs must be a nonnegative integer")
-    if any(_distance(left.position, right.position) <= 0.0 for left, right in zip(gates, gates[1:])):
+    if any(_distance(left.position, right.position) <= 0.0 for left, right in itertools.pairwise(gates)):
         raise ValueError("Consecutive highway gate centers must differ")
     centers = [gate.position for gate in gates]
     tangents = [_gate_forward(gate.rotation_degrees) for gate in gates]
@@ -209,7 +209,7 @@ def _hermite(p0: Vector3, p1: Vector3, m0: Vector3, m1: Vector3, t: float) -> tu
 
 
 def _semicircle_samples(start: Vector3, end: Vector3, start_tangent: Vector3, count: int):
-    chord = _sub(end, start)
+    _sub(end, start)
     center = _scale(_add(start, end), 0.5)
     start_radius = _sub(start, center)
     normal = _normalize(_cross(start_radius, start_tangent))

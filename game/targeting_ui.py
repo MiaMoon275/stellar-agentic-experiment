@@ -6,10 +6,18 @@ from pathlib import Path
 from typing import Any
 
 from direct.gui.DirectGui import DirectFrame
-from panda3d.core import Filename, NodePath, PNMImage, Point2, Point3, Texture, Vec3, Vec4
+from panda3d.core import (
+    Filename,
+    NodePath,
+    PNMImage,
+    Point2,
+    Point3,
+    Texture,
+    Vec3,
+    Vec4,
+)
 
 from game.obj_pipeline import load_texture_cached
-
 
 TARGET_MARKER_ATLAS_PATH = Path("content/textures/ui/target_marker.png")
 OFFSCREEN_INDICATOR_PATH = Path("content/textures/ui/crosshairs/crosshair-084.png")
@@ -198,7 +206,7 @@ class TargetingDisplay:
 
         self.target_dimensions_pixels = (0.0, 0.0)
         world_position = Vec3(*target.position)
-        projected, point, camera_position = self._project(world_position)
+        _projected, point, camera_position = self._project(world_position)
         if camera_position.y <= 0.0:
             self._hide_target_frame()
             self._place_offscreen_indicator(point)

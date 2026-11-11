@@ -11,7 +11,6 @@ from panda3d.core import Vec3
 
 from game.geometry import ray_sphere_distance
 
-
 _ENERGY_RESERVE_UNSET = object()
 
 
@@ -199,10 +198,14 @@ class WeaponSystem:
         """Check active state, cooldown, and the same energy reserve used by firing."""
         if not mount.active or self._cooldowns.get(mount.id, 0.0) > 1e-9:
             return False
-        if available_energy is not _ENERGY_RESERVE_UNSET and mount.config.energy_per_shot > 0.0:
-            if available_energy is None or mount.config.energy_per_shot > available_energy:
-                return False
-        return True
+        return (
+            available_energy is _ENERGY_RESERVE_UNSET
+            or mount.config.energy_per_shot <= 0.0
+            or (
+                available_energy is not None
+                and mount.config.energy_per_shot <= available_energy
+            )
+        )
 
     def can_mount_fire(
         self,

@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
-from dataclasses import dataclass, field
+import itertools
 import math
-from typing import Mapping
+from bisect import bisect_right
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from panda3d.core import LQuaternionf, Vec3
 
 from game.flight import FlightState
 from game.highway_geometry import RouteSample
-
 
 CONVERGENCE_SECONDS = 3.0
 OVERSPEED_DECELERATION_SECONDS = 3.0
@@ -420,7 +420,7 @@ def project_route(
 
     point = Vec3(point_or_distance)
     nearest: RouteProjection | None = None
-    for left, right in zip(samples, samples[1:]):
+    for left, right in itertools.pairwise(samples):
         start, end = Vec3(*left.position), Vec3(*right.position)
         segment = end - start
         fraction = 0.0 if segment.lengthSquared() <= 1e-12 else max(

@@ -2,11 +2,10 @@ import unittest
 from pathlib import Path
 
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import Point2, Point3, PerspectiveLens, Vec4
+from panda3d.core import PerspectiveLens, Point2, Point3, Vec4
 
 from game.target_system import TargetObject
 from game.targeting_ui import TargetingDisplay
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +40,9 @@ class TargetingDisplayTests(unittest.TestCase):
             collision_radius=radius,
         )
 
-    def update(self, target, point=Point2(0, 0)):
+    def update(self, target, point=None):
+        if point is None:
+            point = Point2(0, 0)
         self.display.update(target, self.camera, self.lens, point)
 
     def test_atlas_is_partitioned_into_four_independent_corner_textures(self):

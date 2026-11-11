@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import math
 import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from game.damage import DamageResult, DamageSystem
-
 
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
@@ -219,7 +218,7 @@ def serialize_world_object_state(state: WorldObjectState) -> dict[str, Any]:
         "hull": state.hull,
         "active": state.active,
         "destroyed": state.destroyed,
-        "respawn_at": state.respawn_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        "respawn_at": state.respawn_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
         if state.respawn_at is not None else None,
     }
 
@@ -235,7 +234,7 @@ def deserialize_world_object_state(value: Any) -> WorldObjectState:
         respawn_at = None
     elif isinstance(raw_timestamp, str):
         try:
-            respawn_at = _utc_datetime(datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00")))
+            respawn_at = _utc_datetime(datetime.fromisoformat(raw_timestamp))
         except ValueError as error:
             raise ValueError("Ungültiger respawn_at-Zeitpunkt") from error
     else:
@@ -258,7 +257,7 @@ def deserialize_world_object_state(value: Any) -> WorldObjectState:
 def _validate_state(state: WorldObjectState) -> None:
     _validate_identity(state.map_id, state.instance_id)
     if not isinstance(state.active, bool) or not isinstance(state.destroyed, bool):
-        raise ValueError("active und destroyed müssen boolesch sein")
+        raise TypeError("active und destroyed müssen boolesch sein")
     for name in ("maximum_shield", "maximum_hull", "shield", "hull"):
         value = getattr(state, name)
         if value is not None:
@@ -286,7 +285,7 @@ def _validate_state(state: WorldObjectState) -> None:
 def _utc_datetime(value: datetime) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("Zeitpunkt muss eine explizite UTC-Zeitzone besitzen")
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def _validate_identity(map_id: str, instance_id: str) -> None:
@@ -301,7 +300,7 @@ def _validate_identity(map_id: str, instance_id: str) -> None:
 
 def _nonnegative(value: Any, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{label} muss eine nichtnegative endliche Zahl sein")
+        raise TypeError(f"{label} muss eine nichtnegative endliche Zahl sein")
     try:
         numeric = float(value)
     except (OverflowError, TypeError, ValueError) as error:

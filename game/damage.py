@@ -70,7 +70,7 @@ class DamageSystem:
         ):
             raise ValueError("Schild muss nichtnegativ und Hülle endlich und passend zur Zerstörbarkeit sein")
         if not isinstance(destroyable, bool):
-            raise ValueError("destroyable muss boolesch sein")
+            raise TypeError("destroyable muss boolesch sein")
         maximum_shield_value = _optional_nonnegative_finite(maximum_shield, "Maximales Schild")
         maximum_hull_value = _optional_nonnegative_finite(maximum_hull, "Maximale Hülle")
         maximum_shield_value = shield_value if maximum_shield_value is None else maximum_shield_value
@@ -90,7 +90,7 @@ class DamageSystem:
             hull_regeneration_rate, "Hüllenwiederherstellung"
         )
         if not isinstance(persistent, bool):
-            raise ValueError("persistent muss boolesch sein")
+            raise TypeError("persistent muss boolesch sein")
         self._states[target_id] = DamageableState(
             shield=shield_value,
             hull=hull_value,

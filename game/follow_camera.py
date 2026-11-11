@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from panda3d.core import LQuaternionf, Lens, NodePath, Vec3
+from panda3d.core import Lens, LQuaternionf, NodePath, Vec3
 
 from game.flight import FlightState
 

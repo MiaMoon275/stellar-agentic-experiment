@@ -15,15 +15,14 @@ from panda3d.core import (
     GeomVertexFormat,
     GeomVertexWriter,
     NodePath,
-    Texture,
     TextNode,
+    Texture,
     TransparencyAttrib,
 )
 
 from game.damage import DamageableState
 from game.obj_pipeline import load_texture_cached
 from game.target_system import TargetObject
-
 
 # HUD tuning values
 HUD_MAX_NAME_LENGTH = 26
@@ -510,7 +509,7 @@ class StatusHud:
         visible_count = (
             count
             if unavailable
-            else int(round(min(1.0, max(0.0, ratio)) * count))
+            else round(min(1.0, max(0.0, ratio)) * count)
             if ratio is not None
             else 0
         )
@@ -633,11 +632,11 @@ class StatusHud:
             self.ui_scale,
             available_width / max(self.PANEL_WIDTH, self.TARGET_PANEL_WIDTH),
         )
-        panel_width = self.PANEL_WIDTH * self._layout_scale
-        panel_height = self.PANEL_HEIGHT * self._layout_scale
-        gap = 0.035 * self._layout_scale
+        self.PANEL_WIDTH * self._layout_scale
+        self.PANEL_HEIGHT * self._layout_scale
+        0.035 * self._layout_scale
         top = 1.0 - edge
-        left = -aspect + edge
+        -aspect + edge
         player_scale = aspect / (HUD_PLAYER_WIDTH_ASPECT_DIVISOR * self.PLAYER_PANEL_WIDTH)
         player_width = self.PLAYER_PANEL_WIDTH * player_scale
         self._player_speed["text"] = getattr(self, "_speed_value", "0")
@@ -663,8 +662,7 @@ class StatusHud:
                 self._layout_player_tiles(row, float(row["ratio"]))
         target_width = self.TARGET_PANEL_WIDTH * self._layout_scale
         target_left = aspect - edge - target_width
-        if target_left < -aspect + edge:
-            target_left = -aspect + edge
+        target_left = max(target_left, -aspect + edge)
         self._target_panel.setPos(target_left, 0, top)
         self._layout_weapon_panel(aspect, edge)
 

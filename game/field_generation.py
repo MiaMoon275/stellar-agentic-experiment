@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, localcontext
-from functools import lru_cache
 import hashlib
-from math import isqrt
+import itertools
 import json
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
+from functools import lru_cache
+from math import isqrt
+from typing import Any
 
 from game.field_functions import FieldFunctionError, validate_field_functions
 from game.map_schema import MapFieldInstance
@@ -198,7 +200,7 @@ def instantiate_field(asset: FieldAsset, instance: MapFieldInstance) -> FieldDef
             "object_spacing muss in der Map-Field-Instanz angegeben sein"
         )
     object_area = _decimal_number(instance.object_area, "object_area")
-    if not Decimal("0.1") <= object_area <= Decimal("1"):
+    if not Decimal("0.1") <= object_area <= Decimal(1):
         raise FieldDefinitionError("object_area muss zwischen 0.1 und 1 liegen")
     object_area_fixed = int(
         (object_area * _RANDOM_SCALE).to_integral_value(rounding=ROUND_FLOOR)
@@ -619,7 +621,7 @@ def _inside_highway_corridor(
         else tuple(
             (start, end, passage_radius_mm)
             for samples, passage_radius_mm in highways
-            for start, end in zip(samples, samples[1:])
+            for start, end in itertools.pairwise(samples)
         )
     )
     for start, end, passage_radius_mm in segments:
@@ -660,7 +662,7 @@ def _build_highway_segment_index(
         list[tuple[tuple[int, int, int], tuple[int, int, int], int]],
     ] = {}
     for samples, passage_radius_mm in highways:
-        for start, end in zip(samples, samples[1:]):
+        for start, end in itertools.pairwise(samples):
             segment = (start, end, passage_radius_mm)
             margin = passage_radius_mm + maximum_object_radius_mm
             minimum_cells = tuple(

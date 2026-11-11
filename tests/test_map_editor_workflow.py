@@ -1,6 +1,6 @@
 import math
-import tempfile
 import sys
+import tempfile
 import tkinter as tk
 import unittest
 from dataclasses import replace
@@ -8,12 +8,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from panda3d.core import ButtonThrower, KeyboardButton, ModifierButtons, MouseButton, Vec3
+from panda3d.core import (
+    ButtonThrower,
+    KeyboardButton,
+    ModifierButtons,
+    MouseButton,
+    Vec3,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "map-editor"))
 
-from game.map_repository import load_map_catalog
-from game.map_schema import MapAsteroid, MapHighway, MapHighwayGate, parse_map_document
+from editor import MapEditor
 from editor_state import (
     DUPLICATE_DRAG_THRESHOLD,
     EditorState,
@@ -26,7 +31,9 @@ from editor_state import (
     move_map_objects,
     rotate_hpr,
 )
-from editor import MapEditor
+
+from game.map_repository import load_map_catalog
+from game.map_schema import MapAsteroid, MapHighway, MapHighwayGate, parse_map_document
 
 
 class MapEditorWorkflowTests(unittest.TestCase):

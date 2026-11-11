@@ -8,7 +8,6 @@ from panda3d.core import (
     PerspectiveLens,
     Point2,
     Point3,
-    Vec2,
     Vec3,
 )
 
@@ -17,8 +16,8 @@ from game.flight import (
     FlightInput,
     FlightState,
     adjust_speed_input,
-    emergency_stop,
     constrain_flight_motion,
+    emergency_stop,
     toggle_horizon_recovery,
     toggle_travel_drive,
     update_flight,

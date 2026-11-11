@@ -51,7 +51,7 @@ def main() -> int:
         print("Runtime gestartet. Escape beendet das Fenster.")
         runtime.run()
         return 0
-    except (AssetLoadError, AssemblyError, ModelLoadError, OSError, RuntimeError, AssertionError) as error:
+    except (AssetLoadError, AssemblyError, ModelLoadError, OSError, RuntimeError, AssertionError):
         print("Runtime-Fehler:", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         return 1

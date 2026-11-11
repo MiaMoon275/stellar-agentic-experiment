@@ -33,13 +33,15 @@ def calculate_effective_attributes(
     deltas: dict[str, list[float]] = {attribute: [] for attribute in normalized_bases}
     for modifier in modifiers:
         if not isinstance(modifier, AttributeModifier):
-            raise ValueError("Modifier müssen AttributeModifier sein")
+            raise TypeError("Modifier müssen AttributeModifier sein")
         for value, label in (
             (modifier.modifier_id, "modifier_id"),
             (modifier.source, "source"),
             (modifier.attribute, "attribute"),
         ):
-            if not isinstance(value, str) or not value.strip():
+            if not isinstance(value, str):
+                raise TypeError(f"Modifier-{label} muss Text sein")
+            if not value.strip():
                 raise ValueError(f"Modifier-{label} muss nichtleerer Text sein")
         if modifier.modifier_id in seen_ids:
             raise ValueError(f"Doppelte Modifier-ID: {modifier.modifier_id}")

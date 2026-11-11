@@ -11,17 +11,21 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "map-editor"))
 
-from game.asset_loader import AssetLoadError, load_emitter_effect_definition
 from vfx_asset_editor import (
-    VFXAssetEditor, _EMITTER, default_emitter_visual, _VISUAL_SPEC,
+    _EMITTER,
+    _VISUAL_SPEC,
+    VFXAssetEditor,
+    default_emitter_visual,
 )
 from vfx_asset_state import (
     delete_emitter_effect_asset,
     discover_emitter_effect_assets,
+    emitter_effect_references,
     save_emitter_effect_asset_atomic,
     validate_emitter_effect_asset_data,
-    emitter_effect_references,
 )
+
+from game.asset_loader import AssetLoadError, load_emitter_effect_definition
 
 
 def _visual() -> dict:
@@ -97,12 +101,14 @@ class EmitterEffectAuthoringTests(unittest.TestCase):
             self.project_root, "pulse", "Pulse", _visual()
         )
         original = path.read_bytes()
-        with patch("vfx_asset_state.os.replace", side_effect=OSError("disk error")):
-            with self.assertRaisesRegex(OSError, "atomically"):
-                save_emitter_effect_asset_atomic(
-                    self.project_root, "pulse", "Changed", _visual(),
-                    previous_id="pulse",
-                )
+        with (
+            patch("vfx_asset_state.os.replace", side_effect=OSError("disk error")),
+            self.assertRaisesRegex(OSError, "atomically"),
+        ):
+            save_emitter_effect_asset_atomic(
+                self.project_root, "pulse", "Changed", _visual(),
+                previous_id="pulse",
+            )
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(tuple(path.parent.glob(".effect-*.tmp")), ())
 

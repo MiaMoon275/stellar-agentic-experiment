@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from pathlib import Path
 from collections.abc import Iterable
+from pathlib import Path
 
 from game.asset_loader import AssetLoadError, validate_map_document_assets
 from game.map_schema import (
@@ -98,10 +98,7 @@ def save_map_document(
         candidate_catalog = list(catalog)
         if not any(candidate.id == document.id and candidate == document for candidate in candidate_catalog):
             raise MapRepositoryError("Das zu speichernde Dokument fehlt im vorgeschlagenen Map-Katalog")
-    try:
-        validate_map_catalog(root, candidate_catalog)
-    except MapRepositoryError:
-        raise
+    validate_map_catalog(root, candidate_catalog)
 
     destination = root / "assets" / "sols" / document.id / "map.json"
     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -85,9 +85,12 @@ class TargetManagerTests(unittest.TestCase):
     def test_registration_rejects_nonfinite_and_overflowing_collision_radii(self) -> None:
         manager = TargetManager()
         for radius in (0.0, float("inf"), 10**1000):
-            with self.subTest(radius_type=type(radius).__name__):
-                with self.assertRaises(ValueError):
-                    manager.register(TargetObject("target", "Target", "enemy", (0, 0, 0), radius))
+            with self.subTest(
+                radius_type=type(radius).__name__
+            ), self.assertRaises(ValueError):
+                manager.register(
+                    TargetObject("target", "Target", "enemy", (0, 0, 0), radius)
+                )
 
 
 if __name__ == "__main__":

@@ -7,10 +7,10 @@ from unittest.mock import patch
 from panda3d.core import LQuaternionf, NodePath, Vec3
 
 from game.field_generation import (
-    FieldDefinitionError,
     _CANDIDATE_ATTEMPTS_PER_SLOT,
     _CONSECUTIVE_FAILED_SLOT_LIMIT,
     _RANDOM_SCALE,
+    FieldDefinitionError,
     _build_highway_segment_index,
     _inside_highway_corridor,
     _rotate_fixed,
@@ -192,19 +192,22 @@ class FieldGenerationTests(unittest.TestCase):
             ("nebula_intensity_area", -0.1),
             ("nebula_intensity_area", 1),
         ):
-            with self.subTest(key=key, value=value):
-                with self.assertRaises(FieldDefinitionError):
-                    self._field(instance_updates={key: value})
+            with self.subTest(key=key, value=value), self.assertRaises(
+                FieldDefinitionError
+            ):
+                self._field(instance_updates={key: value})
 
         raw = self._definition()
         for legacy_setting in ("max_count", "object_max_count"):
             raw = self._definition()
             raw[legacy_setting] = 500
-            with self.subTest(legacy_setting=legacy_setting):
-                with self.assertRaisesRegex(
+            with (
+                self.subTest(legacy_setting=legacy_setting),
+                self.assertRaisesRegex(
                     FieldDefinitionError, "unerwartete oder fehlende"
-                ):
-                    parse_field_asset(raw, "asteroid_belt")
+                ),
+            ):
+                parse_field_asset(raw, "asteroid_belt")
 
     def test_complete_object_bodies_fit_within_anisotropic_object_area(self):
         field = self._field(instance_updates={
@@ -452,7 +455,7 @@ class FieldGenerationTests(unittest.TestCase):
 
         self.assertGreater(len(objects), 0)
         for item in objects:
-            x, y, z = (round(value * 1000) for value in item.position)
+            _x, y, z = (round(value * 1000) for value in item.position)
             radius_mm = round(2_000 * item.scale_multiplier)
             self.assertGreaterEqual(
                 y * y + z * z, (5_000 + radius_mm) ** 2

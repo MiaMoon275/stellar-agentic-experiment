@@ -5,13 +5,19 @@ from __future__ import annotations
 import copy
 import json
 import math
-from pathlib import Path
 import tkinter as tk
+from collections.abc import Callable
+from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox, ttk
-from typing import Any, Callable
+from typing import Any
 
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import ClockObject, NodePath, OrthographicLens, Vec3, WindowProperties
+from vfx_asset_state import (
+    delete_emitter_effect_asset,
+    discover_emitter_effect_assets,
+    save_emitter_effect_asset_atomic,
+)
 
 from game.asset_loader import (
     AssetLoadError,
@@ -19,11 +25,6 @@ from game.asset_loader import (
 )
 from game.shooting_vfx import ShootingRenderer
 from game.vfx import VisualEffectManager
-from vfx_asset_state import (
-    delete_emitter_effect_asset,
-    discover_emitter_effect_assets,
-    save_emitter_effect_asset_atomic,
-)
 
 
 def _number(
@@ -820,9 +821,7 @@ class VFXAssetEditor:
             self._spawn_preview_shot()
             self._next_shot_time += interval
             spawned += 1
-        if spawned == 8 and self._preview_time >= self._next_shot_time:
-            self._next_shot_time = self._preview_time + interval
-        elif not can_spawn:
+        if spawned == 8 and self._preview_time >= self._next_shot_time or not can_spawn:
             self._next_shot_time = self._preview_time + interval
 
         for record in tuple(self._preview_shots):
@@ -1290,9 +1289,11 @@ class VFXAssetEditor:
                 "ring", "horizontal_line", "vertical_line"
             }:
                 return False
-            if key in {"speed_factor", "cone_half_angle_degrees"}:
-                if data.get("binding") == "attached":
-                    return False
+            if (
+                key in {"speed_factor", "cone_half_angle_degrees"}
+                and data.get("binding") == "attached"
+            ):
+                return False
         return True
 
     def _build_value(
@@ -1637,12 +1638,11 @@ class VFXAssetEditor:
             width=22,
         )
         choice.pack(side="left", fill="x", expand=True)
-        choice.bind(
-            "<<ComboboxSelected>>",
-            lambda _event: self.window.after_idle(
-                lambda value=variable.get(): self._choice_changed(path, value)
-            ),
-        )
+        def on_choice_selected(_event: tk.Event) -> None:
+            value = variable.get()
+            self.window.after_idle(lambda: self._choice_changed(path, value))
+
+        choice.bind("<<ComboboxSelected>>", on_choice_selected)
 
     def _choice_changed(self, path: tuple[Any, ...], value: str) -> None:
         self._set_path(path, value)

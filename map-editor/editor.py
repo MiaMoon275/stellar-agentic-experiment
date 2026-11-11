@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import math
 import faulthandler
+import math
 import re
 import sys
 import tkinter as tk
@@ -17,37 +17,11 @@ sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import (
-    AmbientLight,
-    ClockObject,
-    CullFaceAttrib,
-    CollisionNode,
-    CollisionRay,
-    CollisionSphere,
-    CollisionTraverser,
-    DirectionalLight,
-    KeyboardButton,
-    LineSegs,
-    MouseButton,
-    ModifierButtons,
-    NodePath,
-    OrthographicLens,
-    PerspectiveLens,
-    Point2,
-    Point3,
-    Quat,
-    Shader,
-    TextNode,
-    Texture,
-    Vec3,
-    Vec4,
-    WindowProperties,
-    loadPrcFileData,
-)
-
+from editor_logging import create_session_logger, log_event, log_exception
+from editor_picking import MapPickQueue
 from editor_state import (
-    EditorState,
     DUPLICATE_DRAG_THRESHOLD,
+    EditorState,
     delete_map_objects,
     discover_object_assets,
     discover_skyboxes,
@@ -57,7 +31,6 @@ from editor_state import (
     grid_line_coordinates,
     highway_rotation_pivot,
     insert_gate_after,
-    insert_gate_before,
     is_text_input_focus,
     menu_command_enabled,
     move_map_objects,
@@ -68,9 +41,31 @@ from editor_state import (
 )
 from field_asset_editor import FieldAssetEditor
 from field_preview_cache import FieldPreviewCache
-from vfx_asset_editor import VFXAssetEditor
-from editor_picking import MapPickQueue
-from editor_logging import create_session_logger, log_event, log_exception
+from panda3d.core import (
+    AmbientLight,
+    ClockObject,
+    CollisionNode,
+    CollisionRay,
+    CollisionSphere,
+    CollisionTraverser,
+    CullFaceAttrib,
+    DirectionalLight,
+    KeyboardButton,
+    LineSegs,
+    ModifierButtons,
+    MouseButton,
+    NodePath,
+    OrthographicLens,
+    Point2,
+    Point3,
+    Shader,
+    TextNode,
+    Texture,
+    Vec3,
+    Vec4,
+    WindowProperties,
+    loadPrcFileData,
+)
 from transform_gizmo import (
     ProjectedSegment,
     clip_segment_to_rect,
@@ -80,15 +75,17 @@ from transform_gizmo import (
     signed_angle_between,
     visible_gizmo_axes,
 )
+from vfx_asset_editor import VFXAssetEditor
+
 from game.asset_loader import (
     AssetLoadError,
-    load_object_definition,
     load_field_definition,
     load_highway_gate_definition,
+    load_object_definition,
     validate_map_document_assets,
 )
-from game.highway_geometry import RouteGate, build_route, transform_local_point
 from game.field_generation import FieldDefinition, instantiate_field
+from game.highway_geometry import RouteGate, build_route, transform_local_point
 from game.map_presentation import (
     build_route_visualization,
     create_equirectangular_skybox,
@@ -101,7 +98,13 @@ from game.map_repository import (
     load_map_catalog,
     save_map_catalog_atomic,
 )
-from game.map_schema import MapDocument, MapFieldInstance, MapHighway, MapHighwayGate, MapObject
+from game.map_schema import (
+    MapDocument,
+    MapFieldInstance,
+    MapHighway,
+    MapHighwayGate,
+    MapObject,
+)
 from game.obj_pipeline import ModelLoadError, load_obj_model
 from game.scales import default_highway_gate_straight_length
 
@@ -692,7 +695,6 @@ class MapEditor(ShowBase):
         self._update_keyboard_modifiers(event.keysym, False, event.state)
         if event.keysym in {"Alt_L", "Alt_R"}:
             self._set_alt_key_state(False, "tk")
-        return None
 
     def _log_tk_pointer_event(self, event) -> None:
         widget = event.widget
@@ -2362,7 +2364,7 @@ class MapEditor(ShowBase):
         pointer = self._mouse_pixel_position()
         pivot_world = self.render.getRelativePoint(self._scene_root, Point3(*pivot))
         if axis_name == "view-plane":
-            camera_quat = self.camera.getQuat(self.render)
+            self.camera.getQuat(self.render)
             axis = None
             initial_parameter = None
             fallback = False
@@ -4039,9 +4041,7 @@ class MapEditor(ShowBase):
                         object_spacing = 0.0
                     if asset.nebula is None:
                         object_area = 1.0
-                    elif previous_asset.nebula is None:
-                        object_area = 0.75
-                    elif "object_area" not in self._form:
+                    elif previous_asset.nebula is None or "object_area" not in self._form:
                         object_area = 0.75
                     else:
                         object_area = float(self._form["object_area"].get())
@@ -4113,9 +4113,11 @@ class MapEditor(ShowBase):
                 document = replace(document, highways=tuple(highways))
                 label = "Edit gate transform"
             self.state.update_map(document, label)
-            if self._selected_kind == "field":
-                if self.state.selected_object_id != self._selected_id:
-                    self.state.select_object(self._selected_id)
+            if (
+                self._selected_kind == "field"
+                and self.state.selected_object_id != self._selected_id
+            ):
+                self.state.select_object(self._selected_id)
             self._log(
                 "inspector_commit",
                 action=label,
@@ -4669,7 +4671,7 @@ class MapEditor(ShowBase):
                 if gate.instance_id not in old_ids
                 and gate.instance_id not in cloned_route_gate_ids
             ]
-            clone_ids = tuple((*new_fields, *new_objects, *new_highways, *new_gates))
+            clone_ids = (*new_fields, *new_objects, *new_highways, *new_gates)
             if not clone_ids:
                 self._log(
                     "clone_skipped",

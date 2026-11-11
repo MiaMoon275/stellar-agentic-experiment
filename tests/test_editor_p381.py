@@ -9,12 +9,20 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "map-editor"))
 
-from panda3d.core import CollisionNode, CollisionRay, CollisionSphere, CollisionTraverser, NodePath, Vec3
 from editor import MapEditor
 from editor_picking import MapPickQueue
-from editor_state import EditorState, delete_map_objects, move_map_objects
+from editor_state import EditorState, delete_map_objects
 from field_asset_editor import FieldAssetEditor
-from field_preview_cache import FieldPreviewCache, CachedFieldPreview
+from field_preview_cache import CachedFieldPreview, FieldPreviewCache
+from panda3d.core import (
+    CollisionNode,
+    CollisionRay,
+    CollisionSphere,
+    CollisionTraverser,
+    NodePath,
+    Vec3,
+)
+
 from game.asset_loader import generate_map_field_preview, load_field_definition
 from game.field_generation import instantiate_field
 from game.map_repository import load_map_catalog

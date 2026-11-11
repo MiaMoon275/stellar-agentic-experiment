@@ -1,9 +1,8 @@
 import unittest
-from datetime import datetime, timedelta, timezone
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import MappingProxyType
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
 from panda3d.core import ClockObject, Point2, Vec3
@@ -23,7 +22,13 @@ from game.field_generation import (
 from game.map_schema import MapFieldInstance
 from game.runtime import GameRuntime
 from game.user_config import UserConfig
-from game.weapons import ProjectileHit, ProjectileTarget, WeaponConfig, WeaponMount, WeaponSystem
+from game.weapons import (
+    ProjectileHit,
+    ProjectileTarget,
+    WeaponConfig,
+    WeaponMount,
+    WeaponSystem,
+)
 
 
 class RuntimeVfxIntegrationTests(unittest.TestCase):
@@ -225,7 +230,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
             first_id = "highway_test_loop_gate_001"
             second_id = "highway_test_loop_gate_002"
             target = runtime.target_manager.get(first_id)
-            other = runtime.target_manager.get(second_id)
+            runtime.target_manager.get(second_id)
             state = runtime.damage_system.get(first_id)
             other_state = runtime.damage_system.get(second_id)
             gate_node = runtime.highway_gate_nodes[first_id]
@@ -572,7 +577,7 @@ class RuntimeVfxIntegrationTests(unittest.TestCase):
                 90.0 - projectile_result.hull_damage,
             )
             self.assertEqual(unaffected_state.hull, 100.0)
-            now = datetime(2026, 10, 20, tzinfo=timezone.utc)
+            now = datetime(2026, 10, 20, tzinfo=UTC)
             runtime._utc_now = lambda: now
             runtime._choose_respawn_delay = lambda minimum, maximum: minimum
             target = runtime.target_manager.get(destroyed_id)

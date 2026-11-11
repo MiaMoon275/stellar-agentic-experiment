@@ -15,7 +15,6 @@ from game.asset_loader import (
     validate_emitter_effect_data,
 )
 
-
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
 
@@ -132,9 +131,13 @@ def save_emitter_effect_asset_atomic(
                     f"Emitter effect '{previous_id}' could not be renamed atomically: {error}"
                 ) from error
     except OSError as error:
-        if replaced and previous_path is not None and previous_path != destination:
-            if destination.exists():
-                destination.unlink()
+        if (
+            replaced
+            and previous_path is not None
+            and previous_path != destination
+            and destination.exists()
+        ):
+            destination.unlink()
         raise OSError(f"Emitter effect '{asset_id}' could not be saved atomically: {error}") from error
     finally:
         if temporary_path is not None:
@@ -158,10 +161,10 @@ def emitter_effect_references(
         except (OSError, json.JSONDecodeError) as error:
             raise ValueError(f"Could not inspect weapon module '{path}': {error}") from error
         if not isinstance(data, dict):
-            raise ValueError(f"Invalid module definition in {path}: expected a JSON object")
+            raise TypeError(f"Invalid module definition in {path}: expected a JSON object")
         configs = data.get("configs")
         if not isinstance(configs, dict):
-            raise ValueError(f"Invalid module configs in {path}")
+            raise TypeError(f"Invalid module configs in {path}")
         reference = configs.get("effect_id")
         if reference is None:
             continue

@@ -13,14 +13,14 @@ from panda3d.core import (
     GeomVertexData,
     GeomVertexFormat,
     GeomVertexWriter,
-    LQuaternionf,
     LineSegs,
+    LQuaternionf,
     NodePath,
     Shader,
     Texture,
     TransparencyAttrib,
-    Vec4,
     Vec3,
+    Vec4,
 )
 
 from game.field_generation import FieldDefinition

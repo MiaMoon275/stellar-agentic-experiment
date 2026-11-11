@@ -1,4 +1,5 @@
 
+from direct.gui.DirectGui import DirectButton, DirectFrame, DirectLabel
 from panda3d.core import (
     Geom,
     GeomNode,
@@ -6,11 +7,9 @@ from panda3d.core import (
     GeomVertexData,
     GeomVertexFormat,
     GeomVertexWriter,
-    TransparencyAttrib,
     TextNode,
+    TransparencyAttrib,
 )
-from direct.gui.DirectGui import DirectFrame, DirectLabel, DirectButton
-from direct.gui import DirectGuiGlobals as DGG
 
 
 class NineSlicePanel:

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-import re
-from typing import Any, Callable
+from typing import Any
 
 
 class FieldFunctionError(ValueError):

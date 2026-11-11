@@ -13,7 +13,6 @@ from panda3d.core import (
     Vec3,
 )
 
-
 MAX_TRANSIENT_VFX = 96
 
 

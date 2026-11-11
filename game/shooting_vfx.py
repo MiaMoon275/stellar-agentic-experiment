@@ -7,18 +7,31 @@ by asset_loader; the simulation can also run without a graphics window.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Mapping
 
 from panda3d.core import (
-    Vec3, NodePath, Quat, Geom, GeomNode, GeomTriangles, GeomVertexData,
-    GeomVertexFormat, GeomVertexWriter, TransparencyAttrib, ColorBlendAttrib,
-    TexturePool, Filename, PNMImage, Texture, Shader,
+    ColorBlendAttrib,
+    Filename,
+    Geom,
+    GeomNode,
+    GeomTriangles,
+    GeomVertexData,
+    GeomVertexFormat,
+    GeomVertexWriter,
+    NodePath,
+    PNMImage,
+    Quat,
+    Shader,
+    Texture,
+    TexturePool,
+    TransparencyAttrib,
+    Vec3,
 )
-
 
 # Safety ceilings tuned after offscreen concurrent-fire profiling, not a capacity promise.
 MAX_ELEMENTS = 512
@@ -277,7 +290,7 @@ def interpolate_gradient(stops, u):
     if not stops:
         return (1.0,) * 4
     u = max(0.0, min(1.0, u))
-    for a, b in zip(stops, stops[1:]):
+    for a, b in itertools.pairwise(stops):
         if u <= b[0]:
             f = (u - a[0]) / (b[0] - a[0])
             return tuple(x + (y - x) * f for x, y in zip(a[1], b[1]))

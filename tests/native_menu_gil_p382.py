@@ -96,9 +96,9 @@ def _run_case(menu_kind: str, render: bool, duration: float, interval: float) ->
     if menu_kind == "editor":
         return _run_editor_case(duration, interval)
 
+    import panda3d
     from direct.showbase.ShowBase import ShowBase
     from panda3d.core import WindowProperties
-    import panda3d
 
     root = tk.Tk()
     root.title(f"P38.2 {menu_kind} reproducer")

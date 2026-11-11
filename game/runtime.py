@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 import time
-import hashlib
-from datetime import datetime, timezone
-
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,22 +20,30 @@ from panda3d.core import (
     CullFaceAttrib,
     DirectionalLight,
     Filename,
-    Geom,
-    GeomNode,
-    GeomTriangles,
-    GeomVertexData,
-    GeomVertexFormat,
-    GeomVertexWriter,
     LODNode,
     NodePath,
     Point2,
-    TransparencyAttrib,
     Texture,
     Vec2,
     Vec3,
     Vec4,
     WindowProperties,
     loadPrcFileData,
+)
+
+from game.asset_loader import (
+    MapDefinition,
+    highway_ship_access_allowed,
+    load_highway_gate_definition,
+    load_map_definition,
+    load_object_definition,
+)
+from game.damage import DamageResult, DamageSystem
+from game.debug_overlay import FlightDebugOverlay
+from game.engine_effects import (
+    engine_effect_output,
+    engine_emitter_definition,
+    scale_engine_emitters,
 )
 from game.flight import (
     FlightConfig,
@@ -48,23 +55,8 @@ from game.flight import (
     toggle_travel_drive,
     update_flight,
 )
-from game.debug_overlay import FlightDebugOverlay
-from game.hud import StatusHud
-from game.targeting_ui import TargetingDisplay
 from game.follow_camera import FollowCamera
-from game.damage import DamageResult, DamageSystem
-from game.engine_effects import (
-    engine_effect_output,
-    engine_emitter_definition,
-    scale_engine_emitters,
-)
-from game.asset_loader import (
-    MapDefinition,
-    highway_ship_access_allowed,
-    load_object_definition,
-    load_highway_gate_definition,
-    load_map_definition,
-)
+from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
 from game.highway_geometry import RouteGate, build_route, transform_local_point
 from game.highway_traversal import (
     HighwayGate,
@@ -72,23 +64,13 @@ from game.highway_traversal import (
     HighwayTraversalController,
     project_route,
 )
-from game.geometry import Triangle, TriangleMesh, ray_aabb_distance, ray_sphere_distance
+from game.hud import StatusHud
 from game.interaction import (
     camera_world_ray,
     mouse_moved_beyond_click_threshold,
     select_from_ray,
     viewport_screen_point,
 )
-from game.obj_pipeline import (
-    ModelLoadError,
-    clear_texture_cache,
-    load_low_detail_model,
-    load_obj_model,
-    load_obj_data,
-    resolve_obj_diffuse_texture,
-)
-from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
-from game.target_system import TargetManager, TargetObject
 from game.map_presentation import (
     build_route_visualization,
     create_equirectangular_skybox,
@@ -96,6 +78,17 @@ from game.map_presentation import (
     create_nebula_volume_node,
     create_nebula_volume_shader,
 )
+from game.obj_pipeline import (
+    ModelLoadError,
+    clear_texture_cache,
+    load_low_detail_model,
+    load_obj_data,
+    load_obj_model,
+    resolve_obj_diffuse_texture,
+)
+from game.ship_assembly import MountedModule, ShipAssembly, resolve_interceptor_assembly
+from game.shooting_vfx import ShootingRenderer, Shot
+from game.target_system import TargetManager, TargetObject
 from game.targeting import (
     MountInterceptInput,
     ShooterLaunchState,
@@ -103,10 +96,18 @@ from game.targeting import (
     calculate_mount_intercept,
     calculate_shared_lead,
 )
+from game.targeting_ui import TargetingDisplay
 from game.user_config import load_user_config
-from game.video_config import load_video_config
 from game.vfx import VisualEffectManager
-from game.shooting_vfx import ShootingRenderer, Shot
+from game.video_config import load_video_config
+from game.weapons import (
+    ProjectileHit,
+    ProjectileTarget,
+    ProjectileVisualConfig,
+    WeaponConfig,
+    WeaponMount,
+    WeaponSystem,
+)
 from game.world_object_state import (
     InMemoryWorldObjectStateStore,
     WorldObjectState,
@@ -115,15 +116,6 @@ from game.world_object_state import (
     process_due_respawn,
     register_object_damage_state,
 )
-from game.weapons import (
-    ProjectileTarget,
-    ProjectileHit,
-    ProjectileVisualConfig,
-    WeaponConfig,
-    WeaponMount,
-    WeaponSystem,
-)
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 START_MAP_ID = "sol"
@@ -217,7 +209,7 @@ class GameRuntime(ShowBase):
         self.object_definitions: dict[str, Any] = {}
         self.object_states: dict[str, WorldObjectState] = {}
         self.world_object_state_store = InMemoryWorldObjectStateStore()
-        self._utc_now = lambda: datetime.now(timezone.utc)
+        self._utc_now = lambda: datetime.now(UTC)
         self._choose_respawn_delay = random.uniform
         self.highway_gate_nodes: dict[str, NodePath] = {}
         self._highway_gate_definitions: dict[str, Any] = {}
@@ -973,8 +965,8 @@ class GameRuntime(ShowBase):
         return tuple(
             (
                 module.anchor_id,
-                f"{module.module_id.replace('_', ' ').title()} | "
-                f"{module.anchor_id.removeprefix('weapon_').replace('_', ' ').title()}",
+                (f"{module.module_id.replace('_', ' ').title()} | "
+                f"{module.anchor_id.removeprefix('weapon_').replace('_', ' ').title()}"),
                 self._weapon_mount_active[module.anchor_id],
             )
             for module in self.ship_assembly.modules
@@ -1517,7 +1509,7 @@ class GameRuntime(ShowBase):
             module_node, Vec3(*nozzle_offset)
         )
         seed_bytes = hashlib.sha256(
-            f"thruster:{anchor_id}:{config['effect_id']}".encode("utf-8")
+            f"thruster:{anchor_id}:{config['effect_id']}".encode()
         ).digest()
         shot = renderer.start(
             definition,

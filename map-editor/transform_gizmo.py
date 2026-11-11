@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-
 GIZMO_HIT_TOLERANCE_PIXELS = 8.0
 GIZMO_CENTER_HIT_RADIUS_PIXELS = 10.0
 GIZMO_LINE_HALF_WIDTH_PIXELS = 2.5

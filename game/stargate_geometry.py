@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 
-
 Vector3 = tuple[float, float, float]
 
 

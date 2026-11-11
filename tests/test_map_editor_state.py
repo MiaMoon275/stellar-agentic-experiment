@@ -1,14 +1,12 @@
-import tempfile
 import sys
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "map-editor"))
-from editor_state import EditorState, rename_map
-from game.map_repository import MapRepositoryError, load_map_catalog
-from game.map_schema import MapAsteroid, MapHighway, MapHighwayGate, parse_map_document
 from editor_state import (
+    EditorState,
     delete_map_objects,
     duplicate_map_document,
     duplicate_map_objects,
@@ -17,10 +15,14 @@ from editor_state import (
     highway_rotation_pivot,
     move_map_objects,
     pixels_to_world_translation,
+    rename_map,
     rotate_hpr,
     rotate_map_objects,
     rotate_position,
 )
+
+from game.map_repository import MapRepositoryError, load_map_catalog
+from game.map_schema import MapAsteroid, MapHighway, MapHighwayGate, parse_map_document
 
 
 def allocate_instance_id(prefix, existing):
@@ -320,7 +322,7 @@ class MapEditorStateTests(unittest.TestCase):
         self.assertNotEqual(copied.objects[0].instance_id, item.instance_id)
         self.assertNotEqual(copied.highways[0].instance_id, highway.instance_id)
         self.assertTrue(
-            set(gate.instance_id for gate in copied.highways[0].gates).isdisjoint(
+            {gate.instance_id for gate in copied.highways[0].gates}.isdisjoint(
                 gate.instance_id for gate in highway.gates
             )
         )

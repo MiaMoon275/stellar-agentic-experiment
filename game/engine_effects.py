@@ -7,7 +7,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-
 MINIMUM_FORCE_SCALE = 0.001
 
 

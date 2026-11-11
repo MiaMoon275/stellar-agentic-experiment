@@ -6,8 +6,9 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from game.asset_loader import (
     AssetLoadError,
@@ -15,9 +16,8 @@ from game.asset_loader import (
     load_object_definition,
 )
 from game.field_functions import serialize_field_functions
-from game.map_repository import MapRepositoryError, load_map_catalog
+from game.map_repository import load_map_catalog
 from game.map_schema import MapDocument
-
 
 _ID_PATTERN = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 
@@ -116,10 +116,7 @@ def field_asset_references(
     *,
     additional_documents: Iterable[MapDocument] = (),
 ) -> tuple[str, ...]:
-    try:
-        maps = load_map_catalog(project_root)
-    except MapRepositoryError:
-        raise
+    maps = load_map_catalog(project_root)
     references = {
         document.id for document in maps
         if any(field.asset_id == asset_id for field in document.fields)

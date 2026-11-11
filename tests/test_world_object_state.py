@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from game.damage import DamageSystem
 from game.world_object_state import (
@@ -15,7 +15,7 @@ from game.world_object_state import (
 
 class WorldObjectStateTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.now = datetime(2026, 10, 20, 10, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 10, 20, 10, 0, tzinfo=UTC)
 
     def _damage_system(self, state):
         damage = DamageSystem()
@@ -146,7 +146,7 @@ class WorldObjectStateTests(unittest.TestCase):
         self.assertEqual(loaded.shield, 0.0)
         self.assertEqual(loaded.hull, 0.0)
         self.assertEqual(loaded.respawn_at, self.now + timedelta(seconds=42.0))
-        self.assertEqual(loaded.respawn_at.tzinfo, timezone.utc)
+        self.assertEqual(loaded.respawn_at.tzinfo, UTC)
         self.assertEqual(selected, [(30.0, 60.0)])
 
     def test_rejects_invalid_utc_state_and_respawn_delay(self) -> None:

@@ -1,6 +1,12 @@
+import itertools
 import unittest
 
-from game.highway_geometry import RouteGate, build_route, gate_forward, transform_local_point
+from game.highway_geometry import (
+    RouteGate,
+    build_route,
+    gate_forward,
+    transform_local_point,
+)
 
 
 class HighwayGeometryTests(unittest.TestCase):
@@ -41,7 +47,7 @@ class HighwayGeometryTests(unittest.TestCase):
             self.assertAlmostEqual(sum(a * b for a, b in zip(sample.up, expected_up)), 1.0, places=6)
         self.assertGreater(max(sample.position[2] for sample in samples), 499.0)
         self.assertGreater(max(sample.position[1] for sample in samples), 200.0)
-        for left, right in zip(samples, samples[1:]):
+        for left, right in itertools.pairwise(samples):
             self.assertGreater(sum(a * b for a, b in zip(left.up, right.up)), 0.9)
 
     def test_general_hermite_route_interpolates_gate_centers_and_tangents(self) -> None:

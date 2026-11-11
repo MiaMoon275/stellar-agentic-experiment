@@ -1,25 +1,23 @@
 import json
 import math
 import shutil
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
 from game.asset_loader import (
     AssetLoadError,
-    load_asset_definition,
-    load_asteroid_definition,
-    load_object_definition,
-    load_highway_gate_definition,
-    highway_access_allowed,
-    highway_ship_access_allowed,
-    load_map_definition,
-    load_emitter_effect_definition,
-    validate_emitter_effect_data,
-    _validate_engine_config,
     _read_json,
     _read_json_cached,
+    _validate_engine_config,
+    highway_access_allowed,
+    highway_ship_access_allowed,
+    load_asset_definition,
+    load_emitter_effect_definition,
+    load_highway_gate_definition,
+    load_map_definition,
+    load_object_definition,
+    validate_emitter_effect_data,
 )
 from game.scales import default_highway_gate_straight_length
 

@@ -121,9 +121,10 @@ class MapSchemaTests(unittest.TestCase):
         )
         for invalid in (-1.0, True, float("inf")):
             data["highways"][0]["field_clearance_margin"] = invalid
-            with self.subTest(invalid=invalid):
-                with self.assertRaisesRegex(MapSchemaError, "field_clearance_margin"):
-                    parse_map_document(data)
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                MapSchemaError, "field_clearance_margin"
+            ):
+                parse_map_document(data)
 
     def test_map_field_instances_store_transform_size_and_seed(self) -> None:
         data = self._map_data()
@@ -195,18 +196,18 @@ class MapSchemaTests(unittest.TestCase):
         ):
             invalid_data = copy.deepcopy(data)
             invalid_data["fields"][0][key] = invalid
-            with self.subTest(key=key, invalid=invalid):
-                with self.assertRaisesRegex(
-                    MapSchemaError, f"fields\\[0\\]\\.{key}"
-                ):
-                    parse_map_document(invalid_data)
+            with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(
+                MapSchemaError, f"fields\\[0\\]\\.{key}"
+            ):
+                parse_map_document(invalid_data)
 
         for legacy_key in ("max_count", "spacing"):
             legacy_data = copy.deepcopy(data)
             legacy_data["fields"][0][legacy_key] = 5
-            with self.subTest(legacy_key=legacy_key):
-                with self.assertRaisesRegex(MapSchemaError, "Field-Instanz"):
-                    parse_map_document(legacy_data)
+            with self.subTest(legacy_key=legacy_key), self.assertRaisesRegex(
+                MapSchemaError, "Field-Instanz"
+            ):
+                parse_map_document(legacy_data)
 
         data["fields"] = ["asteroid_belt"]
         with self.assertRaisesRegex(MapSchemaError, "Field-Instanz"):

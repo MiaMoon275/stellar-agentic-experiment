@@ -5,32 +5,33 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
-import time
-from typing import Any, Callable
+from typing import Any
 
-from game.scales import default_highway_gate_straight_length, minimum_highway_passage_radius
+from game.field_generation import (
+    FieldAsset,
+    FieldDefinition,
+    FieldDefinitionError,
+    generate_field_objects,
+    instantiate_field,
+    parse_field_asset,
+)
+from game.highway_geometry import RouteGate, build_route, transform_local_point
 from game.map_schema import (
     MapDocument,
     MapFieldInstance,
     MapSchemaError,
     parse_map_document,
 )
-from game.field_generation import (
-    FieldAsset,
-    FieldDefinition,
-    FieldDefinitionError,
-    GeneratedFieldObject,
-    generate_field_objects,
-    instantiate_field,
-    parse_field_asset,
+from game.scales import (
+    minimum_highway_passage_radius,
 )
-from game.highway_geometry import RouteGate, build_route, transform_local_point
 
 
 class AssetLoadError(ValueError):
@@ -538,7 +539,7 @@ def load_field_definition(project_root: str | Path, field_id: str) -> FieldAsset
 
 
 def _quantize_millimeters(value: float) -> int:
-    from decimal import Decimal, ROUND_HALF_EVEN
+    from decimal import ROUND_HALF_EVEN, Decimal
 
     return int(
         (Decimal(str(value)) * 1000).quantize(

@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from collections.abc import Callable, Iterable
 from typing import Any
 
 from panda3d.core import Quat, Vec3
+
 from game.asset_loader import AssetLoadError, load_object_definition
 from game.map_repository import validate_map_catalog
-from game.map_schema import MapDocument, MapHighway, MapHighwayGate, MapObject
-
+from game.map_schema import MapDocument, MapHighway, MapHighwayGate
 
 SKYBOX_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".tga", ".dds"})
 DUPLICATE_DRAG_THRESHOLD = 5.0

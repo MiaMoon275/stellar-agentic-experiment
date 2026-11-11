@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import tkinter as tk
+from pathlib import Path
 from tkinter import colorchooser, messagebox, ttk
+from typing import Any
 
 from field_asset_state import (
     delete_field_asset,
     discover_field_assets,
     save_field_asset_atomic,
 )
+
 from game.asset_loader import AssetLoadError
 from game.field_functions import FIELD_FUNCTION_TYPES
 
@@ -276,7 +278,7 @@ class FieldAssetEditor:
                 elif control["kind"] == "number":
                     registered.set(str(control.get("default", 0)))
                 elif control["kind"] == "color":
-                    for channel, variable in registered.items():
+                    for variable in registered.values():
                         variable.set("0.5")
         self.error_var.set("")
         self._update_function_sections()

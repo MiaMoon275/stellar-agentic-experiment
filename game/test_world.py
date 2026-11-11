@@ -19,9 +19,8 @@ from panda3d.core import (
     Vec4,
 )
 
-from game.map_presentation import build_route_visualization
 from game.highway_geometry import RouteSample
-
+from game.map_presentation import build_route_visualization
 
 GRID_SPACING_METERS = 10
 GRID_MAJOR_SPACING_METERS = 50

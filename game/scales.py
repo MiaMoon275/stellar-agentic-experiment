@@ -2,7 +2,6 @@
 
 from types import MappingProxyType
 
-
 SHIP_CLASS_ENVELOPES_M = MappingProxyType({
     "S": (8.0, 7.0, 3.0),
     "M": (13.0, 12.0, 6.0),

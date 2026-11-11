@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 from panda3d.core import Vec3
 
-
 Triangle = tuple[Vec3, Vec3, Vec3]
 
 

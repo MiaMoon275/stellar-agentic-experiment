@@ -10,14 +10,21 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "map-editor"))
 
-from editor_state import EditorState, delete_map_objects, duplicate_map_objects, move_map_objects, rotate_map_objects
 from editor import MapEditor
+from editor_state import (
+    EditorState,
+    delete_map_objects,
+    duplicate_map_objects,
+    move_map_objects,
+    rotate_map_objects,
+)
 from field_asset_state import (
     delete_field_asset,
     discover_field_assets,
     save_field_asset_atomic,
 )
 from field_preview_cache import FieldPreviewCache
+
 from game.asset_loader import generate_map_field_preview
 from game.field_functions import FIELD_FUNCTION_TYPES
 from game.field_generation import instantiate_field, parse_field_asset
@@ -101,12 +108,14 @@ class FieldAuthoringTests(unittest.TestCase):
     def test_failed_atomic_replace_preserves_previous_asset_and_cleans_temporary_file(self):
         path = self._save_test_asset()
         original = path.read_bytes()
-        with patch("field_asset_state.os.replace", side_effect=OSError("disk error")):
-            with self.assertRaisesRegex(OSError, "atomically"):
-                save_field_asset_atomic(
-                    self.project_root, "test_nebula", "Changed",
-                    _field_asset()["functions"], previous_id="test_nebula",
-                )
+        with (
+            patch("field_asset_state.os.replace", side_effect=OSError("disk error")),
+            self.assertRaisesRegex(OSError, "atomically"),
+        ):
+            save_field_asset_atomic(
+                self.project_root, "test_nebula", "Changed",
+                _field_asset()["functions"], previous_id="test_nebula",
+            )
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(tuple(path.parent.glob(".field-*.tmp")), ())
 

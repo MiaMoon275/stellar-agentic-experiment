@@ -12,7 +12,6 @@ from transform_gizmo import (
     ProjectedSegment,
     clip_segment_to_rect,
     pick_gizmo_handle,
-    point_segment_distance,
     ray_axis_parameter,
     ray_plane_intersection,
     signed_angle_between,
@@ -32,11 +31,11 @@ class TransformGizmoGeometryTests(unittest.TestCase):
             ("free", False): ("x", "y", "z"),
             ("free", True): ("x", "y", "z"),
         }
-        for view_mode, rotating in expected:
+        for (view_mode, rotating), expected_axes in expected.items():
             with self.subTest(view=view_mode, rotate=rotating):
                 self.assertEqual(
                     visible_gizmo_axes(view_mode, rotating),
-                    expected[(view_mode, rotating)],
+                    expected_axes,
                 )
 
     def test_segment_hit_tolerance_includes_endpoints_and_is_symmetric(self):

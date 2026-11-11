@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import math
 import json
+import math
 import tkinter as tk
-from tkinter import ttk
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
+from tkinter import ttk
 
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (

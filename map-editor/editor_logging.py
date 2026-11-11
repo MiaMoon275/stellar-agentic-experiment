@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
 import logging
-from pathlib import Path
 import os
 import traceback
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 ENABLE_LOGGING = True
@@ -19,7 +19,7 @@ def create_session_logger(project_root: str | Path) -> tuple[logging.Logger, Pat
     root = Path(project_root).expanduser().resolve()
     log_directory = root / "state" / "map-editor-logs"
     log_directory.mkdir(parents=True, exist_ok=True)
-    session_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    session_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     log_path = log_directory / f"editor-{session_id}-{os.getpid()}.jsonl"
     logger = logging.getLogger(f"spacegame.map_editor.{session_id}.{os.getpid()}")
     logger.setLevel(logging.INFO)
@@ -40,7 +40,7 @@ def log_event(
     if not ENABLE_LOGGING:
         return
     record = {
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "timestamp": datetime.now(UTC).isoformat(timespec="milliseconds"),
         "event": event,
         **details,
     }

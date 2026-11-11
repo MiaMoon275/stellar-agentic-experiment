@@ -13,6 +13,7 @@ from game.asset_loader import (
     load_asset_definition,
     load_emitter_effect_definition,
 )
+
 Vector3 = tuple[float, float, float]
 Bounds3 = tuple[Vector3, Vector3]
 

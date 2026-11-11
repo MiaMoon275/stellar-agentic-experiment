@@ -1,4 +1,3 @@
-import json
 import os
 import tempfile
 import unittest
@@ -64,9 +63,14 @@ class MapRepositoryTests(unittest.TestCase):
             original_bytes = path.read_bytes()
             changed = replace(original, name="Changed")
 
-            with patch("game.map_repository.os.replace", side_effect=OSError("blocked")):
-                with self.assertRaisesRegex(MapRepositoryError, "atomar gespeichert"):
-                    save_map_document(root, changed, (changed,))
+            with (
+                patch(
+                    "game.map_repository.os.replace",
+                    side_effect=OSError("blocked"),
+                ),
+                self.assertRaisesRegex(MapRepositoryError, "atomar gespeichert"),
+            ):
+                save_map_document(root, changed, (changed,))
 
             self.assertEqual(path.read_bytes(), original_bytes)
             self.assertEqual(tuple(path.parent.glob(".map-*.tmp")), ())
@@ -91,9 +95,16 @@ class MapRepositoryTests(unittest.TestCase):
                     raise OSError("second replace blocked")
                 real_replace(source, destination)
 
-            with patch("game.map_repository.os.replace", side_effect=fail_second_replace):
-                with self.assertRaisesRegex(MapRepositoryError, "Katalog konnte nicht sicher gespeichert"):
-                    save_map_catalog_atomic(root, changed)
+            with (
+                patch(
+                    "game.map_repository.os.replace",
+                    side_effect=fail_second_replace,
+                ),
+                self.assertRaisesRegex(
+                    MapRepositoryError, "Katalog konnte nicht sicher gespeichert"
+                ),
+            ):
+                save_map_catalog_atomic(root, changed)
 
             for map_id, expected in original_bytes.items():
                 path = root / "assets" / "sols" / map_id / "map.json"
