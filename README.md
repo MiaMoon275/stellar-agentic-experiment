@@ -1,68 +1,34 @@
 # SpaceGamePrototype
 
 SpaceGamePrototype is a playable-in-progress 3D space-flight prototype built
-with Panda3D. It combines hands-on game development with a deliberate,
-human-led exploration of AI-assisted software development.
+with Panda3D. Its current runtime features a modular player ship, arcade
+flight, Highway traversal, object targeting, weapons, and a compact status
+HUD. A standalone Map Editor and automated tests support development. The
+project also explores human-led, AI-assisted software engineering.
 
-## Learning project
+## Engineering highlights
 
-This independent learning project is an opportunity to improve AI prompting,
-task planning, and agentic coding skills while developing a space game
-prototype. The game and the development process are both part of the learning
-experience.
+- **Time-based flight:** Arcade movement, travel-drive transitions, and
+  emergency braking are implemented in [game/flight.py](game/flight.py), with
+  focused checks in [tests/test_flight.py](tests/test_flight.py).
+- **Highway traversal:** Renderer-independent traversal rules are implemented
+  in [game/highway_traversal.py](game/highway_traversal.py) and tested in
+  [tests/test_highway_traversal.py](tests/test_highway_traversal.py).
+- **Target state:** [game/target_system.py](game/target_system.py) tracks
+  runtime object instances separately from reusable asset IDs and owns the
+  selected target state.
+- **Authoring and presentation:** The project includes a standalone
+  [Map Editor](docs/map-editor.md) and a compact in-game DirectGUI status HUD
+  prototype.
 
-All models were generated entirely by GitHub Copilot LLMs in a separate,
-earlier AI learning project. They include ships with module slots, weapon and
-engine modules, and objects such as asteroids and Highway gates.
+## AI-assisted development
 
-## Development restrictions and developer responsibilities
-
-The developer follows these self-imposed rules:
-
-- She largely refrains from writing code herself, but may intervene directly
-  when a persistent problem cannot reasonably be resolved through the
-  AI-assisted workflow.
-- Architecture decisions remain her responsibility.
-- Tasks are planned before implementation, with planning depth proportional
-  to their complexity and risk.
-- Before implementation, the AI identifies unresolved questions and asks the
-  developer when a decision or clarification is necessary. It explicitly
-  confirms when it has no remaining questions, without claiming certainty
-  where uncertainty remains.
-- She has to make sure, the project knowledge base stays current, including relevant decisions, verified facts, and open questions, to reduce complications in future tasks.
-- After each task, she independently tests the application as applicable,
-  evaluates the result, and makes the necessary decisions.
-
-## AI collaboration rules
-
-AI agents support investigation and implementation; the developer retains
-ownership of priorities, decisions, and acceptance.
-
-- Architecture decisions are discussed with and approved by the developer.
-  The AI may propose options but does not decide independently.
-- The knowledge base evolves alongside the project and records architecture
-  decisions, verified information, and unresolved questions.
-- Task planning uses the existing [implementation plan](docs/implementation-plan.md).
-  There is no competing integration plan, and small fixes do not automatically
-  require formal plan entries.
-- AI-produced changes are checked against the actual code, relevant
-  documentation, and appropriate tests. Automated and headless checks do not
-  substitute for the developer's manual visual testing.
-
-## Models and token-conscious workflow
-
-The intended model usage is a workflow preference, not a measured statistic
-or a technical guarantee:
-
-- **GPT-6.1 Terra** is used occasionally for planning and rarely for more
-  complex implementation tasks or persistent debugging.
-- **GPT-6 Luna** is intended for approximately 90% of tasks, co-writing task
-  plans and independently implementing agreed tasks.
-
-The workflow aims to use tokens thoughtfully: provide relevant context, plan
-in proportion to the task, investigate focused questions, and verify changes
-without unnecessary repetition. Accuracy and appropriate testing take priority
-over minimizing token usage.
+I use AI coding agents for repository investigation, planning, and
+implementation while retaining responsibility for requirements, priorities,
+architectural decisions, and final acceptance. Changes are checked against
+the codebase, documented requirements, and relevant tests. Agent reports
+alone do not establish completion; visible desktop acceptance remains
+necessary where required.
 
 ## Current prototype
 
@@ -145,6 +111,12 @@ for their viewports. They are separate from the game's DirectGUI interface:
 
 The [Map Editor guide](docs/map-editor.md) describes its supported authoring
 workflows. The viewer is a standalone asset preview, not the game runtime.
+
+### Asset provenance
+
+The 3D models used here were generated entirely by GitHub Copilot LLMs in a
+separate, earlier project. They include ships with module slots, weapon and
+engine modules, and objects such as asteroids and Highway gates.
 
 ## Validation
 
