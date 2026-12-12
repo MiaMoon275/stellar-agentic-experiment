@@ -1,6 +1,6 @@
-# SpaceGamePrototype
+# Stellar Agentic Experiment
 
-SpaceGamePrototype is a playable-in-progress 3D space-flight prototype built
+Stellar Agentic Experiment is a playable-in-progress 3D space-flight prototype built
 with Panda3D. Its current runtime features a modular player ship, arcade
 flight, Highway traversal, object targeting, weapons, and a compact status
 HUD. A standalone Map Editor and automated tests support development. The
